@@ -60,11 +60,13 @@ USAGE:
 
 PERMISSIONS:
     --allow-<name>              Grant one capability; repeatable. <name> is one
-                                of: read, write, imports, net, listen, env, run,
-                                signals, workers, diagnostics, diagnostics-detail
+                                of: read, write, imports, net, listen, env,
+                                run, signals, workers, diagnostics,
+                                diagnostics-detail
     --allow-<name>=<list>       ...narrowed to a comma-separated list, for read,
                                 write, net, listen, env, run and signals
-    -A, --allow-all             Grant every capability (unsandboxed)
+    -A, --allow-all             Grant every capability; file access still
+                                stays inside the project root
     --deny-<name>               Take one back; requires --allow-all; repeatable
     --deny-all                  Grant nothing — the default, said outright
 
@@ -115,9 +117,9 @@ work. Imports resolve as local files and as bare specifiers through
 node_modules (ES module packages only — CommonJS and node: builtins are
 rejected, and nothing is installed), from the entry's directory up to the
 project root — the project you run esrun in, which is also the filesystem jail
-and which nothing on the command line can move. Remote (https://) modules are deliberately
-unsupported. The WinterTC surface is there: console, URL, fetch, crypto,
-streams, encoding, timers, events.
+and which nothing on the command line can move. Remote (https://) modules are
+deliberately unsupported. The WinterTC surface is there: console, URL, fetch,
+crypto, streams, encoding, timers, events.
 
     Every flag in full:  https://esrun.opentechf.org/api/cli
     The capabilities:    https://esrun.opentechf.org/docs/security

@@ -30,6 +30,11 @@ namespace) is unstable and may change between minor releases until the API freez
   wrong. The message is now the failure alone. SQLite errors and stdin errors,
   which removed the prefix themselves, are unchanged.
 
+- **`esrun --help` no longer calls `--allow-all` unsandboxed.** File access
+  under `--allow-all` stays inside the project root, as with a bare
+  `--allow-read`; the help and the CLI reference now say so. Two help lines
+  that ran past 80 columns are rewrapped.
+
 ## [0.50.0] - 2026-11-26
 
 ### Security

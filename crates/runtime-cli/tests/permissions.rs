@@ -100,6 +100,35 @@ fn allow_all_grants_every_capability() {
     assert_eq!(stdout(&short).trim(), "[]");
 }
 
+/// `--allow-all` grants every capability, but file access keeps the jail, as
+/// a bare `--allow-read` does: a path outside the root is refused, and the help
+/// does not call the run unsandboxed.
+#[test]
+fn allow_all_keeps_file_access_inside_the_root() {
+    let out = run(
+        &["-A"],
+        "import { file } from 'runtime:fs'; \
+         try { await file('/etc/hostname').text(); console.log('read'); } \
+         catch (e) { console.log(e.code); }",
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "ERR_JAIL_ESCAPE");
+
+    let help = esrun().arg("--help").output().expect("spawn esrun");
+    let help = stdout(&help);
+    assert!(!help.contains("unsandboxed"), "{help}");
+    assert!(help.contains("stays inside the project root"), "{help}");
+}
+
+/// The help reads in an 80-column terminal: no line is wrapped by it.
+#[test]
+fn the_help_fits_in_eighty_columns() {
+    let help = esrun().arg("--help").output().expect("spawn esrun");
+    for line in stdout(&help).lines() {
+        assert!(line.chars().count() <= 80, "too wide: {line:?}");
+    }
+}
+
 #[test]
 fn deny_all_restates_the_default() {
     // Kept, and deliberately a no-op: a deploy line that says `--deny-all`
