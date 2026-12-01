@@ -5328,3 +5328,12 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 **Decision (maintainer, 2026-12-01):** the code's rule stays. The reference states it as the way to name a secret — end it in `_KEY`, `_TOKEN`, `_SECRET`, `_PASS(WORD)`, or make `AUTH`/`CREDENTIAL(S)` a `_`-separated word — and says other names are plain. A rule a developer can follow when naming a variable is worth more than one that tries to recognise every spelling someone might pick.
 
 **Rejected:** matching `AUTH`/`CREDENTIAL` anywhere, with exceptions for `AUTHOR`/`AUTHORITY` — every new lookalike adds an exception, and the rule stops being one a reader can apply in their head. Widening the word boundary to `-`/`.` — not names an environment variable is normally given; another case to explain for no real key. A bare substring `AUTH` — masks every `GIT_AUTHOR_*` key, which teaches people to ignore `[redacted]`.
+
+### D265 — What esdev reads as an entry or writes stays inside the project · *Accepted (2026-12-01)* · *extends D79 to esdev's outputs*
+
+**Context:** an external stress test found `esdev build` writing `out: "../../x.js"`, `outDir: "../dir"` and `--out=/tmp/x.js` outside the project, bundling an entry from outside it, and `esdev test --reporter-outfile=../r.json` writing two levels up — while `esdev <file>`, `test` and `--watch` refuse anything outside the root, and `dev.outDir` was already checked. A `..` in `out` also landed one level below where it was printed, because it was joined to the build's staging directory.
+
+**Decision (maintainer, 2026-12-01):** a build target's `entry`, `out` and `outDir`, a one-off build's entry and `--out`, and `--reporter-outfile` must lie inside the directory esdev runs in, checked lexically (`..` resolved, absolute paths refused unless under it) before anything runs. `--reporter-outfile` also needs a machine `--reporter` (the human report stays on the terminal; before, it silently wrote nothing) and must not be a directory; a report that cannot be written fails the run.
+
+**Rejected:** confining the bundler's module reads (an alias to `../shared`) — a hoisted workspace member reads its dependencies from outside itself, which D234 leaves to monorepo support; the import policy judges what ships. The programmatic `runtime:build` API is a tool's, under esdev's full grant, and is not checked.
+

@@ -565,6 +565,7 @@ pub async fn run_all(
             return Outcome {
                 failed: files.len(),
                 failing: files.to_vec(),
+                report_written: true,
             };
         }
     };
@@ -741,14 +742,21 @@ pub async fn run_all(
         }
     }
     report_not_run(not_run.load(std::sync::atomic::Ordering::SeqCst), quiet);
-    reporter.finish(files.len(), failed);
-    Outcome { failed, failing }
+    let report_written = reporter.finish(files.len(), failed);
+    Outcome {
+        failed,
+        failing,
+        report_written,
+    }
 }
 
 /// What a run of several files came to.
 pub struct Outcome {
     /// How many files failed.
     pub failed: usize,
+    /// Whether `--reporter-outfile`'s report was written; a run whose report
+    /// is missing has failed, whatever its tests did.
+    pub report_written: bool,
     /// Which, in the order they finished.
     pub failing: Vec<PathBuf>,
 }
@@ -786,21 +794,26 @@ impl<'a> Reporter<'a> {
         self.files.push(result.clone());
     }
 
-    /// The run is over.
-    pub fn finish(&mut self, total: usize, failed: usize) {
+    /// The run is over. `false` when the report could not be written, which
+    /// fails the run: a CI job archiving it would otherwise pass with nothing
+    /// to archive.
+    #[must_use]
+    pub fn finish(&mut self, total: usize, failed: usize) -> bool {
         let text = match self.format {
             "json" => crate::report::json_summary(total, failed),
             "dots" => crate::report::dots_end(&self.files),
             "junit" => crate::report::junit(&self.files),
             "tap" => crate::report::tap(&self.files),
-            _ => return,
+            _ => return true,
         };
         self.emit(&text);
         if self.config.reporter_outfile.is_some()
             && let Err(err) = write_report(self.config, &self.written)
         {
             eprintln!("error: {err}");
+            return false;
         }
+        true
     }
 
     fn emit(&mut self, text: &str) {

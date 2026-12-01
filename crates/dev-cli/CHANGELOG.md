@@ -28,6 +28,12 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Fixed
 
+- **A build and a test report stay inside the project (D265).** A target's
+  `entry`, `out` or `outDir`, a one-off build's entry or `--out`, and
+  `--reporter-outfile` that lead outside the directory esdev runs in are
+  refused. `--reporter-outfile` now needs a machine `--reporter` (it silently
+  wrote nothing with the human one) and fails the run when it cannot write.
+
 - **The import policy holds stylesheets too.** esdev bundles CSS itself, and
   the policy judged only the JavaScript bundler's graph, so a CSS target or a
   stylesheet an HTML page links shipped a denied package's `@import` and the

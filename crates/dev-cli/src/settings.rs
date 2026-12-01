@@ -247,6 +247,9 @@ impl Settings {
         if config.browser.is_none() {
             config.browser.clone_from(browser);
         }
+        if let Some(outfile) = &config.reporter_outfile {
+            check_reporter_outfile(&here, outfile, config.reporter.as_deref())?;
+        }
         Ok(())
     }
 
@@ -263,6 +266,40 @@ impl Settings {
             self.source.alias.clone()
         }
     }
+}
+
+/// `--reporter-outfile`, checked before anything runs rather than after every
+/// test has: it holds a machine report, so the run needs one, and it is
+/// written inside the project (D265) as a file, not over a directory.
+fn check_reporter_outfile(
+    cwd: &std::path::Path,
+    outfile: &std::path::Path,
+    reporter: Option<&str>,
+) -> Result<(), String> {
+    let shown = outfile.display();
+    if matches!(reporter, None | Some("human")) {
+        return Err(format!(
+            "--reporter-outfile={shown} writes a machine report, and this run's reporter is \
+             the human one, which stays on the terminal.\n\n\
+             Name the format to write: --reporter=json (or junit, tap, dots)."
+        ));
+    }
+    if crate::config::within_dir(cwd, outfile).is_none() {
+        return Err(format!(
+            "--reporter-outfile={shown} is outside the project ({}) — a test run writes \
+             inside the directory it runs in.\n\n\
+             Name a path under it: --reporter-outfile=reports/tests.json.",
+            cwd.display()
+        ));
+    }
+    if cwd.join(outfile).is_dir() {
+        return Err(format!(
+            "--reporter-outfile={shown} is a directory. Name the file to write: \
+             --reporter-outfile={}/tests.json.",
+            shown.to_string().trim_end_matches('/')
+        ));
+    }
+    Ok(())
 }
 
 /// Resolve a module path as a file URL when it names a local file; bare

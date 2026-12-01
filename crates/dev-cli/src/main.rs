@@ -1314,6 +1314,23 @@ fn parse_build(args: impl Iterator<Item = String>) -> Result<BuildRequest, Strin
              --out=dist, not --out=dist/index.js."
         ));
     }
+    // A build reads and writes inside the directory it runs in (D265), as a
+    // project's targets do: the same entry and output named in esdev.json
+    // would be refused, and a flag is not a way around that.
+    let cwd = std::env::current_dir().map_err(|e| format!("cannot read working directory: {e}"))?;
+    for (what, path) in
+        std::iter::once(("the entry", &source)).chain(out.iter().map(|out| ("--out", out)))
+    {
+        if config::within_dir(&cwd, std::path::Path::new(path)).is_none() {
+            return Err(format!(
+                "{what} {path} is outside the project ({}) — a build reads its \
+                 entry from, and writes inside, the directory it runs in.\n\n\
+                 Run esdev build from the project that holds it, and name an \
+                 output under it (--out=dist/app.js).",
+                cwd.display()
+            ));
+        }
+    }
     // The project around the entry, when there is one: its `jsx`,
     // `resolve.alias` and `plugins` describe the source tree the entry is in.
     // Its targets do not apply — this build is the one the command line describes.
@@ -2347,7 +2364,9 @@ async fn run_browser_tests(config: &TestConfig) -> ExitCode {
             }
         }
         if total > 0 {
-            reporter.finish(total, failed);
+            if !reporter.finish(total, failed) {
+                broken += 1;
+            }
             report(total, failed);
         }
         // Said last, where the tally is read: a run that passed in one browser
@@ -2426,7 +2445,9 @@ async fn run_browser_tests(config: &TestConfig) -> ExitCode {
                     () = watch::stopped() => break 'watching,
                 }
             }
-            reporter.finish(total, failed);
+            // Under --watch a report that could not be written is said, and
+            // the next pass tries again.
+            let _ = reporter.finish(total, failed);
             report(total, failed);
         }
         eprintln!("{}", paint.dim("watching for changes — ^C to stop"));
@@ -2980,7 +3001,8 @@ async fn run_selected(
         .unwrap_or_else(test::jobs)
         .min(files.len())
         .max(1);
-    let failed = test::run_all(exe, root, files, jobs, config).await.failed;
+    let outcome = test::run_all(exe, root, files, jobs, config).await;
+    let failed = outcome.failed;
     let total = files.len();
     if !config.terminal_human() {
         // The reporter wrote its own ending.
@@ -2989,7 +3011,7 @@ async fn run_selected(
     } else {
         test::report(total, failed);
     }
-    if failed == 0 {
+    if failed == 0 && outcome.report_written {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

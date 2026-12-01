@@ -1162,7 +1162,11 @@ fn target(name: &str, value: &Value, file: &str, dir: &Path) -> Result<Target, S
     known_keys(map, file, &at, TARGET_KEYS)?;
 
     let entry = match map.get("entry") {
-        Some(entry) => string(entry, file, &format!("{at}'s `entry`"))?.to_string(),
+        Some(entry) => {
+            let entry = string(entry, file, &format!("{at}'s `entry`"))?;
+            inside_target(file, &at, "entry", entry)?;
+            entry.to_string()
+        }
         None => {
             return Err(format!(
                 "{file}: {at} has no `entry`.\n\n\
@@ -1183,6 +1187,7 @@ fn target(name: &str, value: &Value, file: &str, dir: &Path) -> Result<Target, S
         }
         (Some(out), None) => {
             let out = string(out, file, &format!("{at}'s `out`"))?;
+            inside_target(file, &at, "out", out)?;
             if Path::new(out).extension().is_none() {
                 return Err(format!(
                     "{file}: {at} has \"out\": \"{out}\", which names a directory.\n\n\
@@ -1194,6 +1199,7 @@ fn target(name: &str, value: &Value, file: &str, dir: &Path) -> Result<Target, S
         }
         (None, Some(dir)) => {
             let dir = string(dir, file, &format!("{at}'s `outDir`"))?;
+            inside_target(file, &at, "outDir", dir)?;
             if Path::new(dir).extension().is_some() {
                 return Err(format!(
                     "{file}: {at} has \"outDir\": \"{dir}\", which names a file.\n\n\
@@ -1742,6 +1748,55 @@ fn flatten(path: &Path) -> PathBuf {
     path.components()
         .filter(|c| !matches!(c, std::path::Component::CurDir))
         .collect()
+}
+
+/// `path`, relative to the project, with `.` and `..` resolved — or `None`
+/// when it is absolute (on Windows, `/x` and `C:x` too) or climbs out of the
+/// project. What every path a project names for esdev to read as an entry or
+/// to write must pass (D265): the project is the directory esdev runs in
+/// (D79), and a build, a report or a scaffold reaching past it is writing
+/// into someone else's.
+pub(crate) fn within_project(path: &Path) -> Option<PathBuf> {
+    let mut inside = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::Normal(part) => inside.push(part),
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !inside.pop() {
+                    return None;
+                }
+            }
+            std::path::Component::RootDir | std::path::Component::Prefix(_) => return None,
+        }
+    }
+    Some(inside)
+}
+
+/// `path` as the command line gave it — relative to the working directory
+/// `cwd`, or absolute — when it lies inside `cwd`: [`within_project`] for a
+/// path typed either way.
+pub(crate) fn within_dir(cwd: &Path, path: &Path) -> Option<PathBuf> {
+    if path.is_absolute() {
+        return within_project(path.strip_prefix(cwd).ok()?);
+    }
+    within_project(path)
+}
+
+/// A target's `entry`, `out` or `outDir`, refused when it leaves the project.
+fn inside_target(file: &str, at: &str, key: &str, value: &str) -> Result<(), String> {
+    if within_project(Path::new(value)).is_some() {
+        return Ok(());
+    }
+    let what = if key == "entry" {
+        "a build reads its entries from the project it builds"
+    } else {
+        "a build writes inside the project it builds"
+    };
+    Err(format!(
+        "{file}: {at}'s `{key}` (\"{value}\") is outside the project — {what}.\n\n\
+         Name a path under the project, relative to it."
+    ))
 }
 
 /// Whether two project-relative paths overlap: equal, or one inside the other.
