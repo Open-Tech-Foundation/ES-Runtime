@@ -666,6 +666,20 @@
               }
             }
           ]
+        },
+        "domSetup": {
+          "description": "Imported after setup, only in test files that get the DOM (--dom, or a test.dom glob).",
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
         }
       },
       "additionalProperties": false

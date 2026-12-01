@@ -201,6 +201,10 @@ pub struct TestSettings {
     /// Modules imported before each test file runs — a polyfill, a global stub,
     /// a fixture registry. In the order written.
     pub setup: Vec<String>,
+    /// Modules imported after `setup`, and only in files that get the DOM
+    /// (`--dom`, or a `test.dom` glob): a DOM library's cleanup hooks, which
+    /// the server tests in the same run must not load (D267).
+    pub dom_setup: Vec<String>,
     /// Modules run once, in a process of their own, before any test file and
     /// torn down after the last. In the order written.
     pub global_setup: Vec<String>,
@@ -490,6 +494,7 @@ const TEST_KEYS: &[&str] = &[
     "strictTags",
     "maxConcurrency",
     "dom",
+    "domSetup",
 ];
 
 /// The keys a `test.tags` entry may carry.
@@ -864,6 +869,10 @@ fn read_test(value: Option<&Value>, file: &str) -> Result<TestSettings, String> 
         Some(Value::String(one)) => vec![one.clone()],
         other => string_array(other, file, "`test`'s `setup`")?,
     };
+    let dom_setup = match map.get("domSetup") {
+        Some(Value::String(one)) => vec![one.clone()],
+        other => string_array(other, file, "`test`'s `domSetup`")?,
+    };
     let global_setup = match map.get("globalSetup") {
         Some(Value::String(one)) => vec![one.clone()],
         other => string_array(other, file, "`test`'s `globalSetup`")?,
@@ -1011,6 +1020,7 @@ fn read_test(value: Option<&Value>, file: &str) -> Result<TestSettings, String> 
         strict_tags,
         coverage,
         setup,
+        dom_setup,
         global_setup,
         timeout,
         jobs,

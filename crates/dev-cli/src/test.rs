@@ -157,6 +157,10 @@ pub struct FileRun {
     /// Modules imported before the file under test, from `--setup` or the
     /// project's `test.setup`. Absolute by the time they get here.
     pub setup: Vec<String>,
+    /// `test.domSetup`: imported after `setup`, in the files that get the DOM
+    /// only (D267). Absolute by the time they get here.
+    #[serde(default)]
+    pub dom_setup: Vec<String>,
     /// Internal parent-to-child: the file holding what global setup provided,
     /// for `inject`. Its presence also says the parent ran global setup.
     pub provided: Option<PathBuf>,
@@ -244,6 +248,16 @@ fn dom_match(patterns: &[String], relative: &str) -> bool {
 impl FileRun {
     /// Whether `file` runs with the DOM realm: `--dom`, or a `test.dom` glob
     /// naming it, matched against its path from the project root.
+    /// The modules `file` imports before it runs: `setup`, then `domSetup`
+    /// when it gets the DOM.
+    pub fn setup_for(&self, file: &Path) -> Vec<String> {
+        let mut modules = self.setup.clone();
+        if self.dom_for(file) {
+            modules.extend(self.dom_setup.iter().cloned());
+        }
+        modules
+    }
+
     pub fn dom_for(&self, file: &Path) -> bool {
         if self.dom {
             return true;
@@ -1457,6 +1471,7 @@ mod tests {
             },
             dom: true,
             dom_files: vec!["src/**".to_string()],
+            dom_setup: Vec::new(),
             import_meta_env: Some(r#"{"MODE":"test"}"#.to_string()),
             setup: vec!["file:///p/setup.ts".to_string()],
             provided: Some(PathBuf::from("/tmp/provided.json")),

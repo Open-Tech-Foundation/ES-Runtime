@@ -304,6 +304,7 @@ OPTIONS:
 
 `setup`, `globalSetup`, `timeout`, `jobs`, `isolation`, `reporter`, `browser`,
 `coverage`, `tags`, `strictTags` and `maxConcurrency` are also esdev.json keys,
+as are `dom` and `domSetup`, which have no flag,
 under \"test\" — the rest (`--update-snapshots`, `--ci`, `--full-diff` and the
 permission flags) are flags only: they decide a single run, not the project:
 
@@ -2073,6 +2074,7 @@ fn parse_test(args: impl Iterator<Item = String>) -> Result<TestConfig, String> 
             source: settings::Source::default(),
             dom,
             dom_files: Vec::new(),
+            dom_setup: Vec::new(),
             import_meta_env: None,
             setup,
             provided,
@@ -3043,16 +3045,13 @@ async fn run_test_file(config: &TestConfig, file: String) -> ExitCode {
     // source.
     // `--dom`, or a `test.dom` glob naming this file (D225).
     let dom = config.run.dom_for(std::path::Path::new(&file));
-    let stripper = if config.run.setup.is_empty() && !dom {
+    let setup = config.run.setup_for(std::path::Path::new(&file));
+    let stripper = if setup.is_empty() && !dom {
         TypeStripper::new()
     } else {
         let entry = es_runtime_default_providers::path::canonicalize(&file)
             .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default().join(&file));
-        TypeStripper::before_with(
-            &entry,
-            dom.then(|| "runtime:dom".to_string()),
-            config.run.setup.clone(),
-        )
+        TypeStripper::before_with(&entry, dom.then(|| "runtime:dom".to_string()), setup)
     };
     // `import.meta.env`, as a bundle has it compiled in (D226).
     let stripper = match &config.run.import_meta_env {
@@ -3160,6 +3159,7 @@ fn select_test_files(
             .run
             .setup
             .iter()
+            .chain(&config.run.dom_setup)
             .chain(&config.global_setup)
             .filter_map(|module| match url::Url::parse(module) {
                 Ok(url) => es_runtime_default_providers::path::file_path(&url),
@@ -3268,8 +3268,8 @@ pub(crate) async fn run_tests_unisolated(
         return ExitCode::FAILURE;
     }
     for file in files {
-        for setup in &config.run.setup {
-            source.push_str(&module_import(setup));
+        for setup in config.run.setup_for(file) {
+            source.push_str(&module_import(&setup));
         }
         let url = es_runtime_default_providers::path::file_url(file)
             .map(|url| url.to_string())

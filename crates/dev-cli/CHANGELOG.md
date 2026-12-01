@@ -26,6 +26,13 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ## [Unreleased]
 
+### Added
+
+- **`test.domSetup` (D267).** Setup modules imported after `test.setup`, only
+  in the files that get the DOM (`--dom`, or a `test.dom` glob). A DOM
+  library's cleanup no longer breaks the server tests in the same run, so one
+  `esdev test` replaces a server run and a `--dom` run.
+
 ### Fixed
 
 - **A linked workspace package's dependencies load (D266).** In a pnpm

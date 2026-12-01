@@ -280,6 +280,9 @@ mod build {
     fn test(key: &str) -> Value {
         match key {
             "setup" => string_or_strings("Imported before each test file."),
+            "domSetup" => string_or_strings(
+                "Imported after setup, only in test files that get the DOM (--dom, or a test.dom glob).",
+            ),
             "globalSetup" => {
                 string_or_strings("Modules whose setup runs once before the files, teardown after.")
             }

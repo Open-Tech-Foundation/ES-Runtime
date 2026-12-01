@@ -666,3 +666,55 @@ fn test_dom_animation_frames_follow_the_test_clock() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// `test.domSetup` runs after `setup`, in the files `test.dom` gives the DOM
+/// and in no other (D267): a DOM library's setup reaches for `document`, which
+/// a server test in the same run does not have.
+#[test]
+fn dom_setup_runs_only_in_files_that_get_the_dom() {
+    let dir = build_dir("t_test_dom_setup");
+    write_in(&dir, "common.js", "globalThis.COMMON = 1;\n");
+    write_in(
+        &dir,
+        "dom-setup.js",
+        "document.body.dataset.setup = 'yes';\nglobalThis.DOM_SETUP = globalThis.COMMON + 1;\n",
+    );
+    write_in(
+        &dir,
+        "esdev.json",
+        r#"{"test":{"setup":"./common.js","domSetup":["./dom-setup.js"],"dom":["**/*.dom.test.js"]}}"#,
+    );
+    write_in(
+        &dir,
+        "ui.dom.test.js",
+        "import { test, expect } from 'runtime:test';\n\
+         test('dom setup ran after setup', () => {\n\
+           expect(globalThis.DOM_SETUP).toBe(2);\n\
+           expect(document.body.dataset.setup).toBe('yes');\n\
+         });\n",
+    );
+    write_in(
+        &dir,
+        "server.test.js",
+        "import { test, expect } from 'runtime:test';\n\
+         test('setup ran, dom setup did not', () => {\n\
+           expect(globalThis.COMMON).toBe(1);\n\
+           expect(globalThis.DOM_SETUP).toBe(undefined);\n\
+         });\n",
+    );
+    let out = esdev_in(&dir)
+        .arg("test")
+        .output()
+        .expect("spawn esdev test");
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    assert!(stdout(&out).contains("2 files passed"), "{}", stdout(&out));
+
+    // A bad shape is refused like `setup`'s.
+    write_in(&dir, "esdev.json", r#"{"test":{"domSetup":true}}"#);
+    let out = esdev_in(&dir)
+        .arg("test")
+        .output()
+        .expect("spawn esdev test");
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("domSetup"), "{}", stderr(&out));
+}

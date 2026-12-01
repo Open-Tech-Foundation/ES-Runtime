@@ -187,6 +187,7 @@ impl Settings {
         let root = &self.source.root;
         let TestSettings {
             setup,
+            dom_setup,
             global_setup,
             timeout,
             jobs,
@@ -213,6 +214,10 @@ impl Settings {
         config.run.setup = config
             .run
             .setup
+            .iter()
+            .map(|module| module_url(root, module))
+            .collect::<Result<_, _>>()?;
+        config.run.dom_setup = dom_setup
             .iter()
             .map(|module| module_url(root, module))
             .collect::<Result<_, _>>()?;

@@ -5347,3 +5347,13 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 
 **Consequences:** a pnpm workspace package develops against an app without copying. Not covered: a hoisted layout (npm/Yarn workspaces), where a dependency sits in `<repo>/node_modules` and admitting its directory alone would not find the siblings it imports; that stays monorepo support (P2).
 
+### D267 — `test.domSetup`: setup modules for the files that get the DOM · *Accepted (2026-12-01)* · *extends D225*
+
+**Context:** reported by AFW. `test.dom` (D225) gives the DOM to some files so one `esdev test` can replace a server run and a DOM run. But `test.setup` runs before every file, and a DOM setup (`@opentf/afw-test/setup`, which registers `afterEach(cleanup)` and reads `document`) breaks the server tests in the same run, so the starters still run `esdev test` twice.
+
+**Decision (maintainer, 2026-12-01):** `test.domSetup` — a module or a list, resolved like `setup` — is imported after `setup`, in each file `--dom` or a `test.dom` glob gives the DOM, and in no other. No flag: a run with `--dom` gives every file the DOM, so `--setup` already covers it.
+
+**Compared:** Vitest and Jest split a run into projects, each with its own environment and setup files; that is a second config per environment for what here is one list. `environmentMatchGlobs` (Vitest's older form) chose the environment by glob but had no per-environment setup.
+
+**Rejected:** setup keyed by arbitrary globs — a second way to say which files get the DOM, which `test.dom` already says; it would drift from it.
+
