@@ -86,6 +86,75 @@ fn a_strict_import_policy_refuses_every_unapproved_package_a_build_ships() {
     assert!(err.contains("denied: aws-sdk"), "{err}");
 }
 
+/// esdev bundles CSS itself, outside the bundler whose graph the policy
+/// judges, so a stylesheet target, a stylesheet an HTML page links and a
+/// `url()` into a package are each judged the same way a script is.
+#[test]
+fn a_stylesheet_is_held_to_the_import_policy_like_a_script() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("policy_css");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let pkg = dir.join("node_modules/theme");
+    std::fs::create_dir_all(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("package.json"),
+        r#"{"name":"theme","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    std::fs::write(pkg.join("style.css"), ".from-theme{color:purple}\n").unwrap();
+    std::fs::write(pkg.join("font.woff2"), "x").unwrap();
+    std::fs::write(
+        dir.join("src/imports.css"),
+        "@import \"theme/style.css\";\n.local{color:red}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/font.css"),
+        "@font-face{font-family:t;src:url(\"../node_modules/theme/font.woff2\")}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("index.html"),
+        "<!doctype html><html><head><link rel=\"stylesheet\" href=\"./src/imports.css\"></head><body></body></html>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("esdev.json"),
+        r#"{"build":{"importPolicy":"./import-policy.json","targets":{
+            "imports":{"entry":"src/imports.css","out":"dist/imports.css"},
+            "font":{"entry":"src/font.css","out":"dist/font.css"},
+            "web":{"entry":"index.html","outDir":"dist/web"}}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("import-policy.json"),
+        r#"{ "allow": ["./src", "./index.html"], "deny": ["theme"] }"#,
+    )
+    .unwrap();
+    for target in ["imports", "font", "web"] {
+        let out = build_in(&dir, target);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{target} built: {err}");
+        assert!(err.contains("denied: theme"), "{target}: {err}");
+    }
+    assert!(!dir.join("dist").exists(), "nothing is written");
+
+    // Approved, the same stylesheet ships the package's rules.
+    std::fs::write(
+        dir.join("import-policy.json"),
+        r#"{ "allow": ["./src", "./index.html", "theme"] }"#,
+    )
+    .unwrap();
+    let out = build_in(&dir, "imports");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let css = std::fs::read_to_string(dir.join("dist/imports.css")).unwrap();
+    assert!(css.contains(".from-theme"), "{css}");
+}
+
 #[test]
 fn a_report_mode_policy_ships_and_lists_what_it_does_not_name_but_never_a_denied_package() {
     let dir = policy_project(

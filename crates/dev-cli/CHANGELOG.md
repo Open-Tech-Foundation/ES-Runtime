@@ -28,6 +28,11 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Fixed
 
+- **The import policy holds stylesheets too.** esdev bundles CSS itself, and
+  the policy judged only the JavaScript bundler's graph, so a CSS target or a
+  stylesheet an HTML page links shipped a denied package's `@import` and the
+  files its `url()`s named. Both are now judged like a script.
+
 - **`--trace-permissions` prints a line that runs as pasted.** It dropped the
   script's arguments, printed `-e=<code>` in place of the snippet, and left a
   name with a space unquoted, so the deploy line ran a different program or

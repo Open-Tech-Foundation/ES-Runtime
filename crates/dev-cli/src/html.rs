@@ -657,9 +657,12 @@ fn canonical(path: &Path) -> PathBuf {
 /// stylesheet whose name never changed when the file it `@import`s did — a
 /// stale-cache bug that only appears in production, and only for the people who
 /// visited before the change.
+#[allow(clippy::too_many_arguments)]
 fn stylesheet(
     path: &Path,
     source: Option<String>,
+    root: &Path,
+    import_policy: Option<&Path>,
     assets: &Path,
     hash: bool,
     minify: bool,
@@ -667,6 +670,16 @@ fn stylesheet(
     written: &mut usize,
 ) -> Result<Vec<u8>, String> {
     let bundled = crate::css::build_source(path, source, minify)?;
+    // The import policy holds a linked stylesheet as it holds the scripts: an
+    // `@import` of a package and a `url()` into one both ship that package.
+    let shipped = crate::policy::Graph::from_files(
+        std::iter::once(path.to_path_buf())
+            .chain(bundled.read_files.iter().cloned())
+            .chain(bundled.referenced.iter().map(|r| r.path.clone())),
+    );
+    for warning in crate::policy::judge_bundle(import_policy, &shipped, root)? {
+        crate::bundler::warn(warning);
+    }
     // Read here rather than by the bundler, so no bundler knows to watch it:
     // the linked file itself (a `.scss` included) and every `@import` behind it.
     crate::build::record_stylesheet_files(
@@ -828,6 +841,8 @@ pub async fn build(
                         stylesheet(
                             &path,
                             compiled,
+                            root,
+                            import_policy,
                             &assets,
                             hash,
                             minify,

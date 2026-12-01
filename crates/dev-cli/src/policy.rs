@@ -39,6 +39,19 @@ impl Graph {
         rolldown::plugin::Pluginable::new_shared(Recorder(self.clone()))
     }
 
+    /// A graph of files read without the bundler: a stylesheet, everything it
+    /// `@import`s and every file its `url()`s ship. esdev bundles CSS itself,
+    /// so no bundler plugin sees those files, and a policy that judged only
+    /// the bundler's graph let a denied package's stylesheet through.
+    pub fn from_files(files: impl IntoIterator<Item = PathBuf>) -> Graph {
+        Graph(Arc::new(Mutex::new(
+            files
+                .into_iter()
+                .map(|file| file.to_string_lossy().into_owned())
+                .collect(),
+        )))
+    }
+
     fn ids(&self) -> Vec<String> {
         self.0
             .lock()

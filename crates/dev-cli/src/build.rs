@@ -865,6 +865,14 @@ fn build_stylesheet_entry(config: &BuildConfig, cwd: &Path) -> Result<(String, S
         .unwrap_or(Path::new("."))
         .join(crate::html::ASSET_DIR);
     let bundled = crate::css::build(&source, config.minify)?;
+    let shipped = crate::policy::Graph::from_files(
+        std::iter::once(source.clone())
+            .chain(bundled.read_files.iter().cloned())
+            .chain(bundled.referenced.iter().map(|r| r.path.clone())),
+    );
+    for warning in crate::policy::judge_bundle(config.import_policy.as_deref(), &shipped, cwd)? {
+        crate::bundler::warn(warning);
+    }
     let mut code = bundled.code;
     for referenced in bundled.referenced {
         let bytes = std::fs::read(&referenced.path)

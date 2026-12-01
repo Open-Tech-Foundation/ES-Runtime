@@ -28,7 +28,7 @@ The policy is a JSON file in the repository, named by `esdev.json`:
 ```
 
 Every build then judges every module read into each bundle — server and
-browser targets alike, and the builds `esdev start` makes, so a refusal shows
+browser targets alike, stylesheets and the files their `url()`s ship included, and the builds `esdev start` makes, so a refusal shows
 on a developer's machine before it reaches CI. Nothing on the command line
 turns it off or loosens it. Every rule of the file is in the
 [`esdev build` reference](/esdev/build#dependency-policy).
