@@ -267,6 +267,12 @@ While a server entry restarts, a request for it waits until it listens again,
 as a production gateway's health check would, and a `GET`, `HEAD` or `OPTIONS`
 the old process closed without answering is sent to the new one. A target that
 does not come back within 10 s answers `502` with why.
+
+Only requests through the proxy wait. A request straight to a server entry's
+own port reaches that process, and while it restarts nothing listens there, so
+the connection is refused, as it is for a production instance that restarts
+with no gateway in front. A client that has to ride out restarts, such as an
+end-to-end test, goes through the web entry's `proxy`.
 [`esdev preview`](/esdev/start/preview) runs no servers, so there only URL
 targets apply.
 
