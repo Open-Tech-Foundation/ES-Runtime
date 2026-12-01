@@ -74,6 +74,116 @@ pub fn linked_packages(root: &Path) -> Vec<PathBuf> {
     linked
 }
 
+/// The sections of a linked package's `package.json` its *runtime* needs: what
+/// the app's code reaches when it imports the package. Its `devDependencies`
+/// are for working on the package itself.
+const RUNTIME_SECTIONS: &[&str] = &["dependencies", "optionalDependencies", "peerDependencies"];
+
+/// At most this many packages are admitted behind the linked ones — a bound on
+/// the walk, far past any real dependency tree.
+const MAX_BEHIND: usize = 10_000;
+
+/// The roots a project's modules may load from outside it: each linked
+/// package (D234), and what those packages depend on where a pnpm workspace
+/// keeps it — `<repo>/node_modules/.pnpm/<id>/node_modules/<name>`, outside
+/// both the project and the linked package (D266).
+///
+/// A store package's root is its `.pnpm/<id>` directory: it holds the package
+/// and links to the packages it depends on, so a bare import from inside it is
+/// found there, and the walk is bounded by it as by any root. Followed only
+/// from the linked packages, through their runtime dependencies: nothing the
+/// project did not declare, and nothing those declared packages do not need.
+pub fn linked_roots(root: &Path) -> Vec<PathBuf> {
+    let direct = linked_packages(root);
+    let real_root = es_runtime_default_providers::path::canonicalize(root)
+        .unwrap_or_else(|_| root.to_path_buf());
+    let mut roots = direct.clone();
+    // Each package to read, with the root its own walk is bounded by.
+    let mut queue: Vec<(PathBuf, PathBuf)> =
+        direct.iter().map(|d| (d.clone(), d.clone())).collect();
+    let mut seen = std::collections::HashSet::new();
+    while let Some((package, bound)) = queue.pop() {
+        if !seen.insert(package.clone()) || seen.len() > MAX_BEHIND {
+            continue;
+        }
+        for name in runtime_dependencies(&package) {
+            let Some(found) = installed(&name, &package, &bound) else {
+                continue;
+            };
+            if found.starts_with(&real_root) {
+                continue;
+            }
+            let Some(store) = store_root(&found) else {
+                // Not in a store: either inside a root already, or nothing
+                // this rule admits.
+                continue;
+            };
+            if !roots.contains(&store) {
+                roots.push(store.clone());
+            }
+            queue.push((found, store));
+        }
+    }
+    roots
+}
+
+/// The names `package`'s manifest lists in its runtime sections.
+fn runtime_dependencies(package: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(package.join("package.json")) else {
+        return Vec::new();
+    };
+    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for section in RUNTIME_SECTIONS {
+        if let Some(deps) = manifest
+            .get(*section)
+            .and_then(serde_json::Value::as_object)
+        {
+            names.extend(deps.keys().cloned());
+        }
+    }
+    names
+}
+
+/// Where `name` is installed for `package`: the first `node_modules/<name>`
+/// from its directory up to `bound`, as the loader's walk finds it, real.
+fn installed(name: &str, package: &Path, bound: &Path) -> Option<PathBuf> {
+    let mut dir = Some(package);
+    while let Some(here) = dir {
+        let candidate = name
+            .split('/')
+            .fold(here.join("node_modules"), |dir, part| dir.join(part));
+        if let Ok(real) = es_runtime_default_providers::path::canonicalize(&candidate)
+            && real.is_dir()
+        {
+            return Some(real);
+        }
+        if here == bound {
+            break;
+        }
+        dir = here.parent();
+    }
+    None
+}
+
+/// The `.pnpm/<id>` directory a store package is installed under, or `None`
+/// when `package` is not in a pnpm store.
+fn store_root(package: &Path) -> Option<PathBuf> {
+    let mut dir = package.parent();
+    while let Some(here) = dir {
+        if here.file_name().is_some_and(|name| name == "node_modules") {
+            let id = here.parent()?;
+            let store = id.parent()?;
+            return (store.file_name().is_some_and(|name| name == ".pnpm"))
+                .then(|| id.to_path_buf());
+        }
+        dir = here.parent();
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

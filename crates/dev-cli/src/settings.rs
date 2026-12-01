@@ -404,7 +404,7 @@ impl Source {
                 Some(self.root.clone()),
             )),
             converter: crate::commonjs::converter(),
-            linked: crate::linked::linked_packages(&self.root),
+            linked: crate::linked::linked_roots(&self.root),
         }
     }
 

@@ -178,7 +178,10 @@ cd /app   && esrun dist/server.js                      # root: /app, with or
   `workspace:`, installed as a link that leads out of the project, is a root of
   its own under `esdev`: its modules load, its own `node_modules` resolves its
   dependencies, the walk from inside it stops at it, and `esdev start` and
-  `--watch` rebuild when it changes. A link nobody declared is refused. `esrun`
+  `--watch` rebuild when it changes. In a pnpm workspace those dependencies
+  are links into the workspace's `node_modules/.pnpm` store, and each one the
+  linked package depends on, directly or through another, loads too. A link
+  nobody declared is refused. `esrun`
   admits none: what it runs is a bundle, and `esdev build` has already put the
   linked code in it.
 </Callout>

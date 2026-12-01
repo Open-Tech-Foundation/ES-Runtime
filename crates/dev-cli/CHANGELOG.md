@@ -28,6 +28,12 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Fixed
 
+- **A linked workspace package's dependencies load (D266).** In a pnpm
+  workspace, a `link:`/`workspace:` package's own dependencies are links into
+  the workspace's `.pnpm` store, outside the app, and `esdev test` refused
+  them ("resolves outside the project root"). What a linked package depends
+  on, directly or through another, now loads.
+
 - **`esdev upgrade` never installs a build for another machine.** A platform
   with no release (an architecture other than x86-64 or arm64, or an OS other
   than Linux, macOS or Windows) was treated as Linux x86-64 and downloaded

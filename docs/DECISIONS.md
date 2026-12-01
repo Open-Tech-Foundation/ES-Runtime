@@ -5337,3 +5337,13 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 
 **Rejected:** confining the bundler's module reads (an alias to `../shared`) — a hoisted workspace member reads its dependencies from outside itself, which D234 leaves to monorepo support; the import policy judges what ships. The programmatic `runtime:build` API is a tool's, under esdev's full grant, and is not checked.
 
+### D266 — A linked package's dependencies in a pnpm workspace store load too · *Accepted (2026-12-01)* · *extends D234*
+
+**Context:** reported by AFW. A package linked from a pnpm workspace (`"@opentf/afw-docs": "link:<repo>/packages/afw-docs"`) has its own dependencies as links into `<repo>/node_modules/.pnpm/<id>/node_modules/`, outside both the app and the linked package. D234 left that out, so `esdev test` refused `@opentf/syntax-highlighter`, and AFW still copied packages into `node_modules` to test and benchmark.
+
+**Decision (maintainer, 2026-12-01):** starting from the linked packages, esdev follows each one's runtime dependencies (`dependencies`, `optionalDependencies`, `peerDependencies`) where the loader's walk finds them, transitively. A dependency installed in a pnpm store admits its `.pnpm/<id>` directory as a root: it holds the package and the links to what it depends on, so a bare import from inside it resolves there and the walk is bounded by it like any root. Roots used for resolution only; the dev loop still watches the linked packages, not the store.
+
+**Rejected:** widening the root to the workspace — D79's boundary, and the workspace holds other apps and their secrets. Admitting the whole `.pnpm` store — any package installed anywhere in the workspace would load. Following `devDependencies` — they are for working on the package, not what the app reaches.
+
+**Consequences:** a pnpm workspace package develops against an app without copying. Not covered: a hoisted layout (npm/Yarn workspaces), where a dependency sits in `<repo>/node_modules` and admitting its directory alone would not find the siblings it imports; that stays monorepo support (P2).
+

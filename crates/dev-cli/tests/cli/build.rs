@@ -1153,3 +1153,108 @@ fn build_rejects_a_missing_entry_and_a_second_one() {
         stderr(&absent)
     );
 }
+
+/// **A linked package's dependencies load from a pnpm workspace's store**
+/// (D266): the package lives in the workspace, and what it depends on is a
+/// link into `<repo>/node_modules/.pnpm/<id>/node_modules/`, outside both the
+/// app and the package. Each such entry, reached through the linked package's
+/// own dependencies, is a root; a store package nothing declared is not.
+#[cfg(unix)]
+#[test]
+fn a_linked_workspace_packages_store_dependencies_load() {
+    use std::os::unix::fs::symlink;
+    let base = build_dir("b_linked_store");
+    let repo = base.join("repo");
+    let app = base.join("app");
+    let package = |dir: &Path, name: &str, deps: &str, index: &str| {
+        std::fs::create_dir_all(dir).expect("mkdir");
+        write_in(
+            dir,
+            "package.json",
+            &format!(
+                r#"{{"name":"{name}","version":"1.0.0","type":"module","exports":"./index.js","dependencies":{{{deps}}}}}"#
+            ),
+        );
+        write_in(dir, "index.js", index);
+    };
+    let store = repo.join("node_modules/.pnpm");
+    // `highlighter` depends on `tokens`; pnpm links them side by side.
+    package(
+        &store.join("highlighter@1.0.0/node_modules/highlighter"),
+        "highlighter",
+        r#""tokens":"1.0.0""#,
+        "import { n } from 'tokens';\nexport const highlight = () => n * 2;\n",
+    );
+    package(
+        &store.join("tokens@1.0.0/node_modules/tokens"),
+        "tokens",
+        "",
+        "export const n = 21;\n",
+    );
+    package(
+        &store.join("undeclared@1.0.0/node_modules/undeclared"),
+        "undeclared",
+        "",
+        "export default 'undeclared';\n",
+    );
+    symlink(
+        store.join("tokens@1.0.0/node_modules/tokens"),
+        store.join("highlighter@1.0.0/node_modules/tokens"),
+    )
+    .expect("link tokens");
+    let lib = repo.join("packages/docs");
+    package(
+        &lib,
+        "docs",
+        r#""highlighter":"workspace:*""#,
+        "export { highlight } from 'highlighter';\n",
+    );
+    std::fs::create_dir_all(lib.join("node_modules")).expect("mkdir");
+    symlink(
+        store.join("highlighter@1.0.0/node_modules/highlighter"),
+        lib.join("node_modules/highlighter"),
+    )
+    .expect("link highlighter");
+
+    std::fs::create_dir_all(app.join("node_modules")).expect("mkdir");
+    symlink(&lib, app.join("node_modules/docs")).expect("link docs");
+    symlink(
+        store.join("undeclared@1.0.0/node_modules/undeclared"),
+        app.join("node_modules/undeclared"),
+    )
+    .expect("link undeclared");
+    write_in(
+        &app,
+        "package.json",
+        r#"{"name":"app","type":"module","dependencies":{"docs":"link:../repo/packages/docs","undeclared":"^1.0.0"}}"#,
+    );
+    write_in(
+        &app,
+        "docs.test.js",
+        "import { test, expect } from 'runtime:test';\n\
+         import { highlight } from 'docs';\n\
+         test('through the store', () => expect(highlight()).toBe(42));\n",
+    );
+    let out = esdev_in(&app)
+        .arg("test")
+        .output()
+        .expect("spawn esdev test");
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+
+    // A store package only the app's own undeclared link reaches stays out.
+    write_in(
+        &app,
+        "stray.js",
+        "import u from 'undeclared';\nconsole.log(u);\n",
+    );
+    let stray = esdev_in(&app)
+        .arg("stray.js")
+        .output()
+        .expect("spawn esdev");
+    assert!(!stray.status.success(), "{}", stdout(&stray));
+    assert!(
+        stderr(&stray).contains("outside the project root"),
+        "{}",
+        stderr(&stray)
+    );
+}
