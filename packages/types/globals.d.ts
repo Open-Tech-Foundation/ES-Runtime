@@ -70,10 +70,11 @@ interface WorkerOptions {
    * Omitted, the worker takes the ceiling of the agent that started it (set by
    * `--max-heap=<mb>`, and by default sized from the container's memory limit
    * or the host's memory). Named, it may only **lower** that; asking for more
-   * throws.
+   * throws. A named ceiling holds the worker's `ArrayBuffer` and typed-array
+   * storage too, which a heap ceiling alone never sees.
    *
    * Reaching it ends that worker and no other: the parent's `error` fires with
-   * `e.error.name === "ERR_WORKER_OUT_OF_MEMORY"`.
+   * `e.error.code === "ERR_WORKER_OUT_OF_MEMORY"`.
    *
    * ```ts
    * new Worker(url, { memory: 64 });

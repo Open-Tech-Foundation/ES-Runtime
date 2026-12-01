@@ -297,8 +297,10 @@ every ancestor without an `onerror`.
 ## Limits
 
 Each worker's isolate carries its own heap ceiling: its parent's, or lower if
-the spawn named one. Reaching it ends that worker and no other, with
-`e.error.name === "ERR_WORKER_OUT_OF_MEMORY"` naming the limit. Node is the only
+the spawn named one. A ceiling the spawn named holds the worker's
+`ArrayBuffer`s too, which V8's heap ceiling never sees (D261). Reaching it ends
+that worker and no other, with `e.error.code === "ERR_WORKER_OUT_OF_MEMORY"`
+and the limit in the message. Node is the only
 other runtime with a per-worker ceiling (`resourceLimits.maxOldGenerationSizeMb`);
 in Deno and Bun a runaway job takes the whole process with it.
 

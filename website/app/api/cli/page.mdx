@@ -413,6 +413,7 @@ esrun --max-heap=512 app.js    # pin it
 | | |
 | --- | --- |
 | Applies to | this agent, and as the ceiling every worker it starts inherits |
+| Counts | the JavaScript heap. `ArrayBuffer` and typed-array storage lives outside it, as in Node and Deno; a worker given `memory` is held to that number for both |
 | A worker may | lower it with `new Worker(url, { memory: 64 })` — never raise it |
 | Reaching it | ends that agent; a worker's parent gets `ERR_WORKER_OUT_OF_MEMORY` |
 

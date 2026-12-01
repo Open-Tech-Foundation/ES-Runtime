@@ -5290,3 +5290,14 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 - **`ERR_NOT_FOUND`** for a package specifier that does not resolve — no `package.json`, no `imports` map, a subpath `exports`/`imports` does not define or withdrew with `null` — as a missing module file already was.
 
 **Rejected:** Node's finer codes (`ERR_PACKAGE_PATH_NOT_EXPORTED`, `ERR_UNKNOWN_BUILTIN_MODULE`, `ERR_UNSUPPORTED_ESM_URL_SCHEME`, …) — a program's branch is "it is not there" or "esrun will not load that", and each finer code is a contract kept for ever. Coding every remaining site — a malformed `package.json` or an invalid specifier has no classification a program acts on.
+
+### D261 — A worker's `memory` holds its `ArrayBuffer`s too; host-named worker failures arrive as `code` · *Accepted (2026-12-01)* · *extends D227's buffer ceiling to `Worker`*
+
+**Context:** found in the pre-release review. `new Worker(url, { memory: 64 })` set the worker's V8 heap ceiling and nothing else; `ArrayBuffer` storage is allocated outside the heap, so the worker held 2.5 GB of typed arrays under a 64 MB ceiling. D227 had already given `runtime:workers` isolates a counting allocator for exactly this reason. Separately, the worker's out-of-memory failure arrived with `ERR_WORKER_OUT_OF_MEMORY` as the error's `name`, while the errors page lists it as a code, Node puts it on `code`, and isolates already turn a host-named `ERR_ISOLATE_*` into `code`.
+
+**Decision (maintainer, 2026-12-01):**
+- **A `memory` a spawn names holds the worker's buffers to the same number of megabytes as its heap,** through D227's allocator — refused, not terminated, so buffers allocated and dropped in a loop still run; live data past the ceiling ends the worker with `ERR_WORKER_OUT_OF_MEMORY`. A worker that names no `memory` inherits its parent's limits as before. One place sets this for workers and isolates alike.
+- **A host-named worker failure (`ERR_WORKER_*`) is rebuilt as an `Error` with that `code`,** as isolates' are.
+- **`--max-heap` stays the JavaScript heap,** as Node's `--max-old-space-size` and Deno's are; the CLI reference now says buffers are outside it.
+
+**Rejected:** capping the main agent's buffers at `--max-heap` — a service streaming large files through `ArrayBuffer`s would start failing at a number that was chosen for the heap; a process-wide memory ceiling belongs to the container. **Rejected:** keeping `name` alongside `code` for compatibility — alpha, and a name that is a code reads as neither.

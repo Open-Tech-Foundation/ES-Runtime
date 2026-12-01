@@ -533,19 +533,14 @@ fn isolate_spec(
     })
 }
 
-/// An isolate's ceilings: a worker's, on a thread it must not block — so
-/// `Atomics.wait` throws there, as on the agent driving the loop — and with its
-/// `ArrayBuffer`s held to the same number of megabytes as its heap, since
-/// V8's heap ceiling does not reach them (D227).
+/// An isolate's ceilings: a worker's — `ArrayBuffer`s included — on a thread
+/// it must not block, so `Atomics.wait` throws there, as on the agent driving
+/// the loop.
 fn isolate_limits(
     parent: es_runtime_common::Limits,
     memory_mb: u64,
 ) -> std::result::Result<es_runtime_common::Limits, OpError> {
-    let limits = worker_limits(parent, memory_mb, "an isolate")?.with_can_block(false);
-    Ok(match limits.heap_limit_bytes {
-        Some(bytes) if memory_mb > 0 => limits.with_buffer_limit_bytes(bytes),
-        _ => limits,
-    })
+    Ok(worker_limits(parent, memory_mb, "an isolate")?.with_can_block(false))
 }
 
 /// The URL an isolate made from a string reports as `import.meta.url` and
@@ -665,7 +660,13 @@ fn worker_limits(
             ),
         ));
     }
-    Ok(limits.with_heap_limit_bytes(requested))
+    // `memory` holds the agent's `ArrayBuffer`s to the same number of
+    // megabytes as its heap: V8's heap ceiling never sees their bytes, so a
+    // worker given 64 MB could otherwise hold gigabytes in typed arrays —
+    // the runaway job `memory` exists to contain (D227, D261).
+    Ok(limits
+        .with_heap_limit_bytes(requested)
+        .with_buffer_limit_bytes(requested))
 }
 
 // ---- the worker's half ------------------------------------------------------
@@ -1147,6 +1148,11 @@ mod tests {
         let parent = Limits::default().with_heap_limit_bytes(256 * MB);
         let child = worker_limits(parent, 64, "a worker").expect("64MB is under 256MB");
         assert_eq!(child.heap_limit_bytes, Some(64 * MB));
+        // Its `ArrayBuffer`s are held to the same ceiling (D261).
+        assert_eq!(child.buffer_limit_bytes, Some(64 * MB));
+        // Asking for nothing leaves the parent's limits as they were.
+        let inherited = worker_limits(parent, 0, "a worker").expect("no request");
+        assert_eq!(inherited.buffer_limit_bytes, parent.buffer_limit_bytes);
     }
 
     /// Narrowing only — the rule `permissions` already follows.

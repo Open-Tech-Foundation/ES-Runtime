@@ -13,6 +13,15 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Changed
 
+- **A worker's `memory` holds its `ArrayBuffer`s too (D261).** V8's heap
+  ceiling never sees typed-array storage, so a worker given `memory: 64` could
+  hold gigabytes in buffers. A named ceiling now applies to both, as it already
+  did for `runtime:workers` isolates; buffers allocated and dropped in a loop
+  still run. The out-of-memory error now carries `ERR_WORKER_OUT_OF_MEMORY` on
+  `e.error.code`, as Node does and as the errors page lists it; it was the
+  error's `name`. `--max-heap` still counts the JavaScript heap only, and the
+  CLI reference now says so.
+
 - **More failures carry a stable `code` (D260).** `ERR_PROTOCOL` is new, for
   a server that breaks HTTP: a response that does not parse, an HTTP/1.0
   answer, an invalid status. `ERR_UNSUPPORTED_MODULE` is new, for an import

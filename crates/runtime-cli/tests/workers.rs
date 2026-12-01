@@ -576,6 +576,44 @@ fn a_worker_cannot_be_granted_what_its_parent_lacks() {
     );
 }
 
+/// `memory` holds a worker's `ArrayBuffer`s too (D261): V8's heap ceiling
+/// never sees their bytes, so before this a worker given 64 MB held 2.5 GB in
+/// typed arrays. Buffers allocated and dropped in a loop still run.
+#[test]
+fn a_worker_s_memory_ceiling_holds_its_array_buffers() {
+    let out = run(
+        "buffer-hog",
+        r#"
+        self.onmessage = (e) => {
+          if (e.data === "churn") {
+            for (let i = 0; i < 100; i++) new Uint8Array(8 * 1024 * 1024)[0] = 1;
+            postMessage("churned");
+            return;
+          }
+          const keep = [];
+          for (let i = 0; i < 40; i++) keep.push(new Uint8Array(64 * 1024 * 1024).fill(1));
+          postMessage("held " + keep.length * 64 + " MB");
+        };
+        "#,
+        r#"
+        for (const job of ["churn", "hog"]) {
+          const w = new Worker(new URL("WORKER_URL", import.meta.url), { memory: 64 });
+          await new Promise((done) => {
+            w.onmessage = (e) => { console.log(e.data); w.terminate(); done(); };
+            w.onerror = (e) => { console.log(e.error.code); e.preventDefault(); done(); };
+            w.postMessage(job);
+          });
+        }
+        "#,
+        &["--allow-workers", "--allow-imports"],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(
+        stdout(&out).lines().collect::<Vec<_>>(),
+        ["churned", "ERR_WORKER_OUT_OF_MEMORY"]
+    );
+}
+
 #[test]
 fn a_worker_is_held_to_the_memory_it_was_given() {
     // Node is the only peer with a per-worker memory ceiling at all
@@ -593,7 +631,7 @@ fn a_worker_is_held_to_the_memory_it_was_given() {
         r#"
         const w = new Worker(new URL("WORKER_URL", import.meta.url), { memory: 64 });
         w.onerror = (e) => {
-          console.log("failed:", e.error.name, "|", e.message);
+          console.log("failed:", e.error.name, e.error.code, "|", e.message);
           e.preventDefault();
           w.terminate();
         };
@@ -604,7 +642,7 @@ fn a_worker_is_held_to_the_memory_it_was_given() {
     assert!(out.status.success(), "stderr: {}", stderr(&out));
     assert!(
         stdout(&out).contains(
-            "failed: ERR_WORKER_OUT_OF_MEMORY | worker terminated: it reached its 64MB memory limit"
+            "failed: Error ERR_WORKER_OUT_OF_MEMORY | worker terminated: it reached its 64MB memory limit"
         ),
         "stdout: {}",
         stdout(&out)

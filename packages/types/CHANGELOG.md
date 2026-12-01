@@ -18,6 +18,8 @@ itself.
 - `WorkerOptions.permissions` says that naming a permission the spawning agent
   does not hold throws `NotAllowedError` (`ERR_CAPABILITY_DENIED`), as esrun
   now does.
+- `WorkerOptions.memory` says it holds `ArrayBuffer` storage too, and that
+  the out-of-memory error carries `ERR_WORKER_OUT_OF_MEMORY` on `code`.
 
 ## [0.25.0] - 2026-11-26
 

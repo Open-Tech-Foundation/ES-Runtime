@@ -118,6 +118,14 @@
       ? ERROR_CLASSES[failure.name]
       : Error;
     const error = new Class(failure.message);
+    // The host names its own failures by code — `ERR_WORKER_OUT_OF_MEMORY`,
+    // Node's code for the same condition — and a code is read from `code`,
+    // as every host error's is and as `runtime:workers` isolates do.
+    if (typeof failure.code !== "string" && /^ERR_WORKER_[A-Z_]+$/.test(failure.name ?? "")) {
+      error.code = failure.name;
+      if (failure.stack) error.stack = failure.stack;
+      return error;
+    }
     if (failure.name && failure.name !== error.name) error.name = failure.name;
     // The worker's stack, not the pump's: the frames that matter are the ones
     // in the agent that failed, and this realm's are noise.
