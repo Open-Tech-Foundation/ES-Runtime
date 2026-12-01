@@ -48,8 +48,10 @@ interface WorkerOptions {
    *
    * A worker can never be granted what the agent spawning it does not itself
    * hold, so no chain of spawns widens the original grant — `"inherit"` is a
-   * ceiling, not an escape. An unknown name throws rather than being skipped: a
-   * dropped typo would leave the worker taking the degraded path forever.
+   * ceiling, not an escape. An unknown name throws a `TypeError`, and a name
+   * the spawning agent does not hold throws a `NotAllowedError`
+   * (`ERR_CAPABILITY_DENIED`), rather than being skipped: a dropped grant
+   * would leave the worker taking the degraded path forever.
    *
    * Non-standard, and necessarily so: the HTML `Worker` has no notion of a
    * capability, and a deny-by-default runtime has to say somewhere what a

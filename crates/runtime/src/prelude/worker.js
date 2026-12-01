@@ -169,7 +169,7 @@
   // `new Worker(url, { permissions })`: what the worker may do.
   //
   //   omitted    nothing. A worker starts confined and is granted explicitly
-  //   [ … ]      exactly these, still bounded by what this agent holds
+  //   [ … ]      exactly these — each one this agent must hold itself
   //   "inherit"  everything this agent holds
   //
   // An unknown name **throws** rather than being skipped. Dropping it silently
@@ -191,7 +191,7 @@
           `names, not ${JSON.stringify(value)}`,
       );
     }
-    return value.map((entry) => {
+    const names = value.map((entry) => {
       const name = String(entry);
       if (!PERMISSION_NAMES.includes(name)) {
         throw new TypeError(
@@ -201,6 +201,27 @@
       }
       return name;
     });
+    // A name this agent does not hold throws too, for the same reason an
+    // unknown one does: the host would drop it, and the worker would take the
+    // path without it with nothing saying why. `"inherit"` asks for whatever
+    // this agent holds, so only an explicit list is held to it.
+    const denied = __ops.process_permissions_denied();
+    const missing = names.filter((name) => denied.includes(name));
+    if (missing.length > 0) {
+      const error = new DOMException(
+        `a Worker cannot be granted ${missing.map((n) => JSON.stringify(n)).join(", ")}: ` +
+          "this agent does not hold it, and a worker is never granted more than " +
+          "its parent (pass only what this agent holds, or \"inherit\")",
+        "NotAllowedError",
+      );
+      Object.defineProperty(error, "code", {
+        value: "ERR_CAPABILITY_DENIED",
+        configurable: true,
+        writable: true,
+      });
+      throw error;
+    }
+    return names;
   }
 
   // `new Worker(url, { memory })`: the worker's heap ceiling, **in megabytes**

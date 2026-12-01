@@ -551,21 +551,29 @@ fn a_malformed_env_option_throws_from_the_constructor() {
 #[test]
 fn a_worker_cannot_be_granted_what_its_parent_lacks() {
     // The whole point of narrowing-only: a sandboxed program must not be able
-    // to escape by spawning something less sandboxed than itself.
+    // to escape by spawning something less sandboxed than itself. Asking is
+    // refused at the call (D259), rather than dropped for the worker to find
+    // out later: no worker is started.
     let out = run(
         "narrow",
         r#"
-        import { permissions } from "runtime:process";
-        postMessage(permissions.denied.includes("net") ? "net denied" : "net granted");
+        postMessage("started");
         "#,
         r#"
-        const w = new Worker(new URL("WORKER_URL", import.meta.url), { permissions: ["net"] });
-        w.onmessage = (e) => { console.log(e.data); w.terminate(); };
+        try {
+          new Worker(new URL("WORKER_URL", import.meta.url), { permissions: ["net"] });
+          console.log("constructed");
+        } catch (e) {
+          console.log(e.name, e.code, e.message.includes('"net"'));
+        }
         "#,
         &["--allow-all", "--deny-net"],
     );
     assert!(out.status.success(), "stderr: {}", stderr(&out));
-    assert_eq!(stdout(&out).trim(), "net denied");
+    assert_eq!(
+        stdout(&out).trim(),
+        "NotAllowedError ERR_CAPABILITY_DENIED true"
+    );
 }
 
 #[test]
@@ -973,7 +981,13 @@ fn permissions_inherit_gives_the_parents_set_and_no_more() {
         r#"
         for (const value of [undefined, "inherit", ["net"]]) {
           const options = value === undefined ? {} : { permissions: value };
-          const w = new Worker(new URL("WORKER_URL", import.meta.url), options);
+          let w;
+          try {
+            w = new Worker(new URL("WORKER_URL", import.meta.url), options);
+          } catch (e) {
+            console.log(JSON.stringify(value) + " -> " + e.code);
+            continue;
+          }
           await new Promise((done) => {
             w.onmessage = (e) => {
               console.log(JSON.stringify(value ?? "omitted") + " -> [" + e.data + "]");
@@ -995,9 +1009,9 @@ fn permissions_inherit_gives_the_parents_set_and_no_more() {
     );
     // Inherit: exactly what the parent lacks, and nothing more.
     assert!(out.contains(r#""inherit" -> [net]"#), "stdout: {out}");
-    // Asking for what the parent does not hold still yields nothing.
+    // Asking for what the parent does not hold is refused (D259).
     assert!(
-        out.contains(r#"["net"] -> [read,write,imports,net,listen,env,run,signals,workers,diagnostics,diagnostics-detail]"#),
+        out.contains(r#"["net"] -> ERR_CAPABILITY_DENIED"#),
         "stdout: {out}"
     );
 }

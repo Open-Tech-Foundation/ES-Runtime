@@ -13,6 +13,12 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Changed
 
+- **A worker asked to hold what its parent lacks is refused (D259).**
+  `new Worker(url, { permissions: ["run"] })` from an agent without `run`
+  started a worker without it, saying nothing. It now throws a
+  `NotAllowedError` with `code: "ERR_CAPABILITY_DENIED"` and starts no worker.
+  `"inherit"` is unchanged.
+
 - **`--allow-all` can reach a path outside the project root (D258).** File
   access under `--allow-all` stays in the root, and the flag to name a path
   outside it, `--allow-read=<path>`, was refused beside `--allow-all` with a

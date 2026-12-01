@@ -5271,3 +5271,11 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 **Rejected:** lifting the jail under `--allow-all` — the root is the boundary nothing on the command line moves, and an operator granting everything still names where outside it the program reaches. A separate `--allow-path` flag — a second vocabulary for what `--allow-read=<path>` already says.
 
 **Consequences:** `esrun -A --allow-read=/etc/ssl/certs app.js` reads the project and the certificates, and nothing else outside the root.
+
+### D259 — A worker asked to hold what its parent lacks is refused, not quietly narrowed · *Accepted (2026-12-01)* · *amends D48*
+
+**Context:** found in the pre-release review. `new Worker(url, { permissions: ["run"] })` from an agent without `run` started a worker without it, saying nothing: the host intersects what is asked for with the parent's set (D48). An unknown permission name already throws for exactly this reason — a worker that silently lacks what it was given takes the degraded path, and the denial surfaces three layers away. Deno refuses the same request ("Can't escalate parent thread permissions").
+
+**Decision (maintainer, 2026-12-01):** an explicit `permissions` list naming a capability this agent does not hold throws from the `Worker` constructor: a `NotAllowedError` with `code: "ERR_CAPABILITY_DENIED"`, naming the capability. No worker is started. `"inherit"` is unchanged — it asks for whatever this agent holds, and is intersected as before. The host's intersection stays as the enforcement; the check in the constructor is what makes the request honest. Durable-worker shards' `permissions` follow it, since a shard is a worker.
+
+**Rejected:** keeping the silent intersection and documenting it — that is the behaviour the unknown-name rule was written against.

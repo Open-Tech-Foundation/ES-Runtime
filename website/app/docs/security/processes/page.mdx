@@ -44,8 +44,10 @@ capability-gated, and everything it receives narrows from the agent that started
 it.
 
 - A worker starts with no capabilities. `permissions: ["net"]` grants only the
-  named set, and it can never exceed the spawning agent. `permissions:
-  "inherit"` is still bounded by the parent.
+  named set, and it can never exceed the spawning agent: naming a permission
+  the spawning agent does not hold throws `NotAllowedError`
+  (`ERR_CAPABILITY_DENIED`) and starts no worker. `permissions: "inherit"`
+  gives the worker whatever the parent holds.
 - Two grants are needed to spawn: `workers` and `imports` to read the worker's
   entry module. `--allow-workers` alone is refused.
 - The entry module is instantiated under the parent's authority, then the
