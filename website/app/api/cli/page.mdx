@@ -175,8 +175,10 @@ the other way — everything granted — and there `--allow-all` is the no-op.
 | `diagnostics-detail` | The above **plus** span `attributes` (paths, URLs, SQL text). Implies `diagnostics`. |
 
 A denied operation throws `NotAllowedError` (`ERR_CAPABILITY_DENIED`) before the
-effect happens. Importing a `runtime:` module always works — the gate is the
-operation, not the import.
+effect happens. A target a scope list does not name is refused with
+`ERR_PERMISSION_DENIED`, and a path outside the project root with
+`ERR_JAIL_ESCAPE` — see [Error codes](/api/errors). Importing a `runtime:`
+module always works — the gate is the operation, not the import.
 
 <Callout type="tip" title="Building the command for a real deployment">
   [Securing the runtime](/docs/guides/securing-runtime) walks a working script to a

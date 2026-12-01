@@ -73,7 +73,7 @@ esrun examples/modules/main.mjs   # ES module: import/export + top-level await
 esrun -e='console.log(6 * 7)'
 esrun --env-file=.env app.mjs     # load env vars from a .env file
 esrun --allow-net app.mjs         # grant one capability at a time
-esrun --allow-all app.mjs         # or grant everything (unsandboxed)
+esrun --allow-all app.mjs         # or grant everything (files stay in the root)
 esrun --help
 ```
 
@@ -92,8 +92,10 @@ Names: `read`, `write`, `imports`, `net`, `listen`, `env`, `run`, `signals`,
 `workers`, `diagnostics`, `diagnostics-detail`. `--deny-<name>` requires
 `--allow-all`. `read`, `write`, `net`, `listen`, `env`, `run` and `signals` also
 take a comma-separated list that narrows the grant — paths, addresses, program
-names, variable names, signal names. A denied operation throws `NotAllowedError`;
-importing a `runtime:` module always works.
+names, variable names, signal names. A missing capability throws
+`NotAllowedError`; a target outside a narrowed grant or the project root is
+refused with its own [error code](https://esrun.opentechf.org/api/errors).
+Importing a `runtime:` module always works.
 
 `esdev`, the development binary, is the opposite: it grants everything, so the
 inner loop needs no flags. `esdev --trace-permissions app.mjs` prints the

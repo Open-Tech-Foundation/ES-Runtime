@@ -47,8 +47,11 @@ const sock = connect({ hostname: "example.com", port: 80 });
 await sock.opened;
 
 const writer = sock.writable.getWriter();
-await writer.write(new TextEncoder().encode("GET / HTTP/1.0\r\n\r\n"));
-await writer.close();
+// `Connection: close`: the server ends the connection after its answer, which
+// ends the readable below.
+await writer.write(new TextEncoder().encode(
+  "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n",
+));
 
 // Decode through TextDecoderStream so a multi-byte character split across two
 // chunks is still decoded correctly.
