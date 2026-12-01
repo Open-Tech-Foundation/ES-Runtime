@@ -862,9 +862,11 @@ impl Drop for TerminalGuard {
 ///
 /// `std::process::exit` runs no destructors, so everything a run has to put
 /// back on its way out is put back here, rather than at each of the places that
-/// exit: today that is the terminal a program put into raw mode (D143).
+/// exit: the terminal a program put into raw mode (D143), and the children it
+/// left running — which every other way out ends through their destructors.
 pub(crate) fn leave(code: i32) -> ! {
     es_runtime_default_providers::restore_terminal();
+    es_runtime_default_providers::kill_children();
     std::process::exit(code)
 }
 

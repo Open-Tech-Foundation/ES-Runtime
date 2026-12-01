@@ -103,7 +103,7 @@ pub use process::SystemProcess;
 pub use proxy::{Proxies, ProxyServer};
 pub use signals::{ManualSignals, SystemSignals};
 pub use stdin::restore_terminal;
-pub use system_command::SystemCommands;
+pub use system_command::{SystemCommands, kill_children};
 pub use system_db::SystemEmbeddedDb;
 pub use system_fs::SystemFileSystem;
 pub use system_http::SystemHttpServer;

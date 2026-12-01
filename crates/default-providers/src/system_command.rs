@@ -144,6 +144,42 @@ impl SystemCommands {
     }
 }
 
+/// Every child spawned and not yet reaped, process-wide, by pid.
+///
+/// `kill_on_drop` and the registry's own `Drop` end children when the runtime
+/// winds down — which `exit()` does not do: `std::process::exit` runs no
+/// destructors and no tasks, so a child running at `exit()` outlived the
+/// program that started it. [`kill_children`] is the synchronous half, for the
+/// way out that skips the rest. A pid leaves this set the moment its child is
+/// reaped, so it is never one the system has reused.
+fn live_children() -> std::sync::MutexGuard<'static, std::collections::HashSet<u32>> {
+    static LIVE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<u32>>> =
+        std::sync::OnceLock::new();
+    LIVE.get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Ends every child still running, now. The CLI calls it on the way out that
+/// runs no destructors (`exit()`), so no child outlives the program that
+/// started it — what every other way out already ensured.
+///
+/// Unix only for now: ending a process synchronously on Windows is
+/// `TerminateProcess`, an `unsafe` call this crate confines to one reviewed
+/// module (D188), and widening that is its own decision. There a child running
+/// at `exit()` still outlives the program.
+pub fn kill_children() {
+    let pids: Vec<u32> = live_children().drain().collect();
+    #[cfg(unix)]
+    for pid in pids {
+        if let Some(pid) = rustix::process::Pid::from_raw(pid as i32) {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+    }
+    #[cfg(not(unix))]
+    drop(pids);
+}
+
 /// Kills anything still running when the registry goes away. `kill_on_drop`
 /// covers the tasks; this covers the case where the tasks outlive the provider
 /// (a child whose slot was never closed) by asking each reaper to kill first.
@@ -516,6 +552,7 @@ impl CommandProvider for SystemCommands {
                 ProviderError::from_io(format!("cannot spawn {}", spec.program), &e)
             })?;
             let pid = child.id().unwrap_or_default();
+            live_children().insert(pid);
 
             let stdin = child.stdin.take().map(spawn_writer);
             let stdout = child.stdout.take().map(spawn_reader);
@@ -529,6 +566,9 @@ impl CommandProvider for SystemCommands {
                 loop {
                     tokio::select! {
                         exit = child.wait() => {
+                            // Reaped: the pid may be reused from here, so it
+                            // leaves the set before anything else happens.
+                            live_children().remove(&pid);
                             let _ = status_tx.send(Some(exit.map(to_status).map_err(|e| e.to_string())));
                             return;
                         }

@@ -71,6 +71,16 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **A child process running at `exit()` no longer outlives the program (Unix).**
+  Every other way out ended children through their destructors, but `exit()`
+  leaves without running any, so a `sleep 300` started before it kept running.
+  Children are now ended on that path too. Windows still has the gap: a
+  synchronous kill there needs `unsafe`, which this crate confines to one
+  reviewed module (D188).
+
+- **The Windows build is clippy-clean again.** A field read only by the Unix
+  fast path was dead code there.
+
 - **A stack frame in the runtime's own JavaScript names its file.** Errors
   thrown from `URL`, `fetch`, `Worker` and the rest of the web APIs showed
   frames such as `<anonymous>:435:32`, a line of the whole prelude

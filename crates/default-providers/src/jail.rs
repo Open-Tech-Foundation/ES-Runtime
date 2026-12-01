@@ -43,6 +43,10 @@ pub struct Jail {
     /// Whether `base` canonicalized when the jail was built. A path joined onto
     /// a base that did not may hold a link above anything the walk sees, so
     /// only a canonical base lets [`plain`](Self::plain) skip resolution.
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "read only by the Unix plain-path fast path")
+    )]
     base_canonical: bool,
     root: PathBuf,
     /// Paths reads may touch (`--allow-read=<paths>`). `None` ⇒ anywhere inside

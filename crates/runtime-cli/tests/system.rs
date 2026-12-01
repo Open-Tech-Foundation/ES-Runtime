@@ -475,3 +475,33 @@ console.log(new TextDecoder().decode(out.stdout).trim());
     assert!(out.status.success(), "stderr: {}", stderr(&out));
     assert!(stdout(&out).contains("from the worker"), "{}", stdout(&out));
 }
+
+/// A child still running when the program calls `exit()` ends with it.
+/// `exit()` leaves without running destructors or tasks, which is how every
+/// other way out ends a child, so it ended the program and left `sleep`
+/// running behind it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_child_running_at_exit_does_not_outlive_the_program() {
+    let out = run(
+        "child-at-exit.mjs",
+        r#"import { Command } from "runtime:system";
+           import { exit } from "runtime:process";
+           const child = await new Command("sleep", { args: ["300"] }).spawn();
+           console.log(child.pid);
+           exit(0);"#,
+    );
+    let pid: u32 = out.trim().parse().expect("the child's pid");
+    // Reparented to init and reaped once killed; give that a moment.
+    let gone = (0..50).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        !std::path::Path::new(&format!("/proc/{pid}")).exists()
+    });
+    if !gone {
+        let _ = Command::new("kill").arg(pid.to_string()).status();
+    }
+    assert!(
+        gone,
+        "the child {pid} outlived the program that called exit()"
+    );
+}
