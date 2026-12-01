@@ -32,6 +32,10 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   It fixes rename and replaced-path handling on Linux, and drops a duplicate
   generation of `windows-sys` from the build: nine crates fewer.
 
+- **The bundler is Rolldown 1.3.2** (from 1.3.1), with OXC 0.158 for both it
+  and esdev's source transformer. No esdev behaviour changes; every template
+  builds and passes its tests on it.
+
 ### Security
 
 - **`esdev start` and `esdev preview` answer only names a developer reaches
