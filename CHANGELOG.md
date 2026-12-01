@@ -58,6 +58,12 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **An allowlist matches an IPv4 address in its IPv4-mapped form.**
+  `--allow-net`/`--allow-listen` compared `127.0.0.1` and `::ffff:127.0.0.1`
+  as different hosts, so a dual-stack socket's peer address could fail or
+  slip a check written the other way. Both sides are compared in canonical
+  form.
+
 - **`--allow-listen` bounds a WebSocket server.** `runtime:websocket`'s
   `serve` bound any address it was given, whatever `--allow-listen` named; it
   is now checked against the same list as `runtime:net` and `runtime:http`.

@@ -38,7 +38,8 @@ use es_runtime_common::ErrorCode;
 use es_runtime_providers::ProviderError;
 
 /// The host half of an entry: an IP literal (compared as an address, so `::1`
-/// and `0:0:0:0:0:0:0:1` are one host) or a name (compared lowercased, as DNS
+/// and `0:0:0:0:0:0:0:1` are one host, and so are `127.0.0.1` and its
+/// IPv4-mapped form `::ffff:127.0.0.1`, which a dual-stack socket reports) or a name (compared lowercased, as DNS
 /// is case-insensitive).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Host {
@@ -49,7 +50,7 @@ enum Host {
 impl Host {
     fn parse(text: &str) -> Host {
         match text.parse::<IpAddr>() {
-            Ok(ip) => Host::Ip(ip),
+            Ok(ip) => Host::Ip(ip.to_canonical()),
             Err(_) => Host::Name(text.to_ascii_lowercase()),
         }
     }
@@ -59,7 +60,9 @@ impl Host {
             // An IP entry matches the same address however it was written; it
             // never matches a *name* that happens to resolve there, since the
             // check runs before resolution and a name is a different fact.
-            Host::Ip(ip) => host.parse::<IpAddr>().is_ok_and(|other| other == *ip),
+            Host::Ip(ip) => host
+                .parse::<IpAddr>()
+                .is_ok_and(|other| other.to_canonical() == *ip),
             Host::Name(name) => !host.contains(':') && host.eq_ignore_ascii_case(name),
         }
     }
@@ -221,8 +224,11 @@ fn parse_entry(entry: &str) -> Result<Entry, String> {
             .parse()
             .map_err(|_| format!("{inside} (in {entry}) is not an IPv6 address"))?;
         return match after {
-            "" => Ok(Entry::AnyPort(Host::Ip(ip))),
-            port => Ok(Entry::Exact(Host::Ip(ip), parse_port(entry, port)?)),
+            "" => Ok(Entry::AnyPort(Host::Ip(ip.to_canonical()))),
+            port => Ok(Entry::Exact(
+                Host::Ip(ip.to_canonical()),
+                parse_port(entry, port)?,
+            )),
         };
     }
     // A bare number names a port and no host (D221).
@@ -248,7 +254,7 @@ fn parse_entry(entry: &str) -> Result<Entry, String> {
                 let ip: IpAddr = entry.parse().map_err(|_| {
                     format!("{entry} is not an address (bracket IPv6 as [::1]:8080)")
                 })?;
-                return Ok(Entry::AnyPort(Host::Ip(ip)));
+                return Ok(Entry::AnyPort(Host::Ip(ip.to_canonical())));
             }
             Ok(Entry::AnyPort(Host::parse(entry)))
         }
@@ -442,6 +448,20 @@ mod tests {
                 "{bad} should not parse"
             );
         }
+    }
+
+    /// An IPv4 address and its IPv4-mapped IPv6 form are one host, written
+    /// either way on either side; any other IPv6 address is not.
+    #[test]
+    fn an_ipv4_mapped_address_is_the_ipv4_address() {
+        let v4 = HostAllowlist::parse(["127.0.0.1:80"]).unwrap();
+        assert!(v4.check("::ffff:127.0.0.1", 80, "connect").is_ok());
+        assert!(v4.check("::ffff:7f00:1", 80, "connect").is_ok());
+        assert!(v4.check("::ffff:127.0.0.2", 80, "connect").is_err());
+        assert!(v4.check("::1", 80, "connect").is_err());
+        let mapped = HostAllowlist::parse(["[::ffff:10.0.0.1]:443"]).unwrap();
+        assert!(mapped.check("10.0.0.1", 443, "connect").is_ok());
+        assert!(mapped.check("10.0.0.2", 443, "connect").is_err());
     }
 
     #[test]
