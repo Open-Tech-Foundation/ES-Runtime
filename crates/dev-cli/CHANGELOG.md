@@ -26,6 +26,12 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ## [Unreleased]
 
+### Changed
+
+- **The file watcher is notify 9.0.0** (from 8.2.0), its first stable release.
+  It fixes rename and replaced-path handling on Linux, and drops a duplicate
+  generation of `windows-sys` from the build: nine crates fewer.
+
 ### Security
 
 - **`esdev start` and `esdev preview` answer only names a developer reaches

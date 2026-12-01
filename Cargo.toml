@@ -381,10 +381,9 @@ anyhow = "1.0.105"
 # copyleft, which deny.toml fails by policy (D10).
 html5gum = "0.9.2"
 # Filesystem events for `esdev --watch` (DECISIONS D59). Confined to `dev-cli`:
-# nothing in production watches anything. 8.2.0 rather than the 9.0 release
-# candidates, per D7 — a pre-release is taken only when it is the only option
-# (as `turso_core` is), and here it is not.
-notify = "8.2.0"
+# nothing in production watches anything. 9.0.0, the first stable release of
+# 9; per D7 its release candidates were not taken.
+notify = "9.0.0"
 # The interactive half of `esdev create`. ratatui rather than a numbered list
 # read off stdin: choosing a template and a mode is a menu, and a menu nobody
 # can arrow through is one people count lines in. Confined to `dev-cli` —
