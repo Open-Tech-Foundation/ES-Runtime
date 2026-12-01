@@ -919,6 +919,14 @@ pub trait FileSystem: Send + Sync {
     /// this really point?", so it must not answer with somewhere unreachable.
     fn real_path(&self, path: String) -> BoxFuture<Result<String, ProviderError>>;
 
+    /// The directory the program was started in — the root of the jail —
+    /// relative to the base relative paths resolve against: `.` or `..`, `../..`.
+    /// What state a program keeps "in its working directory" is placed by
+    /// (D129). `None` when the provider has no such directory.
+    fn working_dir_from_base(&self) -> Option<String> {
+        None
+    }
+
     /// Reads the target of the symbolic link at `path`, verbatim — the stored
     /// value, which may be relative and may not exist. Use
     /// [`real_path`](Self::real_path) to resolve it.

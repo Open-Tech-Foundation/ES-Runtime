@@ -109,6 +109,24 @@ impl Jail {
         self
     }
 
+    /// The working directory the program was started in — the jail's root —
+    /// as a path relative to the base (the entry's directory): `.` when they
+    /// are the same, `..` for a bundle at `dist/server.js`.
+    ///
+    /// Lexical: it counts the base's components below the root, both of which
+    /// the program already knows the relation of (it can walk `..` itself), so
+    /// it says nothing about the host. `None` when the base is not under the
+    /// root.
+    pub fn root_from_base(&self) -> Option<String> {
+        let below = self.base.strip_prefix(&self.root).ok()?;
+        let depth = below.components().count();
+        Some(if depth == 0 {
+            ".".to_string()
+        } else {
+            vec![".."; depth].join("/")
+        })
+    }
+
     /// The path as an error names it: what the program wrote, and — when that
     /// was relative to a base below the root — where it lands in the project.
     ///
@@ -829,5 +847,39 @@ mod plain_tests {
         let refused = jail.anchored("data/notes.txt", Access::Read).unwrap_err();
         assert_eq!(refused.code(), Some(ErrorCode::JailEscape), "{refused}");
         std::fs::remove_dir_all(base).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod root_from_base_tests {
+    use super::Jail;
+
+    /// The working directory, from the entry's: what `runtime:workers` keeps
+    /// durable state under (D129), in both binaries.
+    #[test]
+    fn the_root_is_named_relative_to_the_base() {
+        let root = std::env::temp_dir().join("esrun-jail-root-from-base");
+        std::fs::create_dir_all(root.join("dist/server")).unwrap();
+        assert_eq!(
+            Jail::new(&root, &root).root_from_base().as_deref(),
+            Some(".")
+        );
+        assert_eq!(
+            Jail::new(root.join("dist"), &root)
+                .root_from_base()
+                .as_deref(),
+            Some("..")
+        );
+        assert_eq!(
+            Jail::new(root.join("dist/server"), &root)
+                .root_from_base()
+                .as_deref(),
+            Some("../..")
+        );
+        // A base outside the root has no answer, rather than a wrong one.
+        assert_eq!(
+            Jail::new(std::env::temp_dir(), &root).root_from_base(),
+            None
+        );
     }
 }

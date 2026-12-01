@@ -39,6 +39,12 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Fixed
 
+- **Durable workers work under esdev.** Every `DurableWorker` call, and the
+  alarm scheduler, failed with a path of `../` segments ending in `.durable`:
+  the runtime looked for the working directory by a walk that esdev's
+  whole-filesystem default let climb past `/`. State is now kept in the
+  directory esdev runs in, as under esrun.
+
 - **`--trace-permissions` no longer prints an esrun line that cannot run.** For
   a TypeScript or JSX entry it named the source file, which esrun refuses at
   its first `.ts` import. The line now ends in `<bundle>`, with a note to run

@@ -484,6 +484,10 @@ impl FileSystem for SystemFileSystem {
         })
     }
 
+    fn working_dir_from_base(&self) -> Option<String> {
+        self.jail.root_from_base()
+    }
+
     fn read_link(&self, path: String) -> BoxFuture<Result<String, ProviderError>> {
         // Not `jailed`: that would resolve the link being asked about.
         let resolved = self.jail.anchored_nofollow(&path, Access::Read);

@@ -183,6 +183,23 @@ pub(crate) fn install(engine: &mut dyn Engine, fs: Option<Arc<dyn FileSystem>>) 
         .requires(Capability::FileWrite),
     )?;
 
+    // Where the program was started, relative to the entry's directory: the
+    // base `runtime:workers` keeps durable state under (D129). Gated on read,
+    // as the walk up it replaces was.
+    let f = fs.clone();
+    engine.register_op(
+        OpDecl::r#async("fs_working_dir", move |_args| {
+            let f = f.clone();
+            Box::pin(async move {
+                Ok(match require(&f)?.working_dir_from_base() {
+                    Some(dir) => Value::String(dir),
+                    None => Value::Null,
+                })
+            })
+        })
+        .requires(Capability::FileRead),
+    )?;
+
     let f = fs.clone();
     engine.register_op(
         OpDecl::r#async("fs_real_path", move |args| {

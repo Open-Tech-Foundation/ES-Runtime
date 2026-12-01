@@ -47,6 +47,8 @@ import { connect, sqlite, sql } from "runtime:db";
 import { mkdir, realPath, remove } from "runtime:fs";
 import { hash } from "runtime:hashing";
 
+const ops = __ops;
+
 // Captured at load: these are how a value becomes bytes and back, and a program
 // that later removes the globals must not silently change what its state means.
 const serialize = globalThis.__structuredSerialize;
@@ -416,12 +418,16 @@ async function stateDir(dir) {
 }
 
 // The working directory as a path relative to the entry's, found without
-// `cwd()` — which needs `Env`, a capability this module does not take. Each
-// step up that the sandbox allows is still inside it; the one it refuses as an
-// escape is past its root. Nothing about the host is revealed, and the only
-// grant used is the read the state needs anyway. A step refused for any other
-// reason (a read grant scoped too narrowly to see it) stops the walk there.
+// `cwd()` — which needs `Env`, a capability this module does not take. The
+// filesystem jail knows it: its root is the working directory, and its base the
+// entry's (D79). Under esdev every path is reachable (D233), so no step up is
+// ever refused and a walk would climb past `/`; the jail's answer holds in both
+// binaries.
 async function workingDir() {
+  const known = await ops.fs_working_dir();
+  if (known !== null) return known;
+  // A provider with no jail: each step up the sandbox allows is still inside
+  // it, and the one it refuses as an escape is past its root.
   let root = ".";
   for (let depth = 0; depth < 64; depth++) {
     const up = depth === 0 ? ".." : `${root}/..`;

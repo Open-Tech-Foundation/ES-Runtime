@@ -31,6 +31,14 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **Durable workers keep their state in the working directory under esdev.**
+  `runtime:workers` found the directory a program was started in by stepping
+  up from the entry until the sandbox refused a step. esdev reaches the whole
+  filesystem (D233), so no step was refused: the walk climbed past `/`, and
+  every durable worker, and the alarm scheduler, failed creating
+  `../../…/.durable`. The filesystem jail now answers where the working
+  directory is, under esrun and esdev alike.
+
 - **Error messages no longer start with `provider error:`.** An unclassified
   host failure, such as `import("node:fs")` or a malformed response to `fetch`,
   printed the name of the internal layer it crossed in front of what went

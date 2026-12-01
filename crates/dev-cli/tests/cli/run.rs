@@ -751,3 +751,37 @@ await server.stop();
         stderr(&missing)
     );
 }
+
+/// Durable state lands in the directory esdev runs in (D129), as under esrun.
+/// esdev reaches the whole filesystem (D233), so the walk up that found that
+/// directory under esrun never met a refusal here and climbed past `/`: the
+/// alarm scheduler failed on `../../…/.durable`.
+#[test]
+fn durable_state_lands_in_the_working_directory_under_esdev() {
+    let dir = build_dir("b_durable_cwd");
+    std::fs::create_dir_all(dir.join("dist")).expect("create dist");
+    write_in(
+        &dir,
+        "dist/server.mjs",
+        "import { DurableWorker, shutdown } from \"runtime:workers\";\n\
+         class Counter extends DurableWorker {\n\
+           async add() { const n = (this.state.get(\"n\") ?? 0) + 1; this.state.set(\"n\", n); return n; }\n\
+         }\n\
+         console.log(await Counter.get(\"c\").add());\n\
+         await shutdown();\n",
+    );
+    let out = esdev_in(&dir)
+        .arg("dist/server.mjs")
+        .output()
+        .expect("spawn esdev");
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "1");
+    assert!(
+        dir.join(".durable").is_dir(),
+        "state is in the working directory"
+    );
+    assert!(
+        !dir.join("dist/.durable").exists(),
+        "and not beside the entry"
+    );
+}
