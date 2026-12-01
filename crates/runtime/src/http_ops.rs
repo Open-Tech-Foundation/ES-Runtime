@@ -130,7 +130,8 @@ pub(crate) fn install(
     engine.register_op(
         // Args: [host, port, cert?, key?, handshakeMs?, headerReadMs?,
         // h2KeepAliveMs?, bodyReadMs?, bodyMinRate?, maxConnections?,
-        // maxConnectionsPerIp?, reusePort?, alpn0, alpn1, …]. A cert *and* key (both non-empty)
+        // maxConnectionsPerIp?, maxRequestBodySize?, reusePort?, requestCert?,
+        // ca?, crl?, alpn0, alpn1, …]. A cert *and* key (both non-empty)
         // turn on TLS termination; the cert/key travel inline because reading a
         // file is the filesystem's privilege, so serving HTTPS needs no grant
         // beyond NetListen. Each timeout is `null` for the provider default or
@@ -178,17 +179,24 @@ pub(crate) fn install(
                 .and_then(Value::as_number)
                 .filter(|n| *n >= 1.0 && n.is_finite())
                 .map(|n| n as usize);
+            // `maxRequestBodySize` (D262), as a timeout reads: `null` for the
+            // provider's default, `0` for no limit.
+            let max_request_body_size = match args.get(11).and_then(Value::as_number) {
+                None => Some(es_runtime_providers::DEFAULT_MAX_REQUEST_BODY_SIZE),
+                Some(0.0) => None,
+                Some(n) => Some(n as u64),
+            };
             // `SO_REUSEPORT`: several processes sharing one listening port.
             // Ahead of the ALPN tail, which must stay last.
-            let reuse_port = matches!(args.get(11), Some(Value::Bool(true)));
+            let reuse_port = matches!(args.get(12), Some(Value::Bool(true)));
             // Client certificates (D201, D202): required, the CA they must
             // chain to, and the CRLs that revoke them.
-            let request_cert = matches!(args.get(12), Some(Value::Bool(true)));
-            let client_ca = arg_bytes(&args, 13).unwrap_or_default();
-            let crl = arg_bytes(&args, 14).unwrap_or_default();
+            let request_cert = matches!(args.get(13), Some(Value::Bool(true)));
+            let client_ca = arg_bytes(&args, 14).unwrap_or_default();
+            let crl = arg_bytes(&args, 15).unwrap_or_default();
             let alpn: Vec<String> = args
                 .iter()
-                .skip(15)
+                .skip(16)
                 .filter_map(|v| v.as_str().map(str::to_string))
                 .collect();
             Box::pin(async move {
@@ -220,6 +228,7 @@ pub(crate) fn install(
                     timeouts,
                     max_connections,
                     max_connections_per_ip,
+                    max_request_body_size,
                     reuse_port,
                 };
                 let (id, info) = require(&h)?.serve(options).await.map_err(map_err)?;

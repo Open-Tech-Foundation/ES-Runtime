@@ -5301,3 +5301,14 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 - **`--max-heap` stays the JavaScript heap,** as Node's `--max-old-space-size` and Deno's are; the CLI reference now says buffers are outside it.
 
 **Rejected:** capping the main agent's buffers at `--max-heap` — a service streaming large files through `ArrayBuffer`s would start failing at a number that was chosen for the heap; a process-wide memory ceiling belongs to the container. **Rejected:** keeping `name` alongside `code` for compatibility — alpha, and a name that is a code reads as neither.
+
+### D262 — A served request body is held to `maxRequestBodySize`, 128 MiB by default · *Accepted (2026-12-01)* · *complements D43's body deadline*
+
+**Context:** found in the pre-release review. The body deadline (D43) bounds a body that arrives too slowly; nothing bounded one that arrives too much. A handler reading `await request.arrayBuffer()` took one unauthenticated 1.5 GB upload, and the server peaked at 4.5 GB resident. Node and Deno set no default; Bun caps a request body at 128 MiB (`maxRequestBodySize`).
+
+**Decision (maintainer, 2026-12-01):**
+- **`serve()` takes `maxRequestBodySize`, in bytes, defaulting to 128 MiB; `null` removes it** — Bun's name and default, since it is the same rule. The default lives in the provider (`DEFAULT_MAX_REQUEST_BODY_SIZE`); the wire uses a timeout's convention, `null` for the default and `0` for none.
+- **A body that declares more (`Content-Length`) is answered `413` before the program sees it,** and the HTTP/1.1 connection closed: the bytes behind the head are that body.
+- **One that streams past it** — chunked, or HTTP/2 without `content-length` — **fails the read that crosses the line with `ERR_BODY_TOO_LARGE`** and ends; the abandoned body's connection closes after the answer, as any abandoned body's does. Counted in one wrapper beside the body deadline, for both protocols.
+
+**Rejected:** no default, as Node and Deno — for a deny-by-default runtime the unbounded case is the one to opt into. A smaller default (Express's 100 KB `json()` limit) — that is a parser's limit; this one is the server's, and an upload route reading a whole image would trip it.

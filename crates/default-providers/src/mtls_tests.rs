@@ -374,6 +374,7 @@ async fn http_server(server: &Leaf, client_ca: &Ca) -> (SystemHttpServer, u64, u
             timeouts: Default::default(),
             max_connections: None,
             max_connections_per_ip: None,
+            max_request_body_size: None,
             reuse_port: false,
         })
         .await

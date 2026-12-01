@@ -13,6 +13,10 @@ itself.
 
 ## [Unreleased]
 
+### Added
+
+- `ServeOptions.maxRequestBodySize`.
+
 ### Changed
 
 - `WorkerOptions.permissions` says that naming a permission the spawning agent

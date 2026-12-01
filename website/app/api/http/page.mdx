@@ -329,6 +329,17 @@ The per-connection limits it multiplies against are fixed:
 | Request | `request.body` pulls chunks as they arrive | `request.text()` / `.json()` / `.arrayBuffer()` materialize the full body |
 | Response | Chunked transfer-encoding, backpressured | `Content-Length` buffered fast path |
 
+A request body is held to `maxRequestBodySize`: 128 MiB by default, as in Bun,
+and `null` removes the limit. A body whose `Content-Length` is larger is
+answered `413` before the handler runs. One that streams past it fails the
+handler's read with `ERR_BODY_TOO_LARGE`, and the connection is closed after
+the response. Raise it for an upload route that reads whole bodies, or stream
+`request.body` to storage instead.
+
+```js
+serve({ port: 8080, maxRequestBodySize: 1024 * 1024 * 1024 }, handler); // 1 GiB
+```
+
 A `runtime:fs` file is a body too: `new Response(file(path))` sends the file
 without reading it into JavaScript. Sending it needs the `read` permission. A file
 that can't be read is a `500` with an empty body, and the error is reported. The

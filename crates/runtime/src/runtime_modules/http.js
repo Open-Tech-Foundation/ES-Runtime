@@ -184,6 +184,24 @@ function parseMaxConnectionsPerIp(options) {
   return count(options, "maxConnectionsPerIp");
 }
 
+// The most bytes one request body may carry (D262). Absent is the host's
+// default (Bun's: 128 MiB) — `null` on the wire; `null` here removes the limit
+// — `0` on the wire, as a timeout's does.
+function parseMaxRequestBodySize(options) {
+  const value = (options ?? {}).maxRequestBodySize;
+  if (value === undefined) return null;
+  if (value === null) return 0;
+  if (typeof value !== "number") {
+    throw new TypeError(
+      `serve: maxRequestBodySize must be a number of bytes or null, got ${typeof value}`,
+    );
+  }
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new RangeError("serve: maxRequestBodySize must be a whole number of bytes, at least 1");
+  }
+  return value;
+}
+
 function count(options, name) {
   const value = (options ?? {})[name];
   if (value === undefined || value === null) return null;
@@ -744,6 +762,7 @@ class Server {
     timeouts,
     maxConnections,
     maxConnectionsPerIp,
+    maxRequestBodySize,
     reusePort,
     trustTraceHeaders,
     handler,
@@ -776,6 +795,7 @@ class Server {
               ...timeouts,
               maxConnections,
               maxConnectionsPerIp,
+              maxRequestBodySize,
               reusePort,
               tls.requestCert,
               tls.ca,
@@ -790,6 +810,7 @@ class Server {
               ...timeouts,
               maxConnections,
               maxConnectionsPerIp,
+              maxRequestBodySize,
               reusePort,
             );
       } catch (e) {
@@ -1399,6 +1420,7 @@ function serve(options, handler) {
     parseTimeouts(options),
     parseMaxConnections(options),
     parseMaxConnectionsPerIp(options),
+    parseMaxRequestBodySize(options),
     parseReusePort(options),
     parseTrustTraceHeaders(options),
     handler,

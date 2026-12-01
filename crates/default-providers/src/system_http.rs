@@ -506,6 +506,14 @@ struct Negotiated {
     alpn: Option<Vec<u8>>,
 }
 
+/// What every connection a server accepts is held to: its timeouts and the
+/// largest request body it takes (D262). One value, read once per server.
+#[derive(Clone, Copy)]
+struct ConnPolicy {
+    timeouts: HttpTimeouts,
+    max_body: Option<u64>,
+}
+
 /// Generic over the transport so a plain `TcpStream` and a TLS stream share one
 /// path: everything above the socket — the service, the response handoff, the
 /// graceful shutdown — is identical, and duplicating it per scheme is how the
@@ -517,10 +525,11 @@ async fn serve_connection<S>(
     peer: SocketAddr,
     tls: Negotiated,
     drain_rx: watch::Receiver<bool>,
-    timeouts: HttpTimeouts,
+    policy: ConnPolicy,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
+    let ConnPolicy { timeouts, max_body } = policy;
     // Formatted once per connection rather than per request: an address does
     // not change under a connection, and on HTTP/2 one connection can carry
     // hundreds of requests that would each have re-rendered the same string.
@@ -583,6 +592,7 @@ async fn serve_connection<S>(
             drain_rx,
             keep_alive: timeouts.h2_keep_alive,
             body_limit,
+            max_body,
             config: es_runtime_http::h2::conn::Config {
                 max_header_list_size: MAX_H2_HEADER_LIST,
                 // Explicit rather than inherited: an HTTP/2 peer can open
@@ -605,6 +615,7 @@ async fn serve_connection<S>(
         drain_rx,
         header_read: timeouts.header_read,
         body_limit,
+        max_body,
         limits: es_runtime_http::h1::Limits {
             max_head_bytes: MAX_H1_BUFFER,
             max_fields: MAX_HEADERS,
@@ -671,7 +682,10 @@ impl HttpServerProvider for SystemHttpServer {
             let (tx, rx) = mpsc::channel::<Pending>(1024);
             let (draining, drain_rx) = watch::channel(false);
             let live = this.live.clone();
-            let timeouts = options.timeouts;
+            let policy = ConnPolicy {
+                timeouts: options.timeouts,
+                max_body: options.max_request_body_size,
+            };
             // One permit per connection the server may serve at once. A permit
             // is taken *before* accepting and released when the connection task
             // ends, so at the cap the acceptor simply stops accepting: excess
@@ -779,7 +793,7 @@ impl HttpServerProvider for SystemHttpServer {
                                     // never starts, and rustls will wait for the
                                     // peer's next flight indefinitely.
                                     let handshake = with_timeout(
-                                        timeouts.handshake,
+                                        policy.timeouts.handshake,
                                         acceptor.accept(stream),
                                         "tls handshake",
                                     )
@@ -814,7 +828,7 @@ impl HttpServerProvider for SystemHttpServer {
                                                     alpn,
                                                 },
                                                 drain_rx,
-                                                timeouts,
+                                                policy,
                                             )
                                             .await;
                                         }
@@ -841,7 +855,7 @@ impl HttpServerProvider for SystemHttpServer {
                                         peer,
                                         Negotiated::default(),
                                         drain_rx,
-                                        timeouts,
+                                        policy,
                                     )
                                     .await;
                                 }
@@ -1395,6 +1409,7 @@ mod tests {
                 timeouts: HttpTimeouts::default(),
                 max_connections: Some(max),
                 max_connections_per_ip: None,
+                max_request_body_size: None,
                 reuse_port: false,
             })
             .await
@@ -1417,6 +1432,7 @@ mod tests {
                 timeouts,
                 max_connections: None,
                 max_connections_per_ip: None,
+                max_request_body_size: None,
                 reuse_port: false,
             })
             .await
@@ -1578,6 +1594,7 @@ mod tests {
                 timeouts: HttpTimeouts::default(),
                 max_connections: None,
                 max_connections_per_ip: None,
+                max_request_body_size: None,
                 reuse_port: false,
             })
             .await
@@ -1594,6 +1611,7 @@ mod tests {
                 timeouts: HttpTimeouts::default(),
                 max_connections: None,
                 max_connections_per_ip: None,
+                max_request_body_size: None,
                 reuse_port: false,
             })
             .await
@@ -1705,6 +1723,7 @@ mod tls_tests {
                 timeouts: HttpTimeouts::default(),
                 max_connections: None,
                 max_connections_per_ip: None,
+                max_request_body_size: None,
                 reuse_port: false,
             })
             .await;
@@ -3383,6 +3402,7 @@ mod connection_cap_tests {
                 timeouts: HttpTimeouts::default(),
                 max_connections: Some(max),
                 max_connections_per_ip: Some(per_ip),
+                max_request_body_size: None,
                 reuse_port: false,
             })
             .await

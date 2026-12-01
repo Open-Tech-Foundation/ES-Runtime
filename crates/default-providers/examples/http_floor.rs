@@ -95,6 +95,7 @@ async fn provider(port: u16) {
             timeouts: HttpTimeouts::default(),
             max_connections: None,
             max_connections_per_ip: None,
+            max_request_body_size: None,
             reuse_port: false,
         })
         .await

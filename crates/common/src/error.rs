@@ -147,6 +147,8 @@ pub enum ErrorCode {
     /// A module form this runtime deliberately does not load: a CommonJS
     /// package, a `node:` builtin, a scheme other than `file:` (D24, D260).
     UnsupportedModule,
+    /// A request body larger than the server's `maxRequestBodySize` (D262).
+    BodyTooLarge,
     /// Archive bytes are not a well-formed archive of the detected format.
     ArchiveDecodeFailed,
     /// The archive uses a format or a compression method this runtime does not
@@ -193,6 +195,7 @@ impl ErrorCode {
             ErrorCode::ProxyTunnel => "ERR_PROXY_TUNNEL",
             ErrorCode::Protocol => "ERR_PROTOCOL",
             ErrorCode::UnsupportedModule => "ERR_UNSUPPORTED_MODULE",
+            ErrorCode::BodyTooLarge => "ERR_BODY_TOO_LARGE",
             ErrorCode::ArchiveDecodeFailed => "ERR_ARCHIVE_DECODE_FAILED",
             ErrorCode::ArchiveFormatUnsupported => "ERR_ARCHIVE_FORMAT_UNSUPPORTED",
             ErrorCode::ArchiveEncrypted => "ERR_ARCHIVE_ENCRYPTED",

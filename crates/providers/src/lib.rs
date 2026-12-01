@@ -2454,6 +2454,12 @@ pub struct HttpServeOptions {
     /// everything behind one NAT or one load balancer shares a budget. Only the
     /// deployment knows what sits in front of it.
     pub max_connections_per_ip: Option<usize>,
+    /// The most bytes one request body may carry, or `None` for no limit
+    /// (D262). A body that declares more is refused with `413` before the
+    /// program sees it; one that does not declare its size fails the read that
+    /// crosses it with `ERR_BODY_TOO_LARGE`. [`DEFAULT_MAX_REQUEST_BODY_SIZE`]
+    /// unless the program says otherwise.
+    pub max_request_body_size: Option<u64>,
     /// Allow several processes to bind this same address, letting the kernel
     /// balance new connections across them (`SO_REUSEPORT`).
     ///
@@ -2465,6 +2471,11 @@ pub struct HttpServeOptions {
     /// rather than bind exclusively and leave the caller to discover it.
     pub reuse_port: bool,
 }
+
+/// A request body's ceiling when the program names none: Bun's default for
+/// the same option, `maxRequestBodySize` (D262). Large enough for any form or
+/// JSON body, and an upload past it streams to storage in pieces.
+pub const DEFAULT_MAX_REQUEST_BODY_SIZE: u64 = 128 * 1024 * 1024;
 
 /// When an [`HttpServerProvider`] should give up on a connection.
 ///

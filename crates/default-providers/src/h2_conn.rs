@@ -38,6 +38,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::body_deadline::{BodyDeadline, BodyLimit};
+use crate::body_size::BodySize;
 use crate::system_http::{Pending, served_url, valid_authority};
 
 /// What a connection needs from the server it belongs to.
@@ -52,6 +53,8 @@ pub(crate) struct ConnContext {
     /// nothing comes back within the same interval (D43).
     pub(crate) keep_alive: Option<Duration>,
     pub(crate) body_limit: Option<BodyLimit>,
+    /// The most bytes one request body may carry (D262); `None` for no limit.
+    pub(crate) max_body: Option<u64>,
     pub(crate) config: Config,
 }
 
@@ -450,7 +453,10 @@ impl Driver {
                 }
             });
             (
-                HttpServerBody::Stream(BodyDeadline::wrap(Box::pin(chunks), ctx.body_limit)),
+                HttpServerBody::Stream(BodySize::wrap(
+                    BodyDeadline::wrap(Box::pin(chunks), ctx.body_limit),
+                    ctx.max_body,
+                )),
                 Some(tx),
             )
         };
@@ -905,6 +911,7 @@ mod driver_tests {
             drain_rx,
             keep_alive: None,
             body_limit: None,
+            max_body: None,
             config: server,
         };
         tokio::spawn(serve(b, Vec::new(), ctx));

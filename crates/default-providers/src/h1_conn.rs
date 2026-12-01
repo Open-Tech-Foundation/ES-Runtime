@@ -37,6 +37,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::compat::TokioAsyncReadCompatExt;
 
 use crate::body_deadline::{BodyDeadline, BodyLimit};
+use crate::body_size::BodySize;
 use crate::prefixed::Prefixed;
 use crate::system_http::{Pending, PendingUpgrade, served_url, valid_authority};
 
@@ -73,6 +74,8 @@ pub(crate) struct ConnContext {
     /// reaped by the same deadline (D43).
     pub(crate) header_read: Option<Duration>,
     pub(crate) body_limit: Option<BodyLimit>,
+    /// The most bytes one request body may carry (D262); `None` for no limit.
+    pub(crate) max_body: Option<u64>,
     pub(crate) limits: Limits,
 }
 
@@ -151,6 +154,16 @@ where
             let _ = wr.shutdown().await;
             return;
         };
+        // A body that declares more than the server takes is refused before
+        // the program sees it, and the connection closed: the bytes behind the
+        // head are that body, never read (D262).
+        if let (Body::Length(n), Some(max)) = (head.body, ctx.max_body)
+            && n > max
+        {
+            let _ = write_error(&mut wr, 413).await;
+            let _ = wr.shutdown().await;
+            return;
+        }
         let websocket = websocket_accept(&buf, &head, &fields, &method);
         let headers = deferred_headers(&buf, &head, &fields);
         let body_in = match head.body {
@@ -170,7 +183,10 @@ where
                     rx.recv().await.map(|item| (item, rx))
                 }));
             (
-                HttpServerBody::Stream(BodyDeadline::wrap(stream, ctx.body_limit)),
+                HttpServerBody::Stream(BodySize::wrap(
+                    BodyDeadline::wrap(stream, ctx.body_limit),
+                    ctx.max_body,
+                )),
                 Some(btx),
             )
         };

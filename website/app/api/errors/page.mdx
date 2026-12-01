@@ -54,6 +54,7 @@ Any API that reaches the host can raise these.
 | `ERR_DNS` | Name resolution failed. |
 | `ERR_TLS` | A TLS handshake or certificate check failed. |
 | `ERR_PROXY_TUNNEL` | The outbound proxy (`--proxy`) refused to open a tunnel; its status is in the message. |
+| `ERR_BODY_TOO_LARGE` | A request body streamed past the server's `maxRequestBodySize`. |
 | `ERR_PROTOCOL` | The peer broke HTTP: a response that does not parse, an HTTP version other than 1.1 or 2, an invalid status, a redirect to something that is not a URL. |
 | `ERR_TOO_MANY_REDIRECTS` | A redirect chain passed the Fetch standard's cap of 20. |
 | `ERR_CANCELLED` | The operation was cancelled. |

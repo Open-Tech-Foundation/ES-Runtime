@@ -847,6 +847,7 @@ mod tests {
                         drain_rx,
                         keep_alive: None,
                         body_limit: None,
+                        max_body: None,
                         config,
                     };
                     if h2 {
@@ -861,6 +862,7 @@ mod tests {
                             drain_rx: ctx.drain_rx,
                             header_read: None,
                             body_limit: None,
+                            max_body: None,
                             limits: es_runtime_http::h1::Limits::default(),
                         };
                         crate::h1_conn::serve(tls, Vec::new(), ctx).await;

@@ -179,3 +179,45 @@ fn a_raw_target_with_dot_segments_arrives_as_the_url_it_names() {
         ]
     );
 }
+
+/// `maxRequestBodySize` (D262): a body that declares more is answered `413`
+/// before the handler runs; one that streams past it fails the handler's read
+/// with `ERR_BODY_TOO_LARGE`; a body within it is untouched; and the option is
+/// validated where `serve()` is called.
+#[test]
+fn a_request_body_is_held_to_max_request_body_size() {
+    let out = esrun(
+        "import { serve } from 'runtime:http'; \
+         let ran = 0; \
+         const server = serve({ hostname: '127.0.0.1', port: 0, maxRequestBodySize: 1000 }, async (req) => { \
+           ran++; \
+           try { return new Response(`got ${(await req.arrayBuffer()).byteLength}`); } \
+           catch (e) { return new Response(e.code, { status: 400 }); } \
+         }); \
+         const { port } = await server.addr; \
+         const url = `http://127.0.0.1:${port}/`; \
+         const declared = await fetch(url, { method: 'POST', body: new Uint8Array(2000) }); \
+         console.log(declared.status, ran); \
+         const streamed = new ReadableStream({ start(c) { for (let i = 0; i < 4; i++) c.enqueue(new Uint8Array(500)); c.close(); } }); \
+         const chunked = await fetch(url, { method: 'POST', body: streamed, duplex: 'half' }); \
+         console.log(chunked.status, await chunked.text()); \
+         const small = await fetch(url, { method: 'POST', body: 'hello' }); \
+         console.log(small.status, await small.text()); \
+         for (const bad of [0, 1.5, '10']) { \
+           try { serve({ port: 0, maxRequestBodySize: bad }, () => new Response()); console.log('accepted', bad); } \
+           catch (e) { console.log(e.name); } \
+         } \
+         await server.stop();",
+    );
+    assert_eq!(
+        lines(&out),
+        [
+            "413 0",
+            "400 ERR_BODY_TOO_LARGE",
+            "200 got 5",
+            "RangeError",
+            "RangeError",
+            "TypeError"
+        ]
+    );
+}

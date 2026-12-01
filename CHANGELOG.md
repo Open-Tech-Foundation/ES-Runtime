@@ -45,6 +45,14 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **A served request body is limited to 128 MiB by default (D262).** Nothing
+  bounded a body's size, only how slowly it arrived: one unauthenticated
+  1.5 GB upload to a handler that read `await request.arrayBuffer()` took the
+  server to 4.5 GB of memory. `serve()` now takes `maxRequestBodySize`,
+  Bun's name and Bun's default; `null` removes it. A body declared larger is
+  answered `413` before the handler runs, and one that streams past it fails
+  the read with the new code `ERR_BODY_TOO_LARGE`.
+
 - **The installers refuse a download they cannot verify.** `install.sh` and
   `install.ps1` skipped the SHA-256 check when a release had no
   `checksums.txt`, and `install.sh` printed "checksum verified" without

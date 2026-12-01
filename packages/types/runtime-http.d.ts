@@ -349,6 +349,16 @@ declare module "runtime:http" {
     maxConnectionsPerIp?: number | null;
 
     /**
+     * The most bytes one request body may carry. Default `134217728` (128 MiB,
+     * Bun's default); `null` removes the limit. A body that declares more in
+     * `Content-Length` is answered `413` before the handler runs. One that
+     * streams past it (chunked, or HTTP/2 with no `content-length`) fails the
+     * handler's read with `code: "ERR_BODY_TOO_LARGE"`, and its connection is
+     * closed after the response.
+     */
+    maxRequestBodySize?: number | null;
+
+    /**
      * Bind with `SO_REUSEPORT`, so several **processes** can listen on this
      * same address and the kernel balances new connections across them.
      *
