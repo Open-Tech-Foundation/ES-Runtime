@@ -26,6 +26,13 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--trace-permissions` no longer prints an esrun line that cannot run.** For
+  a TypeScript or JSX entry it named the source file, which esrun refuses at
+  its first `.ts` import. The line now ends in `<bundle>`, with a note to run
+  `esdev build` and name the bundle it writes.
+
 ## [0.31.0] - 2026-11-26
 
 ### Security

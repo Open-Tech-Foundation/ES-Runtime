@@ -99,14 +99,27 @@ impl PermissionTrace {
         // No `--deny-all`: esrun grants nothing to begin with (D65), so the
         // grants *are* the line. A trace that printed the flag anyway would be
         // teaching the habit of writing a no-op.
+        // esrun loads JavaScript only: a TypeScript or JSX entry is what esdev
+        // strips as it loads, and what esrun runs is the bundle `esdev build`
+        // writes from it. Naming the source would print a line that fails.
+        let runs_as_is = [".js", ".mjs", ".cjs"]
+            .iter()
+            .any(|ext| self.entry.ends_with(ext));
         out.push_str(&format!(
             "\n  esrun {}{}\n",
             grants
                 .iter()
                 .map(|grant| format!("{grant} "))
                 .collect::<String>(),
-            self.entry
+            if runs_as_is { &self.entry } else { "<bundle>" }
         ));
+        if !runs_as_is {
+            out.push_str(&format!(
+                "\n  esrun runs JavaScript, not {}: `esdev build` it, and name the\n  \
+                 bundle it writes (the target's `out` in esdev.json) in place of <bundle>.\n",
+                self.entry
+            ));
+        }
         // The line above grants capabilities, not scopes: `--allow-env` means
         // every variable, `--allow-read` every path. Saying so here is what
         // keeps the line honest until scopes are traced too — and what that
@@ -244,6 +257,30 @@ mod tests {
             );
             assert!(report.contains("--allow-env=APP_NAME"), "{report}");
             assert!(report.contains("--allow-read=./data"), "{report}");
+        }
+    }
+
+    /// esrun loads JavaScript only, so a TypeScript or JSX entry is never put
+    /// on the line as if it would run: the line names the bundle to build.
+    #[test]
+    fn a_source_entry_is_replaced_by_the_bundle_it_builds_to() {
+        for entry in ["src/server.ts", "app.tsx", "app.jsx", "app.mts"] {
+            let trace = PermissionTrace::new(entry.to_string());
+            trace.observed("http_serve", Capability::NetListen, true);
+            let report = trace.report();
+            assert!(
+                report.contains("esrun --allow-listen <bundle>\n"),
+                "{report}"
+            );
+            assert!(
+                report.contains(&format!("not {entry}: `esdev build` it")),
+                "{report}"
+            );
+        }
+        for entry in ["app.js", "app.mjs", "app.cjs"] {
+            let report = PermissionTrace::new(entry.to_string()).report();
+            assert!(report.contains(&format!("esrun {entry}\n")), "{report}");
+            assert!(!report.contains("<bundle>"), "{report}");
         }
     }
 

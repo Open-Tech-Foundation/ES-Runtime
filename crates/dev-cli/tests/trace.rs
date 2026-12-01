@@ -195,3 +195,24 @@ fn url_of(path: &Path) -> String {
         .expect("an absolute path")
         .to_string()
 }
+
+/// esrun loads JavaScript only, so a TypeScript entry's line names the bundle
+/// to build rather than the source — which esrun would refuse at its first
+/// `.ts` import.
+#[test]
+fn a_typescript_entry_gets_a_line_for_its_bundle() {
+    write("trace-ts-dep.ts", "export const answer: number = 42;\n");
+    let app = write(
+        "trace-ts-app.ts",
+        "import { env } from \"runtime:process\";\n\
+         import { answer } from \"./trace-ts-dep.ts\";\n\
+         console.log(answer, env.HOME !== undefined);\n",
+    );
+    let report = trace(&app, &[]);
+    assert_eq!(
+        grant_line(&report),
+        ["--allow-imports", "--allow-env", "<bundle>"],
+        "{report}"
+    );
+    assert!(report.contains("`esdev build` it"), "{report}");
+}
