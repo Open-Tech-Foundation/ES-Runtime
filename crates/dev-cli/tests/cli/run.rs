@@ -155,6 +155,32 @@ fn reports_its_own_name_in_version_and_help() {
     }
 }
 
+/// The main help reads in an 80-column terminal, its option column lines up,
+/// and its capability list is the one the parser accepts — `diagnostics` and
+/// `diagnostics-detail` included.
+#[test]
+fn the_main_help_fits_in_eighty_columns_and_names_every_capability() {
+    let help = esdev().arg("--help").output().expect("spawn esdev");
+    let text = stdout(&help);
+    for line in text.lines() {
+        assert!(line.chars().count() <= 80, "too wide: {line:?}");
+    }
+    let version = text
+        .lines()
+        .find(|line| line.trim_start().starts_with("-v, -V, --version"))
+        .expect("the version line");
+    let help_line = text
+        .lines()
+        .find(|line| line.trim_start().starts_with("-h, --help"))
+        .expect("the help line");
+    assert_eq!(
+        version.find("Show"),
+        help_line.find("Show"),
+        "the description columns differ:\n{version}\n{help_line}"
+    );
+    assert!(text.contains("diagnostics-detail"), "{text}");
+}
+
 #[test]
 fn build_help_names_module_and_stylesheet_entry_types() {
     let out = esdev()

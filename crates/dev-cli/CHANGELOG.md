@@ -33,6 +33,11 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   its first `.ts` import. The line now ends in `<bundle>`, with a note to run
   `esdev build` and name the bundle it writes.
 
+- **`esdev --help` fits in 80 columns and lists every capability.** The
+  `<name>` lists for `--allow-<name>` left out `diagnostics` and
+  `diagnostics-detail`, which the parser accepts, and the `-v` line was out of
+  column.
+
 ## [0.31.0] - 2026-11-26
 
 ### Security

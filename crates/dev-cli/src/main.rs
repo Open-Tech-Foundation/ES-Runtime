@@ -165,14 +165,15 @@ COMMANDS:
 
 OPTIONS:
     --watch                     Rerun the program when its source changes
-    --inspect[=<addr>]          Serve the Chrome DevTools Protocol (127.0.0.1:9229)
+    --inspect[=<addr>]          Serve the Chrome DevTools Protocol
+                                (default 127.0.0.1:9229)
     --inspect-brk[=<addr>]      ...and stop before the first statement
     --trace-permissions         Run it, then print the esrun line it needs
     --config=<path>             Read this instead of ./esdev.json
     --install-types             Add the runtime: TypeScript definitions to this
                                 project and wire up tsconfig.json
     -h, --help                  Show this help
-    -v, -V, --version         Show the version
+    -v, -V, --version           Show the version
 
 RUN OPTIONS (esrun's, with one deliberate difference):
     esdev grants every capability by default; esrun grants none. The vocabulary
@@ -185,7 +186,8 @@ RUN OPTIONS (esrun's, with one deliberate difference):
     --deny-<name>               Deny one capability; repeatable
     --allow-<name>[=<list>]     Grant one back, optionally narrowed; requires
                                 --deny-all. <name> is one of: read, write,
-                                imports, net, listen, env, run, signals, workers
+                                imports, net, listen, env, run, signals,
+                                workers, diagnostics, diagnostics-detail
     -t, --timeout=<ms>          Stop execution after <ms> and exit 124
     --max-heap=<mb>             Heap ceiling in megabytes
     --env-file=<path>           Load env vars from a .env file
@@ -297,7 +299,8 @@ OPTIONS:
     --deny-<name>               Deny one capability for each file; repeatable
     --allow-<name>[=<list>]     Grant one back, optionally narrowed; requires
                                 --deny-all. <name> is one of: read, write,
-                                imports, net, listen, env, run, signals, workers
+                                imports, net, listen, env, run, signals,
+                                workers, diagnostics, diagnostics-detail
 
 `setup`, `globalSetup`, `timeout`, `jobs`, `isolation`, `reporter`, `browser`,
 `coverage`, `tags`, `strictTags` and `maxConcurrency` are also esdev.json keys,
