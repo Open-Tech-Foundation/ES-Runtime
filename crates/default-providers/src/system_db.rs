@@ -882,7 +882,7 @@ fn fill_batch(cursor: &mut CursorEntry, max_bytes: usize) -> Result<RowBatch, Pr
                     .stmt
                     .row()
                     .ok_or_else(|| other("the engine reported a row and had none"))?;
-                encode_row(&mut bytes, row.get_values());
+                encode_row(&mut bytes, row.get_values())?;
                 rows += 1;
                 if bytes.len() >= max_bytes {
                     break;
@@ -995,7 +995,17 @@ fn to_engine_value(value: DbValue) -> Result<TursoValue, ProviderError> {
 
 /// Appends one row in the `EmbeddedDb` layout: a back-filled length, the column
 /// count, then each column as a length and a tagged payload.
-fn encode_row<'a>(out: &mut Vec<u8>, values: impl Iterator<Item = &'a TursoValue>) {
+///
+/// The lengths are `i32` and the count `i16`, as the reader expects. A row
+/// that does not fit them — a value or a row of 2 GiB, more than 32767
+/// columns — is an error: a wrapped length would make the reader take the rest
+/// of the batch as something else.
+fn encode_row<'a>(
+    out: &mut Vec<u8>,
+    values: impl Iterator<Item = &'a TursoValue>,
+) -> Result<(), ProviderError> {
+    let too_large =
+        || other("the row is too large to return (a row is at most 2 GiB and 32767 columns)");
     let start = out.len();
     // Both back-filled below. The count is the row's own rather than the
     // statement's as first described, so the two cannot disagree.
@@ -1003,15 +1013,37 @@ fn encode_row<'a>(out: &mut Vec<u8>, values: impl Iterator<Item = &'a TursoValue
     out.extend_from_slice(&0i16.to_be_bytes());
     let mut columns = 0i16;
     for value in values {
-        encode_value(out, value);
-        columns += 1;
+        if let Err(e) = encode_value(out, value) {
+            out.truncate(start);
+            return Err(e);
+        }
+        columns = match columns.checked_add(1) {
+            Some(columns) => columns,
+            None => {
+                out.truncate(start);
+                return Err(too_large());
+            }
+        };
     }
-    let len = (out.len() - start) as i32;
+    let Ok(len) = i32::try_from(out.len() - start) else {
+        out.truncate(start);
+        return Err(too_large());
+    };
     out[start..start + 4].copy_from_slice(&len.to_be_bytes());
     out[start + 4..start + 6].copy_from_slice(&columns.to_be_bytes());
+    Ok(())
 }
 
-fn encode_value(out: &mut Vec<u8>, value: &TursoValue) {
+/// The `i32` length a payload of `bytes` plus its tag is written with.
+fn payload_len(bytes: usize) -> Result<[u8; 4], ProviderError> {
+    bytes
+        .checked_add(1)
+        .and_then(|n| i32::try_from(n).ok())
+        .map(i32::to_be_bytes)
+        .ok_or_else(|| other("a value is too large to return (at most 2 GiB)"))
+}
+
+fn encode_value(out: &mut Vec<u8>, value: &TursoValue) -> Result<(), ProviderError> {
     match value {
         // NULL is the absence of a payload, so it carries no tag: a length of
         // -1 is the whole of it, exactly as on the wire.
@@ -1028,17 +1060,18 @@ fn encode_value(out: &mut Vec<u8>, value: &TursoValue) {
         }
         TursoValue::Text(t) => {
             let bytes = t.as_str().as_bytes();
-            out.extend_from_slice(&((bytes.len() + 1) as i32).to_be_bytes());
+            out.extend_from_slice(&payload_len(bytes.len())?);
             out.push(TAG_TEXT);
             out.extend_from_slice(bytes);
         }
         TursoValue::Blob(b) => {
             let bytes = b.as_slice();
-            out.extend_from_slice(&((bytes.len() + 1) as i32).to_be_bytes());
+            out.extend_from_slice(&payload_len(bytes.len())?);
             out.push(TAG_BLOB);
             out.extend_from_slice(bytes);
         }
     }
+    Ok(())
 }
 
 /// Runs `work` off the loop and flattens the join failure.
@@ -1147,6 +1180,28 @@ fn engine_io_error(e: &ProviderError, op: &'static str) -> LimboError {
 
 #[cfg(test)]
 mod tests {
+
+    /// A length the reader's `i32` cannot carry is an error rather than a
+    /// wrapped number; so is a column count past `i16`. A refused row leaves
+    /// the batch as it was.
+    #[test]
+    fn a_row_too_large_for_its_lengths_is_refused_and_leaves_nothing_behind() {
+        assert!(super::payload_len(10).is_ok());
+        assert!(super::payload_len(i32::MAX as usize - 1).is_ok());
+        assert!(super::payload_len(i32::MAX as usize).is_err());
+        assert!(super::payload_len(usize::MAX).is_err());
+
+        let null = TursoValue::Null;
+        let mut out = vec![7u8];
+        let wide = std::iter::repeat_n(&null, i16::MAX as usize + 1);
+        assert!(super::encode_row(&mut out, wide).is_err());
+        assert_eq!(out, [7], "a refused row is taken back out");
+
+        let mut out = Vec::new();
+        super::encode_row(&mut out, std::iter::repeat_n(&null, 3)).unwrap();
+        assert_eq!(&out[4..6], &3i16.to_be_bytes());
+        assert_eq!(&out[0..4], &(out.len() as i32).to_be_bytes());
+    }
 
     /// `VACUUM INTO` is refused however it is spelled, before the engine opens
     /// its output around the jail; text that merely mentions it is not.

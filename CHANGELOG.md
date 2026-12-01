@@ -120,6 +120,11 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **An embedded-database row too large to return is an error.** A value of
+  2 GiB or a row past it wrapped its length, and more than 32767 columns its
+  count, so the rest of the batch was read as something else. Such a row now
+  fails the query.
+
 - **A statement with more than 32767 parameters is refused.** The count
   crossed to the host as a 16-bit integer, so 70000 values wrapped and bound
   as 4464. The driver now refuses it, and the host refuses a negative count.
