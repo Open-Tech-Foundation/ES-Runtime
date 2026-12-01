@@ -1263,7 +1263,8 @@ mod driver_tests {
     #[test]
     fn a_path_that_is_not_absolute_names_no_url() {
         assert_eq!(
-            super::request_url("https://127.0.0.1:443", Some(b"example.com"), Some(b"/a")).as_deref(),
+            super::request_url("https://127.0.0.1:443", Some(b"example.com"), Some(b"/a"))
+                .as_deref(),
             Some("https://example.com/a")
         );
         for path in [&b"@evil.com/x"[..], b"evil.com", b"?q"] {
