@@ -177,6 +177,9 @@ pub struct SystemWebSocket {
     trust: crate::TrustStore,
     /// Addresses `connect` may reach (`--allow-net=<hosts>`). `None` ⇒ any.
     allow: Option<Arc<crate::HostAllowlist>>,
+    /// Where `serve` may bind — `esrun --allow-listen=<addresses>`, the same
+    /// list `runtime:net` and `runtime:http` check.
+    allow_listen: Option<Arc<crate::HostAllowlist>>,
     /// The outbound proxy (`--proxy`, D205) a client `connect` tunnels
     /// through. `None` ⇒ direct.
     proxies: Option<Arc<crate::Proxies>>,
@@ -195,6 +198,15 @@ impl SystemWebSocket {
     #[must_use]
     pub fn with_allowlist(mut self, allow: crate::HostAllowlist) -> Self {
         self.allow = Some(Arc::new(allow));
+        self
+    }
+
+    /// Restricts `serve` to `allow` — `esrun --allow-listen=<addresses>`
+    /// (D38). A WebSocket server is a listener like any other, so the list
+    /// that bounds `runtime:net` and `runtime:http` bounds it too.
+    #[must_use]
+    pub fn with_listen_allowlist(mut self, allow: crate::HostAllowlist) -> Self {
+        self.allow_listen = Some(Arc::new(allow));
         self
     }
 
@@ -665,6 +677,11 @@ impl WebSocketProvider for SystemWebSocket {
     ) -> BoxFuture<Result<(u64, SocketInfo), ProviderError>> {
         let this = self.clone();
         Box::pin(async move {
+            // Before the certificate is read and the port claimed: a denied
+            // bind leaves nothing behind.
+            if let Some(allow) = &this.allow_listen {
+                allow.check(&options.host, options.port, "listen")?;
+            }
             // Built before the bind, so a bad certificate fails `serve` rather
             // than every connection after the port is open.
             let site = match options.tls {

@@ -11,13 +11,6 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ## [Unreleased]
 
-### Security
-
-- **WASI `fd_read` no longer allocates what the guest asks for.** An iovec
-  claiming 4 GiB made the host allocate 4 GiB outside every V8 heap limit. An
-  iovec past the end of guest memory is now `EFAULT`, and one host read is
-  capped at 16 MiB (a short read, as `read` allows).
-
 ### Changed
 
 - **The docs state how to name a secret so it is masked (D264).** The
@@ -64,6 +57,15 @@ namespace) is unstable and may change between minor releases until the API freez
   a `--deny-read` beside an `--allow-read` list, are refused.
 
 ### Security
+
+- **`--allow-listen` bounds a WebSocket server.** `runtime:websocket`'s
+  `serve` bound any address it was given, whatever `--allow-listen` named; it
+  is now checked against the same list as `runtime:net` and `runtime:http`.
+
+- **WASI `fd_read` no longer allocates what the guest asks for.** An iovec
+  claiming 4 GiB made the host allocate 4 GiB outside every V8 heap limit. An
+  iovec past the end of guest memory is now `EFAULT`, and one host read is
+  capped at 16 MiB (a short read, as `read` allows).
 
 - **curve25519-dalek 5.1.0** (RUSTSEC-2026-0620: a scalar multiplication bug
   in its AVX-512 backend), through `ed25519-dalek`. `cargo audit` and

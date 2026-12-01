@@ -1066,18 +1066,22 @@ async fn execute(bin: &'static str, config: Config) -> Result<(), RunError> {
     if let Some(allow) = allow_net.clone() {
         system_net = system_net.with_allowlist(allow);
     }
-    if let Some(allow) = allow_listen {
+    if let Some(allow) = allow_listen.clone() {
         system_net = system_net.with_listen_allowlist(allow);
     }
     if config.permissive {
         system_net = system_net.with_any_socket_path();
     }
-    let web_socket = match allow_net {
+    let mut web_socket = match allow_net {
         Some(allow) => SystemWebSocket::new().with_allowlist(allow),
         None => SystemWebSocket::new(),
+    };
+    if let Some(allow) = allow_listen {
+        web_socket = web_socket.with_listen_allowlist(allow);
     }
-    .with_trust(trust.clone())
-    .with_proxy(proxies.clone());
+    let web_socket = web_socket
+        .with_trust(trust.clone())
+        .with_proxy(proxies.clone());
     let commands = match config.scopes.get(&Capability::Run) {
         Some(programs) => SystemCommands::new().with_allowlist(programs.clone()),
         None => SystemCommands::new(),

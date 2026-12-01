@@ -409,3 +409,30 @@ fn a_frame_in_the_prelude_names_its_file() {
     );
     assert!(!stack.contains("<anonymous>"), "{stack}");
 }
+
+/// `--allow-listen` bounds every listener, a WebSocket server's included: it
+/// bound wherever it was asked, so `--allow-listen=127.0.0.1:<port>` did not
+/// stop `runtime:websocket`'s `serve` from opening any other address.
+#[test]
+fn allow_listen_bounds_a_websocket_server_too() {
+    let out = esrun_with(
+        &["--deny-all", "--allow-listen=127.0.0.1:9"],
+        "import { serve } from 'runtime:websocket'; \
+         for (const port of [8124, 0]) { \
+           try { const s = serve({ hostname: '127.0.0.1', port }); await s.addr; \
+                 console.log(port + ':bound'); await s.close?.(); } \
+           catch (e) { console.log(port + ':' + e.code); } }",
+    );
+    let s = stdout(&out);
+    assert!(s.contains("8124:ERR_PERMISSION_DENIED"), "{s}\n{}", stderr(&out));
+    assert!(s.contains("0:ERR_PERMISSION_DENIED"), "{s}\n{}", stderr(&out));
+
+    // The address the list names binds as before.
+    let out = esrun_with(
+        &["--deny-all", "--allow-listen=127.0.0.1"],
+        "import { serve } from 'runtime:websocket'; \
+         const s = serve({ hostname: '127.0.0.1', port: 0 }); await s.addr; \
+         console.log('bound'); s.close?.();",
+    );
+    assert!(stdout(&out).contains("bound"), "{}{}", stdout(&out), stderr(&out));
+}
