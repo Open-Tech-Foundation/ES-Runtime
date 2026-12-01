@@ -424,8 +424,16 @@ fn allow_listen_bounds_a_websocket_server_too() {
            catch (e) { console.log(port + ':' + e.code); } }",
     );
     let s = stdout(&out);
-    assert!(s.contains("8124:ERR_PERMISSION_DENIED"), "{s}\n{}", stderr(&out));
-    assert!(s.contains("0:ERR_PERMISSION_DENIED"), "{s}\n{}", stderr(&out));
+    assert!(
+        s.contains("8124:ERR_PERMISSION_DENIED"),
+        "{s}\n{}",
+        stderr(&out)
+    );
+    assert!(
+        s.contains("0:ERR_PERMISSION_DENIED"),
+        "{s}\n{}",
+        stderr(&out)
+    );
 
     // The address the list names binds as before.
     let out = esrun_with(
@@ -434,5 +442,10 @@ fn allow_listen_bounds_a_websocket_server_too() {
          const s = serve({ hostname: '127.0.0.1', port: 0 }); await s.addr; \
          console.log('bound'); s.close?.();",
     );
-    assert!(stdout(&out).contains("bound"), "{}{}", stdout(&out), stderr(&out));
+    assert!(
+        stdout(&out).contains("bound"),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
 }
