@@ -29,6 +29,10 @@ use es_runtime_providers::{
 use crate::Result;
 use crate::handles::Handles;
 
+/// The most one `sync_fs_read` reads: a guest-chosen length is never a host
+/// allocation larger than this.
+const MAX_READ: usize = 16 * 1024 * 1024;
+
 /// Registers the synchronous filesystem ops, capturing the (optional) provider.
 pub(crate) fn install(
     engine: &mut dyn Engine,
@@ -82,7 +86,11 @@ pub(crate) fn install(
         OpDecl::sync("sync_fs_read", move |args| {
             let fs = require(&f)?;
             let fd = owned_fd(&owned, &args)?;
-            let len = arg_u32(&args, 1) as usize;
+            // The length is the guest's, up to 4 GiB, and the buffer is the
+            // host's — outside every V8 heap limit. A read may return less
+            // than asked (POSIX `read`, WASI `fd_read`), so one is capped and
+            // the caller asks again.
+            let len = (arg_u32(&args, 1) as usize).min(MAX_READ);
             let mut buf = vec![0u8; len];
             let n = fs.read(fd, &mut buf).map_err(map_err)?;
             buf.truncate(n);

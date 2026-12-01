@@ -351,6 +351,9 @@ dv().setUint32(400, 500, true); dv().setUint32(404, 64, true);
 assert(w.fd_read(fd, 400, 1, 408) === 0, "fd_read");
 const n = dv().getUint32(408, true);
 assert(dec.decode(u8().subarray(500, 500 + n)) === "hello from disk", "file contents");
+// An iovec that claims 4 GiB is EFAULT, not a 4 GiB host allocation.
+dv().setUint32(400, 500, true); dv().setUint32(404, 0xFFFFFFFF, true);
+assert(w.fd_read(fd, 400, 1, 408) === 21, "an iovec past memory is EFAULT");
 assert(w.fd_close(fd) === 0, "fd_close");
 
 // Create and write.

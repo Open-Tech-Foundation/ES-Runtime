@@ -11,6 +11,13 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ## [Unreleased]
 
+### Security
+
+- **WASI `fd_read` no longer allocates what the guest asks for.** An iovec
+  claiming 4 GiB made the host allocate 4 GiB outside every V8 heap limit. An
+  iovec past the end of guest memory is now `EFAULT`, and one host read is
+  capped at 16 MiB (a short read, as `read` allows).
+
 ### Changed
 
 - **The docs state how to name a secret so it is masked (D264).** The

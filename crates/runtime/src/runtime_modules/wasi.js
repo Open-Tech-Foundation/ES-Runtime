@@ -517,6 +517,9 @@ export class WASI {
             const ptr = view.getUint32(base, true);
             const len = view.getUint32(base + 4, true);
             if (len === 0) continue;
+            // An iovec past the end of memory is the guest's fault, refused
+            // before the host allocates anything for it.
+            if (ptr + len > this.#bytes().length) return ERRNO.FAULT;
             const chunk = __ops.sync_fs_read(entry.handle, len);
             if (chunk.length === 0) break;
             this.#bytes().set(chunk, ptr);
