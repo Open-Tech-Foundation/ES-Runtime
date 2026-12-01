@@ -53,7 +53,7 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 - **`esdev --help` fits in 80 columns and lists every capability.** The
   `<name>` lists for `--allow-<name>` left out `diagnostics` and
   `diagnostics-detail`, which the parser accepts, and the `-v` line was out of
-  column.
+  column. Every subcommand's help fits in 80 columns too.
 
 ## [0.31.0] - 2026-11-26
 

@@ -181,6 +181,33 @@ fn the_main_help_fits_in_eighty_columns_and_names_every_capability() {
     assert!(text.contains("diagnostics-detail"), "{text}");
 }
 
+/// Every subcommand's help reads in an 80-column terminal too.
+#[test]
+fn every_subcommand_help_fits_in_eighty_columns() {
+    for command in [
+        "create",
+        "init",
+        "start",
+        "build",
+        "test",
+        "bench",
+        "typecheck",
+        "preview",
+        "upgrade",
+    ] {
+        let out = esdev()
+            .args([command, "--help"])
+            .output()
+            .expect("spawn esdev");
+        for line in stdout(&out).lines() {
+            assert!(
+                line.chars().count() <= 80,
+                "esdev {command} --help, too wide: {line:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn build_help_names_module_and_stylesheet_entry_types() {
     let out = esdev()
@@ -189,7 +216,8 @@ fn build_help_names_module_and_stylesheet_entry_types() {
         .expect("spawn esdev");
     assert!(out.status.success(), "{}", stderr(&out));
     let help = stdout(&out);
-    assert!(help.contains(".js/.mjs/.ts/.tsx/.jsx module"), "{help}");
+    assert!(help.contains("One deployable module (.js, .mjs,"), "{help}");
+    assert!(help.contains(".ts, .tsx or .jsx)"), "{help}");
     assert!(help.contains("<entry.css>"), "{help}");
 }
 

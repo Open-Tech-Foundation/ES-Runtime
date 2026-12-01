@@ -313,13 +313,13 @@ permission flags) are flags only: they decide a single run, not the project:
 A flag beats the file.
 
 By default each file runs in its own process, so one that wedges, exhausts its
-heap or calls exit() cannot decide the fate of the others. Files run in parallel,
-and each one's output is held and printed whole when it finishes — --jobs=1 runs
-them one at a time and lets each write straight to the terminal. --isolation=none
-runs all selected files serially in one process, retaining module caches but
-sharing global state and failure fate. The file itself is the entry — it keeps
-its own path, its module resolution and its TypeScript — and imports what it uses
-from runtime:test:
+heap or calls exit() cannot decide the fate of the others. Files run in
+parallel, and each one's output is held and printed whole when it finishes —
+--jobs=1 runs them one at a time and lets each write straight to the terminal.
+--isolation=none runs all selected files serially in one process, retaining
+module caches but sharing global state and failure fate. The file itself is the
+entry — it keeps its own path, its module resolution and its TypeScript — and
+imports what it uses from runtime:test:
 
     import { test, expect } from \"runtime:test\";
 
@@ -589,7 +589,8 @@ esdev build — build an application to deploy, or a library to publish
 
 USAGE:
     esdev build                          Every target in esdev.json
-    esdev build <entry> [options]        One deployable .js/.mjs/.ts/.tsx/.jsx module
+    esdev build <entry> [options]        One deployable module (.js, .mjs,
+                                         .ts, .tsx or .jsx)
     esdev build <entry.css> [options]    One bundled stylesheet
     esdev build --lib <srcdir> [options] A publishable library
 
@@ -635,7 +636,8 @@ A PROJECT (esdev.json)
     An .html entry is a different kind of build: the tags in the document are
     the inputs, and what is written out is the same document pointing at the
     hashed results. A flag beats the file. Naming an entry skips its target
-    list but still uses project source settings such as jsx, aliases and plugins.
+    list but still uses project source settings such as jsx, aliases and
+    plugins.
     esrun never reads esdev.json — the grant a service runs under belongs on
     the command that deployed it.
 
@@ -662,8 +664,12 @@ AN APPLICATION vs A LIBRARY
 
         \"exports\": {
           \".\": {
-            \"import\":  { \"types\": \"./dist/index.d.ts\",  \"default\": \"./dist/index.js\" },
-            \"require\": { \"types\": \"./dist/index.d.cts\", \"default\": \"./dist/index.cjs\" }
+            \"import\": {
+              \"types\": \"./dist/index.d.ts\", \"default\": \"./dist/index.js\"
+            },
+            \"require\": {
+              \"types\": \"./dist/index.d.cts\", \"default\": \"./dist/index.cjs\"
+            }
           }
         }
 
