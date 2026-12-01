@@ -230,7 +230,7 @@ pub(crate) fn install(
             match proc.read_stdin(line).await {
                 Ok(Some(bytes)) => Ok(Value::Bytes(bytes)),
                 Ok(None) => Ok(Value::Null),
-                Err(e) => Err(OpError::new(ExceptionClass::Error, stdin_message(e))),
+                Err(e) => Err(OpError::new(ExceptionClass::Error, e.to_string())),
             }
         })
     }))?;
@@ -242,7 +242,7 @@ pub(crate) fn install(
         match proc.read_stdin_line_blocking() {
             Ok(Some(bytes)) => Ok(Value::Bytes(bytes)),
             Ok(None) => Ok(Value::Null),
-            Err(e) => Err(OpError::new(ExceptionClass::Error, stdin_message(e))),
+            Err(e) => Err(OpError::new(ExceptionClass::Error, e.to_string())),
         }
     }))?;
 
@@ -252,7 +252,7 @@ pub(crate) fn install(
         let raw = matches!(args.first(), Some(Value::Bool(true)));
         proc.set_stdin_raw(raw)
             .map(|()| Value::Undefined)
-            .map_err(|e| OpError::new(ExceptionClass::Error, stdin_message(e)))
+            .map_err(|e| OpError::new(ExceptionClass::Error, e.to_string()))
     }))?;
 
     let p = process.clone();
@@ -428,15 +428,6 @@ fn require_signals(
         )
         .with_code(ErrorCode::ProviderUnavailable)
     })
-}
-
-/// A stdin failure as its own sentence: the provider's messages say what went
-/// wrong, and "provider error:" in front of each says nothing a program reads.
-fn stdin_message(e: es_runtime_providers::ProviderError) -> String {
-    match e {
-        es_runtime_providers::ProviderError::Other(message) => message,
-        other => other.to_string(),
-    }
 }
 
 fn require(process: &Option<Arc<dyn Process>>) -> std::result::Result<Arc<dyn Process>, OpError> {

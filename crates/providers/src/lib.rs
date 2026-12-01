@@ -45,8 +45,10 @@ pub enum ProviderError {
     #[error("provider operation cancelled")]
     Cancelled,
 
-    /// Any other provider failure.
-    #[error("provider error: {0}")]
+    /// Any other provider failure. It prints as its message alone: the guest
+    /// reads it as an exception's `message`, where the layer it crossed is
+    /// nothing a program can act on.
+    #[error("{0}")]
     Other(String),
 
     /// A failure carrying a stable guest-facing [`ErrorCode`] (SPEC §6 Phase
@@ -2961,6 +2963,14 @@ pub trait EmbeddedDb: Send + Sync {
 
 #[cfg(test)]
 mod tests {
+    /// What the guest reads as `message`: the failure, not the layer.
+    #[test]
+    fn an_unclassified_error_prints_as_its_message() {
+        let e = super::ProviderError::Other("no such table: users".into());
+        assert_eq!(e.to_string(), "no such table: users");
+        assert_eq!(e.code(), None);
+    }
+
     #[test]
     fn request_headers_convert_only_when_asked() {
         use std::sync::Arc;

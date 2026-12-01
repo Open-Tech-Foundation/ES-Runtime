@@ -22,6 +22,14 @@ namespace) is unstable and may change between minor releases until the API freez
   `new URL()` resolves them, on HTTP/1.1 and HTTP/2. A URL that is already
   canonical is still used without being parsed.
 
+### Fixed
+
+- **Error messages no longer start with `provider error:`.** An unclassified
+  host failure, such as `import("node:fs")` or a malformed response to `fetch`,
+  printed the name of the internal layer it crossed in front of what went
+  wrong. The message is now the failure alone. SQLite errors and stdin errors,
+  which removed the prefix themselves, are unchanged.
+
 ## [0.50.0] - 2026-11-26
 
 ### Security

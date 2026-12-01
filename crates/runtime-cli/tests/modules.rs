@@ -904,6 +904,25 @@ fn runs_an_inline_module_snippet() {
     assert!(stdout(&out).contains("inline 42"), "{}", stdout(&out));
 }
 
+/// An unclassified host failure reads as what went wrong, with no word about
+/// the layer it crossed: a rejected import says why, not "provider error: why".
+#[test]
+fn an_unclassified_refusal_carries_no_internal_prefix() {
+    let out = esrun()
+        .arg(
+            "-e=for (const s of ['node:fs', 'data:text/javascript,1']) { \
+               try { await import(s); } catch (e) { console.log(e.message); } }",
+        )
+        .output()
+        .expect("spawn esrun");
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let text = stdout(&out);
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(text.contains("node: builtins are not supported"), "{text}");
+    assert!(text.contains("unsupported module scheme"), "{text}");
+    assert!(!text.contains("provider error"), "{text}");
+}
+
 #[test]
 fn inline_snippet_supports_top_level_await() {
     let out = esrun()

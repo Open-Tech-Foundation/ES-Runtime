@@ -1392,14 +1392,6 @@ const SQLITE_ERRORS = [
 
 function sqliteError(e) {
   if (e instanceof DbError) return e;
-  // `provider error: ` is how the host's unclassified-failure type prints
-  // itself. That is a fact about the layer the message crossed, not about the
-  // database, and an application reading `e.message` should see what the engine
-  // said: "no such table: users", not "provider error: Parse error: no such
-  // table: users".
-  if (typeof e?.message === "string" && e.message.startsWith("provider error: ")) {
-    e = { code: e.code, message: e.message.slice("provider error: ".length), cause: e };
-  }
   return asDbError(e, mapError(e, SQLITE_ERRORS));
 }
 
