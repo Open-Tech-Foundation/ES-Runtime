@@ -313,6 +313,124 @@ pub(crate) fn valid_authority(authority: &str) -> Option<String> {
     es_runtime_http::fields::is_authority(authority).then(|| authority.to_owned())
 }
 
+/// The URL a served request carries, as the WHATWG URL parser serializes it.
+///
+/// The prelude takes this string as `Request.url` without parsing it again
+/// (`TRUSTED_URL`), so it must already be what `new URL(url).href` would
+/// give: the Fetch standard's `Request.url` is always a parsed URL. A raw
+/// target is not — `GET /public/../admin` would read as `/public/../admin`
+/// to `req.url.startsWith(...)` and as `/admin` to `new URL(req.url)`, and
+/// a check written against one is bypassed through the other. So dot
+/// segments (`..`, `%2e%2e`), `\`, a host in capitals or with its scheme's
+/// default port, and anything the parser would percent-encode go through
+/// the parser — the same `url` crate behind the guest's `URL`. A URL with
+/// none of those is already canonical, and is used as it is: the usual
+/// request costs a byte scan, not a parse. `None` when it does not parse.
+pub(crate) fn served_url(url: String) -> Option<String> {
+    if is_canonical(&url) {
+        return Some(url);
+    }
+    url::Url::parse(&url).ok().map(String::from)
+}
+
+/// Whether `url` (`scheme://authority/path?query`, as the connection
+/// assembled it) is certainly unchanged by the WHATWG parser. Conservative:
+/// `false` only costs a parse.
+fn is_canonical(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let (authority, target) = rest.find('/').map_or((rest, ""), |i| rest.split_at(i));
+    if !target.starts_with('/') {
+        return false;
+    }
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    // A port is kept as written unless it is the scheme's default or has a
+    // leading zero; an IPv6 literal is compressed by the parser.
+    if let Some(port) = port {
+        let default = match scheme {
+            "http" | "ws" => "80",
+            "https" | "wss" => "443",
+            _ => return false,
+        };
+        if port.is_empty()
+            || port == default
+            || port.starts_with('0')
+            || !port.bytes().all(|b| b.is_ascii_digit())
+        {
+            return false;
+        }
+    }
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+    {
+        return false;
+    }
+    // A last label that starts with a digit makes the host an IPv4 address
+    // to the parser (`2130706433`, `0x7f.1`, `127.1`), canonical only as a
+    // plain dotted quad.
+    let last = host.rsplit('.').next().unwrap_or(host);
+    if last.starts_with(|c: char| c.is_ascii_digit()) && !is_dotted_quad(host) {
+        return false;
+    }
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    // Dot segments — `.`, `..`, and their percent-encoded spellings — are
+    // removed by the parser; `\` is a `/` to it.
+    if path.contains("/.") || path.contains("%2e") || path.contains("%2E") {
+        return false;
+    }
+    // Bytes the parser keeps as they are in a path and a special URL's
+    // query: unreserved, sub-delims except `'`, `:`, `@`, `/`, `?`, `%`.
+    let kept = |b: u8| {
+        b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'-' | b'.'
+                    | b'_'
+                    | b'~'
+                    | b'!'
+                    | b'$'
+                    | b'&'
+                    | b'('
+                    | b')'
+                    | b'*'
+                    | b'+'
+                    | b','
+                    | b';'
+                    | b'='
+                    | b':'
+                    | b'@'
+                    | b'/'
+                    | b'?'
+                    | b'%'
+            )
+    };
+    path.bytes().all(kept) && query.bytes().all(kept)
+}
+
+/// `host` is four decimal octets without leading zeros: the one IPv4
+/// spelling the URL parser serializes unchanged.
+fn is_dotted_quad(host: &str) -> bool {
+    let mut octets = 0;
+    for label in host.split('.') {
+        octets += 1;
+        let canonical = !label.is_empty()
+            && label.len() <= 3
+            && label.bytes().all(|b| b.is_ascii_digit())
+            && (label == "0" || !label.starts_with('0'))
+            && label.parse::<u16>().is_ok_and(|n| n <= 255);
+        if !canonical {
+            return false;
+        }
+    }
+    octets == 4
+}
+
 /// Serves one accepted connection to completion, honouring the drain signal.
 ///
 /// Awaits `fut` under an optional deadline, logging and yielding `None` if it
@@ -1079,6 +1197,143 @@ mod tests {
         pub(super) async fn text(self) -> Result<String, hyper::Error> {
             Ok(String::from_utf8(self.bytes().await?).unwrap())
         }
+    }
+
+    #[test]
+    fn a_served_url_is_what_the_url_parser_makes_of_it() {
+        for (raw, want) in [
+            // Dot segments, in every spelling the parser removes.
+            ("http://h/public/../admin", "http://h/admin"),
+            ("http://h/../../etc/passwd", "http://h/etc/passwd"),
+            ("http://h/a/./b", "http://h/a/b"),
+            ("http://h/a/%2e%2e/b", "http://h/b"),
+            ("http://h/a/%2E%2e/b", "http://h/b"),
+            ("http://h/a/.%2e/b", "http://h/b"),
+            ("http://h/a/..", "http://h/"),
+            // `\` is `/` in a special URL.
+            ("http://h/a\\..\\admin", "http://h/admin"),
+            // The host as the parser keeps it.
+            ("http://EXAMPLE.com/x", "http://example.com/x"),
+            ("http://h:80/x", "http://h/x"),
+            ("https://h:443/x", "https://h/x"),
+            ("http://h:080/x", "http://h/x"),
+            ("http://2130706433/x", "http://127.0.0.1/x"),
+            ("http://127.1/x", "http://127.0.0.1/x"),
+            ("http://[0:0:0:0:0:0:0:1]:8/x", "http://[::1]:8/x"),
+            // What the parser percent-encodes.
+            ("http://h/a\"b", "http://h/a%22b"),
+            ("http://h/a{b}", "http://h/a%7Bb%7D"),
+            ("http://h/a?q='x'", "http://h/a?q=%27x%27"),
+        ] {
+            assert_eq!(served_url(raw.to_owned()).as_deref(), Some(want), "{raw}");
+        }
+        // Already canonical: used as it is.
+        for raw in [
+            "http://h/",
+            "http://example.com:8080/a/b.c?x=1&y=%20#",
+            "http://127.0.0.1:3000/api/v1/users?id=7",
+            "https://a-b.example/x.y/.well-known",
+            "http://h/a..b/c.d/...",
+        ] {
+            let raw = raw.trim_end_matches('#');
+            assert_eq!(served_url(raw.to_owned()).as_deref(), Some(raw), "{raw}");
+        }
+    }
+
+    /// The fast path must never disagree with the parser: everything it keeps
+    /// as written, `url::Url` serializes back to the same string.
+    #[test]
+    fn a_url_kept_as_written_is_one_the_parser_keeps() {
+        let hosts = [
+            "h",
+            "H",
+            "h:80",
+            "h:8080",
+            "h:0",
+            "1.2.3.4",
+            "01.2.3.4",
+            "1.2.3",
+            "0x7f.0.0.1",
+            "a.1",
+            "a.b-c.d.",
+            "[::1]",
+        ];
+        let paths = [
+            "/",
+            "/a",
+            "/a/",
+            "/.",
+            "/..",
+            "/a/.",
+            "/.a",
+            "/a.",
+            "/%2e",
+            "/%41",
+            "/%",
+            "/a%zz",
+            "/a b",
+            "/a|b",
+            "/a^b",
+            "/a`b",
+            "/a<b>",
+            "/a'b",
+            "/é",
+            "/a?b",
+            "/a?b c",
+            "/a?'",
+            "/a?/../b",
+            "/a;b=c",
+            "/a@b:c",
+            "/~!$&()*+,=",
+        ];
+        for host in hosts {
+            for path in paths {
+                let raw = format!("http://{host}{path}");
+                if is_canonical(&raw) {
+                    let parsed = url::Url::parse(&raw).expect("a kept URL parses");
+                    assert_eq!(
+                        parsed.as_str(),
+                        raw,
+                        "kept as written, but the parser disagrees"
+                    );
+                }
+            }
+        }
+    }
+
+    /// End to end on HTTP/1.1: a target with dot segments reaches the guest as
+    /// the URL `new URL()` would make of it, so `req.url` and its `pathname`
+    /// name the same resource.
+    #[tokio::test]
+    async fn a_dot_segment_target_reaches_the_guest_resolved() {
+        let (http, id, port) = bound().await;
+        // One connection each: the second of two pipelined requests waits
+        // for an answer to the first, which this test never gives.
+        let mut socks = Vec::new();
+        for head in [
+            &b"GET /public/../admin?x=1 HTTP/1.1\r\nHost: Real.Host:80\r\n\r\n"[..],
+            b"GET /public/%2e%2e/admin HTTP/1.1\r\nHost: real.host:9\r\n\r\n",
+        ] {
+            let mut sock = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            sock.write_all(head).await.unwrap();
+            socks.push(sock);
+        }
+        let mut urls = Vec::new();
+        while urls.len() < 2 {
+            let reqs = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                http.next_requests(id, 8),
+            )
+            .await
+            .expect("the server is still serving")
+            .unwrap();
+            urls.extend(reqs.into_iter().map(|r| r.1.url.clone()));
+        }
+        urls.sort();
+        assert_eq!(
+            urls,
+            ["http://real.host/admin?x=1", "http://real.host:9/admin"]
+        );
     }
 
     #[test]

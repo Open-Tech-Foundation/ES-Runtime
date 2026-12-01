@@ -143,3 +143,39 @@ fn host_built_headers_behave_as_headers() {
         ["x-a=1, 4;x-b=2;x-c=3|1, 4|changed|false|new|true"]
     );
 }
+
+/// `req.url` is a parsed URL, as the Fetch standard has it: a request line with
+/// dot segments arrives resolved, so a check against `req.url` and a router on
+/// `new URL(req.url).pathname` see the same resource. Sent raw over
+/// `runtime:net`, since `fetch` would resolve them before sending.
+#[test]
+fn a_raw_target_with_dot_segments_arrives_as_the_url_it_names() {
+    let out = esrun(
+        "import { serve } from 'runtime:http'; \
+         import { connect } from 'runtime:net'; \
+         const seen = []; \
+         const server = serve({ hostname: '127.0.0.1', port: 0 }, (req) => { \
+           seen.push(`${req.url} ${req.url === new URL(req.url).href}`); \
+           return new Response('ok'); \
+         }); \
+         const { port } = await server.addr; \
+         for (const target of ['/public/../admin', '/public/%2e%2E/admin?q=1', '/a/./b']) { \
+           const sock = connect({ hostname: '127.0.0.1', port }); \
+           const w = sock.writable.getWriter(); \
+           await w.write(new TextEncoder().encode( \
+             `GET ${target} HTTP/1.1\\r\\nHost: H.test\\r\\nConnection: close\\r\\n\\r\\n`)); \
+           await w.close(); \
+           for await (const _ of sock.readable) {} \
+         } \
+         for (const line of seen) console.log(line); \
+         await server.stop();",
+    );
+    assert_eq!(
+        lines(&out),
+        [
+            "http://h.test/admin true",
+            "http://h.test/admin?q=1 true",
+            "http://h.test/a/b true",
+        ]
+    );
+}

@@ -56,6 +56,11 @@ const { hostname, port } = await server.addr;
 console.log(`listening on http://${hostname}:${port}`);
 ```
 
+`request.url` is the parsed URL, as `new URL()` serializes it: a request line
+`GET /a/../b` arrives as `http://host/b`, with the host in lower case and a
+default port dropped. A check on `request.url` and a route on
+`new URL(request.url).pathname` therefore see the same resource.
+
 ## Handler errors
 
 A handler that throws, or returns something other than a `Response`, is a plain

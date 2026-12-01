@@ -38,7 +38,7 @@ use tokio_util::compat::TokioAsyncReadCompatExt;
 
 use crate::body_deadline::{BodyDeadline, BodyLimit};
 use crate::prefixed::Prefixed;
-use crate::system_http::{Pending, PendingUpgrade, valid_authority};
+use crate::system_http::{Pending, PendingUpgrade, served_url, valid_authority};
 
 /// How many decoded body chunks may wait between the connection and the
 /// guest's stream. The guest pulls; the connection reads only as it does.
@@ -698,7 +698,11 @@ fn request_url(
     url.push_str("://");
     url.push_str(host);
     url.push_str(path);
-    Some(url)
+    // `OPTIONS *` names the server, not a resource: passed as it is.
+    if head.target_form == TargetForm::Asterisk {
+        return Some(url);
+    }
+    served_url(url)
 }
 
 /// The request's headers, converted only if the guest reads them (D216): the

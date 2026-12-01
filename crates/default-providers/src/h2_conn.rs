@@ -38,7 +38,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::body_deadline::{BodyDeadline, BodyLimit};
-use crate::system_http::{Pending, valid_authority};
+use crate::system_http::{Pending, served_url, valid_authority};
 
 /// What a connection needs from the server it belongs to.
 pub(crate) struct ConnContext {
@@ -260,7 +260,11 @@ fn request_url(origin: &str, named: Option<&[u8]>, path: Option<&[u8]>) -> Optio
         None => fallback.to_owned(),
     };
     let path = std::str::from_utf8(path.unwrap_or(b"/")).ok()?;
-    Some(format!("{scheme}://{host}{path}"))
+    // `OPTIONS *` names the server, not a resource: passed as it is.
+    if path == "*" {
+        return Some(format!("{scheme}://{host}{path}"));
+    }
+    served_url(format!("{scheme}://{host}{path}"))
 }
 
 /// The answer's head as HTTP/2 sends it: lowercase names, without the fields
@@ -929,6 +933,19 @@ mod driver_tests {
             body,
             trailers: None,
         }
+    }
+
+    /// `:path` with dot segments reaches the guest resolved, as on HTTP/1.1:
+    /// `Request.url` is what `new URL()` makes of it.
+    #[tokio::test]
+    async fn a_dot_segment_path_reaches_the_guest_resolved() {
+        let (mut peer, mut rx, _drain) = start(Config::default(), Config::default());
+        peer.client
+            .open_stream(get(b"/public/%2E%2E/admin?b=1"), true)
+            .unwrap();
+        peer.exchange().await;
+        let (request, _answer, _delivered, _upgrade) = rx.recv().await.unwrap();
+        assert_eq!(request.url, "http://example.test/admin?b=1");
     }
 
     #[tokio::test]

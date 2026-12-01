@@ -11,6 +11,17 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ## [Unreleased]
 
+### Security
+
+- **`request.url` on a served request is now the parsed URL.** It was the
+  request line as sent, so `GET /public/../admin` arrived as
+  `http://host/public/../admin` while `new URL(request.url).pathname` read
+  `/admin`. A check written against one could be bypassed through the other.
+  Dot segments (`..`, `%2e%2e`), `\`, a host in capitals or with its default
+  port, and characters the URL parser percent-encodes are now resolved the way
+  `new URL()` resolves them, on HTTP/1.1 and HTTP/2. A URL that is already
+  canonical is still used without being parsed.
+
 ## [0.50.0] - 2026-11-26
 
 ### Security
