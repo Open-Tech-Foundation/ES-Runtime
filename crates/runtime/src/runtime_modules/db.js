@@ -1388,6 +1388,7 @@ const SQLITE_ERRORS = [
   [/no such table/i, DbErrorCode.UndefinedTable],
   [/no such column/i, DbErrorCode.UndefinedColumn],
   [/syntax error/i, DbErrorCode.Syntax],
+  [/^VACUUM INTO is not supported/, DbErrorCode.Unsupported],
 ];
 
 function sqliteError(e) {

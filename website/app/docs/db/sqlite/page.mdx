@@ -31,6 +31,10 @@ Queries, results, transactions and errors work as described in
 Open with `readOnly: true` when the program only reads; it then needs only the
 read grant.
 
+`VACUUM INTO '<file>'` is refused with `ERR_DB_UNSUPPORTED`: the engine opens
+its output file without going through the jail, so it could write anywhere the
+process can. To copy a database, copy its file with `runtime:fs`.
+
 ## In-memory databases
 
 `sqlite::memory:` gives you a database that exists only in memory — ideal for

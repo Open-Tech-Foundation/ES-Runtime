@@ -45,6 +45,7 @@ tokio = { workspace = true, features = ["rt", "time", "fs", "net", "io-util", "s
 socket2 = { workspace = true }
 tracing.workspace = true
 turso_core.workspace = true
+turso_parser.workspace = true
 url.workspace = true
 
 # Safe (no `unsafe` in this crate) syscall wrappers, for sending a chosen signal

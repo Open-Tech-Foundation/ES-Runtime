@@ -45,6 +45,14 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **`VACUUM INTO` can no longer write around the filesystem jail (D263).** The
+  embedded SQLite engine opens `VACUUM INTO`'s output file itself, not through
+  the jailed file layer every other database file goes through, so
+  `VACUUM INTO '../copy.db'` wrote outside the project root under a bare
+  `--allow-write`, and its "already exists" check answered for any path on the
+  host. The statement is now refused with `ERR_DB_UNSUPPORTED`, however it is
+  spelled.
+
 - **A served request body is limited to 128 MiB by default (D262).** Nothing
   bounded a body's size, only how slowly it arrived: one unauthenticated
   1.5 GB upload to a handler that read `await request.arrayBuffer()` took the

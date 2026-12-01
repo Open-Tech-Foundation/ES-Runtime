@@ -364,7 +364,10 @@ impl ConnEntry {
         let cached = self.statements.lock().unwrap().take(sql);
         let mut stmt = match cached {
             Some(stmt) => stmt,
-            None => self.conn.prepare(sql).map_err(engine_error)?,
+            None => {
+                refuse_unjailed(sql)?;
+                self.conn.prepare(sql).map_err(engine_error)?
+            }
         };
         bind(&mut stmt, params)?;
         Ok(stmt)
@@ -1054,6 +1057,33 @@ where
     }
 }
 
+/// Refuses a statement that would reach the filesystem around the jail.
+///
+/// `VACUUM INTO '<path>'` writes a copy of the database to `<path>` — and
+/// `turso_core` opens that file with a `PlatformIO` of its own rather than the
+/// connection's [`JailedVfs`], so the path is never checked: it wrote outside
+/// the project root, and its "already exists" check answered for any path on
+/// the host. Parsed rather than matched as text, so a comment or a schema name
+/// between the words changes nothing. A statement the parser cannot read is
+/// left to the engine, which reports it.
+fn refuse_unjailed(sql: &str) -> Result<(), ProviderError> {
+    use turso_parser::ast::{Cmd, Stmt};
+    for cmd in turso_parser::parser::Parser::new(sql.as_bytes()) {
+        let Ok(cmd) = cmd else { return Ok(()) };
+        let stmt = match &cmd {
+            Cmd::Stmt(stmt) | Cmd::Explain(stmt) | Cmd::ExplainQueryPlan { stmt, .. } => stmt,
+        };
+        if let Stmt::Vacuum { into: Some(_), .. } = stmt {
+            return Err(ProviderError::Other(
+                "VACUUM INTO is not supported: the engine writes its output file around the \
+                 filesystem jail. Copy the database file with runtime:fs instead."
+                    .to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn engine_error(e: LimboError) -> ProviderError {
     // Carried as prose rather than classified here. The engine's error type is
     // not a code table — a constraint violation and a type mismatch are both
@@ -1117,6 +1147,33 @@ fn engine_io_error(e: &ProviderError, op: &'static str) -> LimboError {
 
 #[cfg(test)]
 mod tests {
+
+    /// `VACUUM INTO` is refused however it is spelled, before the engine opens
+    /// its output around the jail; text that merely mentions it is not.
+    #[test]
+    fn vacuum_into_is_refused_before_the_engine_sees_it() {
+        for sql in [
+            "VACUUM INTO '../out.db'",
+            "vacuum/**/main/**/into '/tmp/out.db'",
+            "VACUUM main INTO 'x.db'",
+            "EXPLAIN VACUUM INTO 'x.db'",
+            "SELECT 1; VACUUM INTO 'x.db'",
+        ] {
+            let err = refuse_unjailed(sql).expect_err(sql);
+            assert!(
+                err.to_string().starts_with("VACUUM INTO is not supported"),
+                "{err}"
+            );
+        }
+        for sql in [
+            "VACUUM",
+            "SELECT 'VACUUM INTO x'",
+            "SELECT 1 /* VACUUM INTO 'x' */",
+            "not sql at all",
+        ] {
+            assert!(refuse_unjailed(sql).is_ok(), "{sql}");
+        }
+    }
     use super::*;
     use crate::PathAllowlist;
 

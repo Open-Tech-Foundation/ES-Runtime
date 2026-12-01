@@ -84,6 +84,10 @@ tempfile = "3.27.0"
 # Pinned at a stable release deliberately (D56): it is the only reliable Rust
 # implementation, and the `sqlite:` scheme keeps the choice swappable.
 turso_core = { version = "0.8.3", default-features = false, features = ["fs", "encryption", "json", "uuid", "time"] }
+# The parser `turso_core` itself depends on — no crate added. Read before a
+# statement reaches the engine, for the one statement that opens a file around
+# the connection's jailed VFS (`VACUUM INTO`).
+turso_parser = "0.8.3"
 # WHATWG URL parsing, used by `runtime` for the URL family (DECISIONS.md D17).
 url = "2.5.9"
 # URLPattern, used by `runtime` for the URLPattern global. Same reasoning as

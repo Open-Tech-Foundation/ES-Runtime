@@ -1599,3 +1599,36 @@ fn driver_client_certificates_are_checked_before_connecting() {
         "refused,refused,refused,refused,refused"
     );
 }
+
+/// `VACUUM INTO` is refused (D263): `turso_core` opens its output around the
+/// connection's jailed VFS, so it wrote a copy of the database outside the
+/// project root, and its existence check answered for any path on the host.
+#[test]
+fn vacuum_into_cannot_write_around_the_jail() {
+    let out = run(
+        "vacuum-into",
+        r#"import { connect, sqlite } from "runtime:db";
+           const db = await connect("sqlite:./app.db", { driver: sqlite });
+           await db.execute("CREATE TABLE t(x)");
+           for (const target of ["../escaped.db", "./inside.db", "/etc/passwd"]) {
+             try { await db.execute(`VACUUM INTO '${target}'`); console.log("wrote", target); }
+             catch (e) { console.log(e.code); }
+           }"#,
+        &[],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(
+        stdout(&out).lines().collect::<Vec<_>>(),
+        [
+            "ERR_DB_UNSUPPORTED",
+            "ERR_DB_UNSUPPORTED",
+            "ERR_DB_UNSUPPORTED"
+        ]
+    );
+    let base = common::tmpdir().join("db-vacuum-into");
+    assert!(
+        !base.join("../escaped.db").exists(),
+        "written outside the root"
+    );
+    assert!(!base.join("inside.db").exists());
+}

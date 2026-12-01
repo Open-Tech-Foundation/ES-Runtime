@@ -5312,3 +5312,11 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 - **One that streams past it** — chunked, or HTTP/2 without `content-length` — **fails the read that crosses the line with `ERR_BODY_TOO_LARGE`** and ends; the abandoned body's connection closes after the answer, as any abandoned body's does. Counted in one wrapper beside the body deadline, for both protocols.
 
 **Rejected:** no default, as Node and Deno — for a deny-by-default runtime the unbounded case is the one to opt into. A smaller default (Express's 100 KB `json()` limit) — that is a parser's limit; this one is the server's, and an upload route reading a whole image would trip it.
+
+### D263 — `VACUUM INTO` is refused before it reaches the engine · *Accepted (2026-12-01)* · *extends D180*
+
+**Context:** found in the pre-release review. D180 routes every embedded-database file through the filesystem jail by giving `turso_core` a jailed `IO` (`JailedVfs`). `VACUUM INTO '<path>'` does not use it: `turso_core` 0.8.3 opens the output with a `PlatformIO::new()` of its own ("Always use PlatformIO for the output file"), after a `std::path::Path::exists` check of its own. Under a bare `--allow-write`, `VACUUM INTO '../copy.db'` wrote a full copy of the database outside the project root, and `VACUUM INTO '/etc/passwd'` answered "already exists" — a probe for any path on the host. `ATTACH`, plain `VACUUM` and extension loading are already off in this build.
+
+**Decision (maintainer, 2026-12-01):** a statement whose parse contains `VACUUM … INTO` is refused before it is prepared, with a message the SQLite driver maps to `ERR_DB_UNSUPPORTED`. Parsed with `turso_parser` — the parser `turso_core` itself uses, so no crate is added — so comments and schema names between the words change nothing; a statement that does not parse is left to the engine. Checked at the one place a statement is first prepared, which the statement cache sits behind.
+
+**Rejected:** jailing the path and letting it run — the engine performs the open, so the check and the open would be two lookups a swap can come between (the reason D180 opens by descriptor). Patching `turso_core` — a vendored fork of the engine for one statement; when upstream routes the output through the connection's `IO`, this refusal can go.
