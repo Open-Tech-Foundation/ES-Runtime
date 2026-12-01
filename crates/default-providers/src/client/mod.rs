@@ -468,7 +468,10 @@ fn same_origin(a: &Url, b: &Url) -> bool {
 
 /// The URL a `Location` names, resolved against the current one.
 fn next_url(current: &Url, location: &HeaderValue) -> Result<Url, ProviderError> {
-    let invalid = || ProviderError::Other("a redirect's Location is not a valid URL".to_string());
+    let invalid = || ProviderError::Coded {
+        code: ErrorCode::Protocol,
+        message: "a redirect's Location is not a valid URL".to_string(),
+    };
     let location = location.to_str().map_err(|_| invalid())?;
     let mut next = current.join(location).map_err(|_| invalid())?;
     if !matches!(next.scheme(), "http" | "https") {

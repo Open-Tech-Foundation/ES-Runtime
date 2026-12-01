@@ -23,8 +23,9 @@ The code rides on whatever class the failure surfaces as — `Error`, `TypeError
 a `DOMException`, `runtime:net`'s `SocketError:`-prefixed `TypeError` — as an own
 `code` property. The set may grow in a minor release; existing codes keep their
 meaning. A rejected `import()` and a throwing `import.meta.resolve` carry the
-same codes: a missing module is `ERR_NOT_FOUND`, one outside the root
-`ERR_JAIL_ESCAPE`.
+same codes: a missing module — or a package subpath its `exports` or `imports`
+does not define — is `ERR_NOT_FOUND`, one outside the root `ERR_JAIL_ESCAPE`,
+and one esrun does not load `ERR_UNSUPPORTED_MODULE`.
 
 ## Host codes
 
@@ -43,6 +44,7 @@ Any API that reaches the host can raise these.
 | `ERR_JAIL_ESCAPE` | The real path, or a module being imported, lies outside the project root and every path granted. |
 | `ERR_INVALID_PATH` | The path names no valid target: it is empty, or it is the project root itself and the operation would change it. |
 | `ERR_SAME_FILE` | Source and destination are the same file, for an operation that would read one while truncating the other. |
+| `ERR_UNSUPPORTED_MODULE` | A module esrun deliberately does not load: a `node:` builtin, a remote (`https:`) or `data:` module, a CommonJS package. |
 | `ERR_UNKNOWN_FILE_EXTENSION` | An import or a worker's entry named a file that is not a module file (`.js`, `.mjs`, `.cjs`, `.json`, `.wasm`); refused before it was read. |
 | `ERR_CONNECTION_REFUSED` | The peer refused the connection. |
 | `ERR_CONNECTION_RESET` | The peer reset or aborted the connection. |
@@ -52,6 +54,7 @@ Any API that reaches the host can raise these.
 | `ERR_DNS` | Name resolution failed. |
 | `ERR_TLS` | A TLS handshake or certificate check failed. |
 | `ERR_PROXY_TUNNEL` | The outbound proxy (`--proxy`) refused to open a tunnel; its status is in the message. |
+| `ERR_PROTOCOL` | The peer broke HTTP: a response that does not parse, an HTTP version other than 1.1 or 2, an invalid status, a redirect to something that is not a URL. |
 | `ERR_TOO_MANY_REDIRECTS` | A redirect chain passed the Fetch standard's cap of 20. |
 | `ERR_CANCELLED` | The operation was cancelled. |
 | `ERR_ENTROPY` | The host's source of randomness failed. |

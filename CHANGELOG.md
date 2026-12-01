@@ -13,6 +13,14 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Changed
 
+- **More failures carry a stable `code` (D260).** `ERR_PROTOCOL` is new, for
+  a server that breaks HTTP: a response that does not parse, an HTTP/1.0
+  answer, an invalid status. `ERR_UNSUPPORTED_MODULE` is new, for an import
+  esrun deliberately does not load: `node:` builtins, remote and `data:`
+  modules, CommonJS packages. A package subpath that `exports` or `imports`
+  does not define is `ERR_NOT_FOUND`, like a missing file. These used to carry
+  no code.
+
 - **A worker asked to hold what its parent lacks is refused (D259).**
   `new Worker(url, { permissions: ["run"] })` from an agent without `run`
   started a worker without it, saying nothing. It now throws a

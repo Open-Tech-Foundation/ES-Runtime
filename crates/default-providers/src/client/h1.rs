@@ -194,7 +194,10 @@ async fn read_response(
             Ok(ParsedResponse::Partial) => {}
             Err(e) => {
                 return Err(Failure {
-                    error: ProviderError::Other(format!("request failed: {e}")),
+                    error: ProviderError::Coded {
+                        code: ErrorCode::Protocol,
+                        message: format!("request failed: {e}"),
+                    },
                     before_response: false,
                 });
             }
@@ -212,7 +215,10 @@ async fn read_response(
     };
 
     let status = StatusCode::from_u16(head.status).map_err(|_| Failure {
-        error: ProviderError::Other("request failed: invalid status code".to_string()),
+        error: ProviderError::Coded {
+            code: ErrorCode::Protocol,
+            message: "request failed: invalid status code".to_string(),
+        },
         before_response: false,
     })?;
     let mut headers = HeaderMap::with_capacity(fields.len());

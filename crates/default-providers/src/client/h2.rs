@@ -210,7 +210,10 @@ impl Reservation {
             retry: true,
         })??;
         let status = StatusCode::from_u16(head.status).map_err(|_| H2Failure {
-            error: ProviderError::Other("request failed: invalid status code".to_string()),
+            error: ProviderError::Coded {
+                code: Code::Protocol,
+                message: "request failed: invalid status code".to_string(),
+            },
             retry: false,
         })?;
         let body = H2Body {

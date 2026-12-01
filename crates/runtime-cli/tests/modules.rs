@@ -923,6 +923,47 @@ fn an_unclassified_refusal_carries_no_internal_prefix() {
     assert!(!text.contains("provider error"), "{text}");
 }
 
+/// What esrun deliberately does not load carries a code a program can branch
+/// on (D260): `node:` builtins, remote and `data:` modules, and CommonJS.
+#[test]
+fn a_module_form_esrun_does_not_load_is_err_unsupported_module() {
+    let dir = common::tmpdir().join("unsupported-module");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("node_modules/cjs")).expect("create package");
+    std::fs::write(
+        dir.join("node_modules/cjs/index.js"),
+        "module.exports = 1;\n",
+    )
+    .expect("write package");
+    std::fs::write(
+        dir.join("node_modules/cjs/package.json"),
+        r#"{"name": "cjs", "main": "index.js"}"#,
+    )
+    .expect("write manifest");
+    let out = esrun()
+        .current_dir(&dir)
+        .arg(
+            "-e=for (const s of ['node:fs', 'fs', 'https://example.com/m.js', \
+               'data:text/javascript,1', 'cjs', 'missing-package']) { \
+               try { await import(s); console.log(s, 'loaded'); } \
+               catch (e) { console.log(s, e.code); } }",
+        )
+        .output()
+        .expect("spawn esrun");
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(
+        stdout(&out).lines().collect::<Vec<_>>(),
+        [
+            "node:fs ERR_UNSUPPORTED_MODULE",
+            "fs ERR_UNSUPPORTED_MODULE",
+            "https://example.com/m.js ERR_UNSUPPORTED_MODULE",
+            "data:text/javascript,1 ERR_UNSUPPORTED_MODULE",
+            "cjs ERR_UNSUPPORTED_MODULE",
+            "missing-package ERR_NOT_FOUND",
+        ]
+    );
+}
+
 #[test]
 fn inline_snippet_supports_top_level_await() {
     let out = esrun()

@@ -141,6 +141,12 @@ pub enum ErrorCode {
     /// An outbound proxy refused to open a tunnel (`--proxy`, D205): its
     /// answer to `CONNECT` was not a 2xx.
     ProxyTunnel,
+    /// The peer broke the protocol: a response that does not parse, an HTTP
+    /// version other than 1.1 or 2, an invalid status (D260).
+    Protocol,
+    /// A module form this runtime deliberately does not load: a CommonJS
+    /// package, a `node:` builtin, a scheme other than `file:` (D24, D260).
+    UnsupportedModule,
     /// Archive bytes are not a well-formed archive of the detected format.
     ArchiveDecodeFailed,
     /// The archive uses a format or a compression method this runtime does not
@@ -185,6 +191,8 @@ impl ErrorCode {
             ErrorCode::Tls => "ERR_TLS",
             ErrorCode::TooManyRedirects => "ERR_TOO_MANY_REDIRECTS",
             ErrorCode::ProxyTunnel => "ERR_PROXY_TUNNEL",
+            ErrorCode::Protocol => "ERR_PROTOCOL",
+            ErrorCode::UnsupportedModule => "ERR_UNSUPPORTED_MODULE",
             ErrorCode::ArchiveDecodeFailed => "ERR_ARCHIVE_DECODE_FAILED",
             ErrorCode::ArchiveFormatUnsupported => "ERR_ARCHIVE_FORMAT_UNSUPPORTED",
             ErrorCode::ArchiveEncrypted => "ERR_ARCHIVE_ENCRYPTED",

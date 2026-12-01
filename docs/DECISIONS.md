@@ -5279,3 +5279,14 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 **Decision (maintainer, 2026-12-01):** an explicit `permissions` list naming a capability this agent does not hold throws from the `Worker` constructor: a `NotAllowedError` with `code: "ERR_CAPABILITY_DENIED"`, naming the capability. No worker is started. `"inherit"` is unchanged — it asks for whatever this agent holds, and is intersected as before. The host's intersection stays as the enforcement; the check in the constructor is what makes the request honest. Durable-worker shards' `permissions` follow it, since a shard is a worker.
 
 **Rejected:** keeping the silent intersection and documenting it — that is the behaviour the unknown-name rule was written against.
+
+### D260 — `ERR_PROTOCOL` and `ERR_UNSUPPORTED_MODULE`; a package that does not resolve is `ERR_NOT_FOUND` · *Accepted (2026-12-01)* · *extends the host error codes (SPEC §6 Phase 13)*
+
+**Context:** found in the pre-release review. The error-code page says the code, not the message, is what a program branches on — but the failures a new user meets first carried none: `fetch` from a server that answers HTTP/1.0 (refused since D217), `import("node:fs")`, a CommonJS package, an `https:` module, and a package whose `exports` or `imports` lacks the subpath. About 98 provider sites raised an uncoded error; most are internal invariants with no stable classification, which the contract allows. These are not.
+
+**Decision (maintainer, 2026-12-01):**
+- **`ERR_PROTOCOL`**: the peer broke HTTP — a response head that does not parse, an HTTP version other than 1.1 or 2, an invalid status, a redirect `Location` that is not a URL.
+- **`ERR_UNSUPPORTED_MODULE`**: a module form esrun deliberately does not load — a `node:` builtin (either spelling), a scheme other than `file:` (remote and `data:` modules), a CommonJS package (D24).
+- **`ERR_NOT_FOUND`** for a package specifier that does not resolve — no `package.json`, no `imports` map, a subpath `exports`/`imports` does not define or withdrew with `null` — as a missing module file already was.
+
+**Rejected:** Node's finer codes (`ERR_PACKAGE_PATH_NOT_EXPORTED`, `ERR_UNKNOWN_BUILTIN_MODULE`, `ERR_UNSUPPORTED_ESM_URL_SCHEME`, …) — a program's branch is "it is not there" or "esrun will not load that", and each finer code is a contract kept for ever. Coding every remaining site — a malformed `package.json` or an invalid specifier has no classification a program acts on.

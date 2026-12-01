@@ -364,3 +364,30 @@ await server.stop();
         "the server's author must be told why the connection was aborted:\n{err}"
     );
 }
+
+/// A server that breaks HTTP — here, by answering HTTP/1.0, which this client
+/// refuses (D217) — fails the fetch with a code a program can branch on
+/// (D260), not an unclassified message.
+#[test]
+fn a_response_that_breaks_the_protocol_is_err_protocol() {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nhi");
+        }
+    });
+    let out = esrun_with(
+        &[&format!("--allow-net=127.0.0.1:{port}")],
+        &format!(
+            "try {{ await fetch('http://127.0.0.1:{port}/'); console.log('fetched'); }} \
+             catch (e) {{ console.log(e.name, e.code); }}"
+        ),
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out).trim(), "TypeError ERR_PROTOCOL");
+}

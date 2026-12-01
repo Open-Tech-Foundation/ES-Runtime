@@ -119,10 +119,13 @@ fn resolve_core(specifier: &str, referrer: &str, base: &Url) -> Result<String, P
         .map_err(|e| ProviderError::Other(format!("cannot resolve {specifier:?}: {e}")))?;
 
     if resolved.scheme() != "file" {
-        return Err(ProviderError::Other(format!(
-            "unsupported module scheme {:?}: only file: modules are supported",
-            resolved.scheme()
-        )));
+        return Err(ProviderError::Coded {
+            code: es_runtime_common::ErrorCode::UnsupportedModule,
+            message: format!(
+                "unsupported module scheme {:?}: only file: modules are supported",
+                resolved.scheme()
+            ),
+        });
     }
     Ok(resolved.into())
 }
