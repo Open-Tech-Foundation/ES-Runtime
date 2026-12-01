@@ -33,6 +33,14 @@ struct Used {
     ops: BTreeSet<String>,
 }
 
+/// What the run was started with, for the printed line.
+enum Source {
+    /// A file, as it was named on the command line.
+    File(String),
+    /// `-e` code, which the line carries as `-e=<code>`.
+    Eval(String),
+}
+
 /// Records every capability check and reports the grant line at the end.
 pub struct PermissionTrace {
     /// Keyed by the flag name (`read`, `imports`, …) rather than the capability,
@@ -41,19 +49,32 @@ pub struct PermissionTrace {
     /// are dropped on the way in: no flag revokes them, so naming them in a
     /// report about flags would only suggest one does.
     used: Mutex<HashMap<&'static str, Used>>,
-    /// The entry, as it was named on the command line, for the printed line.
-    entry: String,
+    /// The entry, for the printed line.
+    source: Source,
+    /// The program's own arguments, after the entry: the line has to pass them
+    /// too, or it runs a different program than the one traced.
+    args: Vec<String>,
     /// Reported already. The run has several ways to end and each of them says
     /// so, which is the point — but the report is printed once.
     reported: AtomicBool,
 }
 
 impl PermissionTrace {
-    /// A trace for a run of `entry`.
-    pub fn new(entry: String) -> PermissionTrace {
+    /// A trace for a run of the file `entry` with `args`.
+    pub fn file(entry: String, args: Vec<String>) -> PermissionTrace {
+        PermissionTrace::new(Source::File(entry), args)
+    }
+
+    /// A trace for a run of `-e` code with `args`.
+    pub fn eval(code: String, args: Vec<String>) -> PermissionTrace {
+        PermissionTrace::new(Source::Eval(code), args)
+    }
+
+    fn new(source: Source, args: Vec<String>) -> PermissionTrace {
         PermissionTrace {
             used: Mutex::new(HashMap::new()),
-            entry,
+            source,
+            args,
             reported: AtomicBool::new(false),
         }
     }
@@ -91,7 +112,7 @@ impl PermissionTrace {
         // capability is deliberately left out: the program asked for it and was
         // refused, and whether that was the right answer is the developer's
         // call, not a trace's.
-        let grants: Vec<String> = rows
+        let mut line: Vec<String> = rows
             .iter()
             .filter(|(_, entry)| entry.granted)
             .map(|(name, _)| format!("--allow-{name}"))
@@ -102,22 +123,29 @@ impl PermissionTrace {
         // esrun loads JavaScript only: a TypeScript or JSX entry is what esdev
         // strips as it loads, and what esrun runs is the bundle `esdev build`
         // writes from it. Naming the source would print a line that fails.
-        let runs_as_is = [".js", ".mjs", ".cjs"]
-            .iter()
-            .any(|ext| self.entry.ends_with(ext));
-        out.push_str(&format!(
-            "\n  esrun {}{}\n",
-            grants
-                .iter()
-                .map(|grant| format!("{grant} "))
-                .collect::<String>(),
-            if runs_as_is { &self.entry } else { "<bundle>" }
-        ));
-        if !runs_as_is {
+        // The source entry is the one word left unquoted when it is not
+        // runnable, so the placeholder reads as one.
+        let mut source_entry = None;
+        match &self.source {
+            Source::Eval(code) => line.push(shell_word(&format!("-e={code}"))),
+            Source::File(entry)
+                if [".js", ".mjs", ".cjs"]
+                    .iter()
+                    .any(|ext| entry.ends_with(ext)) =>
+            {
+                line.push(shell_word(entry));
+            }
+            Source::File(entry) => {
+                line.push("<bundle>".to_string());
+                source_entry = Some(entry);
+            }
+        }
+        line.extend(self.args.iter().map(|arg| shell_word(arg)));
+        out.push_str(&format!("\n  esrun {}\n", line.join(" ")));
+        if let Some(entry) = source_entry {
             out.push_str(&format!(
-                "\n  esrun runs JavaScript, not {}: `esdev build` it, and name the\n  \
-                 bundle it writes (the target's `out` in esdev.json) in place of <bundle>.\n",
-                self.entry
+                "\n  esrun runs JavaScript, not {entry}: `esdev build` it, and name the\n  \
+                 bundle it writes (the target's `out` in esdev.json) in place of <bundle>.\n"
             ));
         }
         // The line above grants capabilities, not scopes: `--allow-env` means
@@ -131,6 +159,22 @@ impl PermissionTrace {
         );
         out
     }
+}
+
+/// `word` as the shell reads it back: left bare when every character means
+/// itself, single-quoted otherwise. The quote inside is closed, escaped and
+/// reopened (`'\''`) in a POSIX shell; PowerShell, Windows' shell, doubles it.
+fn shell_word(word: &str) -> String {
+    let bare = !word.is_empty()
+        && word.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '-' | '_' | '.' | '/' | '=' | ':' | ',' | '@' | '+' | '%')
+        });
+    if bare {
+        return word.to_string();
+    }
+    let quote = if cfg!(windows) { "''" } else { "'\\''" };
+    format!("'{}'", word.replace('\'', quote))
 }
 
 impl CapabilityObserver for PermissionTrace {
@@ -167,7 +211,7 @@ mod tests {
     use super::*;
 
     fn trace() -> PermissionTrace {
-        PermissionTrace::new("app.mjs".to_string())
+        PermissionTrace::file("app.mjs".to_string(), Vec::new())
     }
 
     #[test]
@@ -265,7 +309,7 @@ mod tests {
     #[test]
     fn a_source_entry_is_replaced_by_the_bundle_it_builds_to() {
         for entry in ["src/server.ts", "app.tsx", "app.jsx", "app.mts"] {
-            let trace = PermissionTrace::new(entry.to_string());
+            let trace = PermissionTrace::file(entry.to_string(), Vec::new());
             trace.observed("http_serve", Capability::NetListen, true);
             let report = trace.report();
             assert!(
@@ -278,10 +322,60 @@ mod tests {
             );
         }
         for entry in ["app.js", "app.mjs", "app.cjs"] {
-            let report = PermissionTrace::new(entry.to_string()).report();
+            let report = PermissionTrace::file(entry.to_string(), Vec::new()).report();
             assert!(report.contains(&format!("esrun {entry}\n")), "{report}");
             assert!(!report.contains("<bundle>"), "{report}");
         }
+    }
+
+    /// The line runs the program that was traced: its arguments come along,
+    /// and a word the shell would split or expand is quoted.
+    #[test]
+    fn the_line_carries_the_arguments_and_quotes_what_a_shell_would_split() {
+        let trace = PermissionTrace::file(
+            "my app.mjs".to_string(),
+            vec![
+                "build".into(),
+                "--out=dist".into(),
+                "it's $HOME".into(),
+                String::new(),
+            ],
+        );
+        trace.observed("process_env", Capability::Env, true);
+        let report = trace.report();
+        let quoted = if cfg!(windows) {
+            "'it''s $HOME'"
+        } else {
+            "'it'\\''s $HOME'"
+        };
+        assert!(
+            report.contains(&format!(
+                "esrun --allow-env 'my app.mjs' build --out=dist {quoted} ''\n"
+            )),
+            "{report}"
+        );
+    }
+
+    /// `-e` code is put on the line itself, quoted, rather than a placeholder
+    /// that esrun would try to compile.
+    #[test]
+    fn eval_code_is_on_the_line() {
+        let trace = PermissionTrace::eval("console.log(1)".to_string(), vec!["x".into()]);
+        let report = trace.report();
+        assert!(report.contains("esrun '-e=console.log(1)' x\n"), "{report}");
+        assert!(
+            !report.contains("<code>") && !report.contains("<bundle>"),
+            "{report}"
+        );
+    }
+
+    /// A source entry still gets the placeholder for its bundle — unquoted, so
+    /// it reads as one — and the arguments after it.
+    #[test]
+    fn a_source_entry_keeps_its_arguments_after_the_bundle() {
+        let trace = PermissionTrace::file("src/app.ts".to_string(), vec!["serve".into()]);
+        let report = trace.report();
+        assert!(report.contains("esrun <bundle> serve\n"), "{report}");
     }
 
     #[test]

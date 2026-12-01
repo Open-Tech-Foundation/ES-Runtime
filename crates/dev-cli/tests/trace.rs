@@ -216,3 +216,58 @@ fn a_typescript_entry_gets_a_line_for_its_bundle() {
     );
     assert!(report.contains("`esdev build` it"), "{report}");
 }
+
+/// The printed line, pasted into a shell, runs the program that was traced:
+/// the script's arguments come along, a name with a space is quoted, and `-e`
+/// code is on the line rather than a placeholder esrun would try to compile.
+#[cfg(unix)]
+#[test]
+fn the_printed_line_pasted_into_a_shell_runs_the_same_program() {
+    let Some(esrun) = esrun() else {
+        eprintln!("skipped: esrun is not built in this target directory");
+        return;
+    };
+    let script = "import { args, env } from \"runtime:process\";\n\
+                  console.log(JSON.stringify([env.TRACE_VAR, args]));\n";
+    let file = write("trace args app.mjs", script);
+    let file = file.file_name().unwrap().to_str().unwrap().to_string();
+    let runs: [(Vec<&str>, &str); 2] = [
+        (
+            vec![&file, "build", "it's $HOME"],
+            "[\"v\",[\"build\",\"it's $HOME\"]]",
+        ),
+        (
+            vec!["-e=import { env } from \"runtime:process\"; console.log(env.TRACE_VAR)"],
+            "v",
+        ),
+    ];
+    for (argv, expected) in runs {
+        let out = Command::new(env!("CARGO_BIN_EXE_esdev"))
+            .current_dir(env!("CARGO_TARGET_TMPDIR"))
+            .env("TRACE_VAR", "v")
+            .arg("--trace-permissions")
+            .args(&argv)
+            .output()
+            .expect("spawn esdev");
+        let report = stderr(&out);
+        let line = report
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with("esrun "))
+            .unwrap_or_else(|| panic!("no grant line in:\n{report}"));
+        let out = Command::new("sh")
+            .current_dir(env!("CARGO_TARGET_TMPDIR"))
+            .env("TRACE_VAR", "v")
+            .arg("-c")
+            .arg(format!("\"$0\" {}", &line["esrun ".len()..]))
+            .arg(&esrun)
+            .output()
+            .expect("spawn sh");
+        assert!(out.status.success(), "{line}\n{}", stderr(&out));
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            expected,
+            "{line}"
+        );
+    }
+}

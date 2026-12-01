@@ -811,6 +811,12 @@ fn parse_args() -> Result<Command, String> {
                 }
                 let rest: Vec<String> = args.collect();
                 reject_esdev_flags_after_source(&rest, "the -e code")?;
+                // The deploy line names the entry and the program's arguments as
+                // given, so it runs the program that was traced.
+                let observer = tracing_permissions.then(|| {
+                    std::sync::Arc::new(PermissionTrace::eval(code.clone(), rest.clone()))
+                        as es_runtime_cli_common::SharedObserver
+                });
                 return Ok(Command::Run(
                     Box::new(settings::Run {
                         source: Source::Inline(code),
@@ -821,10 +827,7 @@ fn parse_args() -> Result<Command, String> {
                         options,
                         stripper: TypeStripper::new(),
                         extensions: guest::extensions(),
-                        // The deploy line is printed with the entry as it was
-                        // named, so it is one a reader can copy. For `-e` there
-                        // is nothing to name, and the placeholder says so.
-                        observer: permission_trace(tracing_permissions, "-e=<code>"),
+                        observer,
                         site: settings::run_site(),
                     }),
                     inspect,
@@ -869,6 +872,12 @@ fn parse_args() -> Result<Command, String> {
                         grace: options.shutdown_grace,
                     }));
                 }
+                // The deploy line names the entry and the program's arguments as
+                // given, so it runs the program that was traced.
+                let observer = tracing_permissions.then(|| {
+                    std::sync::Arc::new(PermissionTrace::file(path.to_string(), rest.clone()))
+                        as es_runtime_cli_common::SharedObserver
+                });
                 return Ok(Command::Run(
                     Box::new(settings::Run {
                         source: Source::File(path.to_string()),
@@ -879,7 +888,7 @@ fn parse_args() -> Result<Command, String> {
                         options,
                         stripper: TypeStripper::new(),
                         extensions: guest::extensions(),
-                        observer: permission_trace(tracing_permissions, path),
+                        observer,
                         site: settings::run_site(),
                     }),
                     inspect,
@@ -889,14 +898,6 @@ fn parse_args() -> Result<Command, String> {
         }
     }
     Err(format!("missing script argument\n\n{USAGE}"))
-}
-
-/// The capability observer for a run, when `--trace-permissions` asked for one.
-fn permission_trace(tracing: bool, entry: &str) -> Option<es_runtime_cli_common::SharedObserver> {
-    tracing.then(|| {
-        std::sync::Arc::new(PermissionTrace::new(entry.to_string()))
-            as es_runtime_cli_common::SharedObserver
-    })
 }
 
 /// Whether `flag` takes a value, so that a bare word after it may have been

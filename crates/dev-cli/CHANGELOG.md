@@ -26,6 +26,13 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--trace-permissions` prints a line that runs as pasted.** It dropped the
+  script's arguments, printed `-e=<code>` in place of the snippet, and left a
+  name with a space unquoted, so the deploy line ran a different program or
+  none. It now carries the arguments and the code, shell-quoted where needed.
+
 ### Changed
 
 - **The file watcher is notify 9.0.0** (from 8.2.0), its first stable release.

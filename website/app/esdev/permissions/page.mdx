@@ -29,7 +29,9 @@ esdev: the permissions this run used
   esrun --allow-read --allow-imports --allow-net --allow-env app.mjs
 ```
 
-That last line is the one to deploy with.
+That last line is the one to deploy with. It carries the program's arguments
+and `-e` code as they were given, quoted where a shell would split them, so it
+pastes as is.
 
 ## It reports what was used, not what was granted
 
