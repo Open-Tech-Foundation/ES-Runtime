@@ -404,6 +404,10 @@ assert(w.path_remove_directory(3, dp, dl) === 0, "path_remove_directory");
 // generic failure.
 const [tp, tl] = put("../escape.txt", 1600);
 assert(w.path_open(3, 0, tp, tl, 0, 0n, 0n, 0, 1700) === 76, "traversal is ENOTCAPABLE");
+for (const bad of ["..\\escape.txt", "a\\..\\..\\escape.txt", "greet.txt\0"]) {
+  const [bp, bl] = put(bad, 1600);
+  assert(w.path_open(3, 0, bp, bl, 0, 0n, 0n, 0, 1700) === 76, JSON.stringify(bad) + " is ENOTCAPABLE");
+}
 const [mp, ml] = put("nope.txt", 1800);
 assert(w.path_open(3, 0, mp, ml, 0, 0n, 0n, 0, 1900) === 44, "missing file is ENOENT");
 

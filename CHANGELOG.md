@@ -58,6 +58,10 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **A WASI path with `\` or NUL is refused.** Paths were split on `/` only,
+  so on Windows `..\..\x` climbed out of its preopen past the `..` check.
+  Such a path is now `ENOTCAPABLE` on every host.
+
 - **An HTTP/2 `:path` that is not origin-form is refused (RFC 9113 §8.3.1).**
   Any non-empty `:path` was joined to the authority, so `@evil.com/x` made
   `request.url` name `evil.com`. A request whose `http`/`https` path does not

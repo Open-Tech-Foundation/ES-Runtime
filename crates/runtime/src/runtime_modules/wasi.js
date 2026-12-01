@@ -233,6 +233,10 @@ export class WASI {
 
     const segments = [];
     for (const segment of String(path).split("/")) {
+      // WASI separates with `/` alone. A `\` is a separator to Windows, so
+      // `..\..\x` would climb past the check below there; it and NUL are
+      // refused on every host, so a guest behaves the same on each.
+      if (segment.includes("\\") || segment.includes("\0")) return null;
       if (segment === "" || segment === ".") continue;
       if (segment === "..") {
         // Refuse to climb above the anchor rather than silently clamping, so a
