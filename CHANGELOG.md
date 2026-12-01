@@ -40,7 +40,10 @@ namespace) is unstable and may change between minor releases until the API freez
 - **`esrun --help` no longer calls `--allow-all` unsandboxed.** File access
   under `--allow-all` stays inside the project root, as with a bare
   `--allow-read`; the help and the CLI reference now say so. Two help lines
-  that ran past 80 columns are rewrapped.
+  that ran past 80 columns are rewrapped, and the help names the codes a
+  refusal outside a scope list (`ERR_PERMISSION_DENIED`) or the root
+  (`ERR_JAIL_ESCAPE`) throws with, rather than saying every denial is
+  `NotAllowedError`.
 
 ## [0.50.0] - 2026-11-26
 

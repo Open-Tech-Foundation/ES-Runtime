@@ -108,9 +108,10 @@ no flag ever overrides another:
 A scope list narrows a grant: hosts for net/listen, paths for read/write,
 programs for run, variable names for env, signal names for signals. Matching is
 exact, after canonicalization — example.com does not admit api.example.com, and
-there are no wildcards. A denied operation throws NotAllowedError; importing a
-runtime: module always works. Ask from JS with `permissions.has(name)` from
-runtime:process.
+there are no wildcards. A missing capability throws NotAllowedError; a target
+outside a list throws with code ERR_PERMISSION_DENIED, and a path outside the
+root with ERR_JAIL_ESCAPE. Importing a runtime: module always works. Ask from
+JS with `permissions.has(name)` from runtime:process.
 
 Inputs run as ES modules: import/export, top-level await and import attributes
 work. Imports resolve as local files and as bare specifiers through
