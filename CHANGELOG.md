@@ -13,6 +13,13 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **The installers refuse a download they cannot verify.** `install.sh` and
+  `install.ps1` skipped the SHA-256 check when a release had no
+  `checksums.txt`, and `install.sh` printed "checksum verified" without
+  checking when neither `sha256sum` nor `shasum` was installed. Both now refuse
+  in either case, as `esdev upgrade` already did. `tsr test:install` covers
+  `install.sh` offline.
+
 - **`request.url` on a served request is now the parsed URL.** It was the
   request line as sent, so `GET /public/../admin` arrived as
   `http://host/public/../admin` while `new URL(request.url).pathname` read

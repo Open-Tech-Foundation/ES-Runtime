@@ -6,7 +6,8 @@
 #
 # Installs both binaries by default — `esrun`, the server runtime, and `esdev`,
 # the development toolchain — into ~/.es-runtime/bin, verifying each SHA-256
-# checksum when the release ships one.
+# checksum against the release's checksums.txt. An archive that cannot be
+# verified is not installed, as with `esdev upgrade`.
 #
 #   --only=esrun          just the server runtime (what a server or CI image wants)
 #   --only=esdev          just the development binary
@@ -150,24 +151,24 @@ install_one() {
   curl -fSL --progress-bar "$url" -o "$tmp/$name.tar.gz" ||
     err "download failed — is there a $bin release asset for $target?"
 
-  # Checksums, when present, live in one `checksums.txt` per release
-  # (`<hash>  <archive>` lines); pull out the line for our archive and verify
-  # it. A release without a checksums.txt is not fatal — verification is
-  # skipped.
+  # Every release lists its archives' SHA-256 in one `checksums.txt`
+  # (`<hash>  <archive>` lines). An archive that cannot be checked against it
+  # is not installed — the same rule `esdev upgrade` keeps.
   sums_url="https://github.com/$REPO/releases/download/${tag}/checksums.txt"
-  if curl -fsSL "$sums_url" -o "$tmp/checksums.txt" 2>/dev/null &&
-    grep " ${name}.tar.gz\$" "$tmp/checksums.txt" > "$tmp/$name.tar.gz.sha256"; then
-    if command -v shasum >/dev/null 2>&1; then
-      (cd "$tmp" && shasum -a 256 -c "$name.tar.gz.sha256" >/dev/null) ||
-        err "checksum verification failed"
-    elif command -v sha256sum >/dev/null 2>&1; then
-      (cd "$tmp" && sha256sum -c "$name.tar.gz.sha256" >/dev/null) ||
-        err "checksum verification failed"
-    fi
-    dim "  checksum verified"
+  curl -fsSL "$sums_url" -o "$tmp/checksums.txt" ||
+    err "$bin ${tag#*@} publishes no checksums.txt; refusing to install it unverified"
+  grep " ${name}.tar.gz\$" "$tmp/checksums.txt" > "$tmp/$name.tar.gz.sha256" ||
+    err "checksums.txt does not list $name.tar.gz; refusing to install it"
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$tmp" && sha256sum -c "$name.tar.gz.sha256" >/dev/null) ||
+      err "checksum verification failed"
+  elif command -v shasum >/dev/null 2>&1; then
+    (cd "$tmp" && shasum -a 256 -c "$name.tar.gz.sha256" >/dev/null) ||
+      err "checksum verification failed"
   else
-    dim "  no checksums.txt for this release — skipping verification"
+    err "sha256sum or shasum is required to verify the download"
   fi
+  dim "  checksum verified"
 
   # The archive holds the binary at its root.
   tar -xzf "$tmp/$name.tar.gz" -C "$tmp"

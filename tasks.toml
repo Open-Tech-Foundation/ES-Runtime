@@ -187,6 +187,11 @@ env = { PATH = "../../../target/release:${PATH}" }
 run = "scripts/template-matrix.sh"
 env = { ESDEV_BIN = "target/release" }
 
+# install.sh offline: a stub curl serves a fake release, and an archive is
+# installed only when it matches the release's checksums.txt. Unix only.
+[tasks."test:install"]
+run = "scripts/test-install.sh"
+
 # MongoDB's BSON corpus and binary-vector tests against runtime:serialization's
 # BSON. Fetches the pinned checkout first (gitignored: the specifications are
 # CC BY-NC-SA, so they are not committed), then fails on any case that is not a

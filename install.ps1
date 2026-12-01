@@ -4,7 +4,8 @@
 #
 # Installs both binaries by default - `esrun`, the server runtime, and `esdev`,
 # the development toolchain - into $HOME\.es-runtime\bin, verifying each SHA-256
-# checksum when the release ships one.
+# checksum against the release's checksums.txt; an archive that cannot be
+# verified is not installed, as with `esdev upgrade`.
 #
 #   $env:ES_RUNTIME_ONLY = 'esrun'    just the server runtime (servers, CI)
 #   $env:ES_RUNTIME_ONLY = 'esdev'    just the development binary
@@ -107,25 +108,22 @@ function Install-One($bin) {
       throw "download failed - is there a $bin release asset for $target?"
     }
 
-    # Checksums, when present, live in one `checksums.txt` per release
-    # (`<hash>  <archive>` lines); pull out the line for our archive and verify
-    # it. A release without a checksums.txt is not fatal - verification is
-    # skipped.
+    # Every release lists its archives' SHA-256 in one `checksums.txt`
+    # (`<hash>  <archive>` lines). An archive that cannot be checked against it
+    # is not installed - the same rule `esdev upgrade` keeps.
     $sumFile = Join-Path $tmp 'checksums.txt'
     $sumsUrl = "https://github.com/$Repo/releases/download/$tag/checksums.txt"
-    $line = $null
     try {
       Invoke-WebRequest -Uri $sumsUrl -OutFile $sumFile
-      $line = Get-Content $sumFile | Where-Object { $_ -match "  $([regex]::Escape($name)).zip$" } | Select-Object -First 1
-    } catch {}
-    if ($line) {
-      $expected = (($line -split '\s+')[0]).ToLower()
-      $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-      if ($expected -ne $actual) { throw 'checksum verification failed' }
-      Write-Host '  checksum verified' -ForegroundColor DarkGray
-    } else {
-      Write-Host '  no checksums.txt for this release - skipping verification' -ForegroundColor DarkGray
+    } catch {
+      throw "$bin $tag publishes no checksums.txt; refusing to install it unverified"
     }
+    $line = Get-Content $sumFile | Where-Object { $_ -match "  $([regex]::Escape($name)).zip$" } | Select-Object -First 1
+    if (-not $line) { throw "checksums.txt does not list $name.zip; refusing to install it" }
+    $expected = (($line -split '\s+')[0]).ToLower()
+    $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+    if ($expected -ne $actual) { throw 'checksum verification failed' }
+    Write-Host '  checksum verified' -ForegroundColor DarkGray
 
     # The archive holds the binary at its root.
     Expand-Archive -Path $zip -DestinationPath $tmp -Force
