@@ -699,10 +699,12 @@ impl Runtime {
             entry_slot,
             handle_refs,
         )?;
-        runtime.engine.eval_internal(&prelude::source())?;
-        runtime
-            .engine
-            .eval_internal(&prelude::post_snapshot_source())?;
+        for fragment in prelude::source() {
+            runtime.engine.eval_internal(&fragment)?;
+        }
+        for fragment in prelude::post_snapshot_source() {
+            runtime.engine.eval_internal(fragment)?;
+        }
         runtime.wire_telemetry(&providers);
         if runtime.is_isolate {
             runtime.engine.set_denial_note(ISOLATE_DENIAL);
@@ -861,7 +863,9 @@ impl Runtime {
                     Error::Engine(e) => e,
                     other => es_runtime_engine::Error::Internal(other.to_string()),
                 })?;
-                engine.eval_internal(&prelude::source())?;
+                for fragment in prelude::source() {
+                    engine.eval_internal(&fragment)?;
+                }
                 Ok(())
             },
         )?)
@@ -936,9 +940,9 @@ impl Runtime {
         runtime.engine.finish_baked_ops();
         // Except the fragments that cannot be baked — `WebAssembly` exists only
         // now, in a real isolate, so its wrappers are installed per-launch.
-        runtime
-            .engine
-            .eval_internal(&prelude::post_snapshot_source())?;
+        for fragment in prelude::post_snapshot_source() {
+            runtime.engine.eval_internal(fragment)?;
+        }
         runtime.wire_telemetry(&providers);
         if runtime.is_isolate {
             runtime.engine.set_denial_note(ISOLATE_DENIAL);

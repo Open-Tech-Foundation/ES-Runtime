@@ -32,7 +32,9 @@ fn navigator_user_agent_carries_the_crate_version() {
     );
     // The placeholder must be substituted everywhere, not just here.
     assert!(
-        !prelude::source().contains("__ES_RUNTIME_VERSION__"),
+        !prelude::source()
+            .iter()
+            .any(|fragment| fragment.contains("__ES_RUNTIME_VERSION__")),
         "an unsubstituted version token is left in the prelude"
     );
 }

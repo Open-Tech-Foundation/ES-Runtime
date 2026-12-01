@@ -54,6 +54,12 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **A stack frame in the runtime's own JavaScript names its file.** Errors
+  thrown from `URL`, `fetch`, `Worker` and the rest of the web APIs showed
+  frames such as `<anonymous>:435:32`, a line of the whole prelude
+  concatenated. They now read `runtime:prelude/worker.js:347:32`, as a
+  `runtime:` module's frames already did.
+
 - **Durable workers keep their state in the working directory under esdev.**
   `runtime:workers` found the directory a program was started in by stepping
   up from the entry until the sandbox refused a step. esdev reaches the whole

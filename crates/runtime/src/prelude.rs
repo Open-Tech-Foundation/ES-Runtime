@@ -10,51 +10,67 @@
 /// in below so `navigator.userAgent` cannot drift from the binary reporting it.
 const VERSION_TOKEN: &str = "__ES_RUNTIME_VERSION__";
 
-/// The concatenated prelude source, in load order. `console` first so later
-/// fragments (e.g. `globals`' `reportError`) can route through it.
-pub(crate) fn source() -> String {
+/// A prelude fragment as its own script, named for stack traces: a frame in it
+/// reads `runtime:prelude/worker.js:12:5`, not a line of `<anonymous>` — the
+/// whole prelude concatenated, where the number pointed at nothing a reader
+/// could find.
+macro_rules! fragment {
+    ($file:literal) => {
+        concat!(
+            include_str!(concat!("prelude/", $file)),
+            "\n//# sourceURL=runtime:prelude/",
+            $file,
+            "\n"
+        )
+    };
+}
+
+/// The prelude, one script per fragment, in load order. `console` first so
+/// later fragments (e.g. `globals`' `reportError`) can route through it.
+pub(crate) fn source() -> Vec<String> {
     [
         // Internal slot keys first: later fragments capture them at load time.
-        include_str!("prelude/internals.js"),
+        fragment!("internals.js"),
         // DOMException next: later fragments throw it.
-        include_str!("prelude/dom-exception.js"),
+        fragment!("dom-exception.js"),
         // console before globals: reportError routes through it.
-        include_str!("prelude/console.js"),
-        include_str!("prelude/performance.js"),
-        include_str!("prelude/navigator.js"),
+        fragment!("console.js"),
+        fragment!("performance.js"),
+        fragment!("navigator.js"),
         // prompt/confirm/alert (D143): host ops only, nothing from later fragments.
-        include_str!("prelude/prompt.js"),
-        include_str!("prelude/globals.js"),
-        include_str!("prelude/encoding.js"),
+        fragment!("prompt.js"),
+        fragment!("globals.js"),
+        fragment!("encoding.js"),
         include_str!("prelude/base64.js"),
-        include_str!("prelude/structured-clone.js"),
-        include_str!("prelude/url.js"),
-        include_str!("prelude/urlpattern.js"),
+        fragment!("structured-clone.js"),
+        fragment!("url.js"),
+        fragment!("urlpattern.js"),
         // events before abort: AbortSignal extends EventTarget.
-        include_str!("prelude/events.js"),
-        include_str!("prelude/abort.js"),
+        fragment!("events.js"),
+        fragment!("abort.js"),
         // messaging needs EventTarget + MessageEvent (events) and structuredClone.
-        include_str!("prelude/channel.js"),
-        include_str!("prelude/streams.js"),
+        fragment!("channel.js"),
+        fragment!("streams.js"),
         // Transferable streams: needs the stream classes above, and the port
         // operations channel.js published.
-        include_str!("prelude/transferable-streams.js"),
+        fragment!("transferable-streams.js"),
         // encoding streams need TransformStream + TextEncoder/TextDecoder.
-        include_str!("prelude/encoding-streams.js"),
+        fragment!("encoding-streams.js"),
         // compression streams need TransformStream.
-        include_str!("prelude/compression-streams.js"),
+        fragment!("compression-streams.js"),
         // fetch family: blob before fetch (fetch bodies may be Blob/FormData).
-        include_str!("prelude/blob.js"),
-        include_str!("prelude/fetch.js"),
+        fragment!("blob.js"),
+        fragment!("fetch.js"),
         // WebSocket (DECISIONS D29): needs events (MessageEvent/CloseEvent),
         // Blob, URL, DOMException — all installed above.
-        include_str!("prelude/websocket.js"),
-        include_str!("prelude/crypto.js"),
+        fragment!("websocket.js"),
+        fragment!("crypto.js"),
         // Hardening last: every global + host op must already be in place.
-        include_str!("prelude/harden.js"),
+        fragment!("harden.js"),
     ]
-    .join("\n")
-    .replace(VERSION_TOKEN, env!("CARGO_PKG_VERSION"))
+    .iter()
+    .map(|fragment| fragment.replace(VERSION_TOKEN, env!("CARGO_PKG_VERSION")))
+    .collect()
 }
 
 /// Prelude fragments that must run per-launch rather than being snapshot-baked.
@@ -68,10 +84,6 @@ pub(crate) fn source() -> String {
 /// depends on whether *this* isolate is a worker, which the snapshot cannot
 /// know — one blob is restored into both the agent driving the process and
 /// every worker agent. It asks `__ops.worker_scope_info()` at launch instead.
-pub(crate) fn post_snapshot_source() -> String {
-    [
-        include_str!("prelude/wasm.js"),
-        include_str!("prelude/worker.js"),
-    ]
-    .join("\n")
+pub(crate) fn post_snapshot_source() -> [&'static str; 2] {
+    [fragment!("wasm.js"), fragment!("worker.js")]
 }

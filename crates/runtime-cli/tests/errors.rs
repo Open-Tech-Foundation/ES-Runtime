@@ -391,3 +391,21 @@ fn a_response_that_breaks_the_protocol_is_err_protocol() {
     assert!(out.status.success(), "stderr: {}", stderr(&out));
     assert_eq!(stdout(&out).trim(), "TypeError ERR_PROTOCOL");
 }
+
+/// A frame inside the runtime's own JavaScript names the file it is in, as a
+/// `runtime:` module's frame does — not a line of one anonymous script that
+/// no reader can find.
+#[test]
+fn a_frame_in_the_prelude_names_its_file() {
+    let out = esrun_with(
+        &[],
+        "try { new URL('::'); } catch (e) { console.log(e.stack); }",
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let stack = stdout(&out);
+    assert!(
+        stack.contains("at new URL (runtime:prelude/url.js:"),
+        "{stack}"
+    );
+    assert!(!stack.contains("<anonymous>"), "{stack}");
+}
