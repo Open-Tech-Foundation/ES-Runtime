@@ -111,21 +111,33 @@ fn parse_releases(binary: &str, listing: &[u8]) -> Result<Vec<Release>, String> 
 }
 
 /// The `<os>-<arch>` token this platform's release assets are named with —
-/// the same token `install.sh` builds from `uname`.
+/// the same token `install.sh` builds from `uname`. A platform no release is
+/// built for keeps Rust's own names (`freebsd-riscv64`), which match no asset,
+/// so an upgrade says there is no build for it rather than installing one for
+/// another machine.
 fn target() -> String {
-    let os = if cfg!(target_os = "windows") {
-        "windows"
-    } else if cfg!(target_os = "macos") {
-        "macos"
-    } else {
-        "linux"
-    };
-    let arch = if cfg!(target_arch = "aarch64") {
-        "arm64"
-    } else {
-        "x86-64"
+    let os = std::env::consts::OS;
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x86-64",
+        other => other,
     };
     format!("{os}-{arch}")
+}
+
+#[cfg(test)]
+mod target_tests {
+    /// The token names this machine, never a stand-in for it.
+    #[test]
+    fn the_target_names_this_platform_and_never_another() {
+        let target = super::target();
+        let arch = match std::env::consts::ARCH {
+            "aarch64" => "arm64",
+            "x86_64" => "x86-64",
+            other => other,
+        };
+        assert_eq!(target, format!("{}-{arch}", std::env::consts::OS));
+    }
 }
 
 /// This platform's archive of `binary`: `esrun-linux-x86-64.tar.gz`,

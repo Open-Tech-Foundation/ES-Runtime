@@ -28,6 +28,11 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Fixed
 
+- **`esdev upgrade` never installs a build for another machine.** A platform
+  with no release (an architecture other than x86-64 or arm64, or an OS other
+  than Linux, macOS or Windows) was treated as Linux x86-64 and downloaded
+  that build. It is now told there is no build for it.
+
 - **A build and a test report stay inside the project (D265).** A target's
   `entry`, `out` or `outDir`, a one-off build's entry or `--out`, and
   `--reporter-outfile` that lead outside the directory esdev runs in are
