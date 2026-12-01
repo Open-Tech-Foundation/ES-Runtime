@@ -13,6 +13,13 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Changed
 
+- **Dependencies updated within their compatible ranges:** tokio 1.54.1,
+  hyper 1.13.0, hyper-util 0.1.21, tokio-rustls 0.26.6, webpki-roots 1.0.12,
+  turso_core 0.8.4, serde 1.0.229, serde_json 1.0.154, bytes 1.12.2,
+  async-compression 0.4.54, sha2 0.11.3, blake3 1.8.9, globset 0.4.22,
+  ignore 0.4.35 and other patch releases. `zip` stays at 9.0.5 and
+  `encoding_rs` at 0.8.35: their newer releases add crates to the build.
+
 - **A worker's `memory` holds its `ArrayBuffer`s too (D261).** V8's heap
   ceiling never sees typed-array storage, so a worker given `memory: 64` could
   hold gigabytes in buffers. A named ceiling now applies to both, as it already
@@ -44,6 +51,10 @@ namespace) is unstable and may change between minor releases until the API freez
   a `--deny-read` beside an `--allow-read` list, are refused.
 
 ### Security
+
+- **curve25519-dalek 5.1.0** (RUSTSEC-2026-0620: a scalar multiplication bug
+  in its AVX-512 backend), through `ed25519-dalek`. `cargo audit` and
+  `cargo deny` are clean.
 
 - **`VACUUM INTO` can no longer write around the filesystem jail (D263).** The
   embedded SQLite engine opens `VACUUM INTO`'s output file itself, not through

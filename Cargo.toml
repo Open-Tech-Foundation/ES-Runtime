@@ -53,15 +53,15 @@ authors = ["Open Tech Foundation <https://opentechf.org> and its contributors"]
 base64 = "0.23"
 
 # Error model (DECISIONS.md D12).
-thiserror = "2.0.18"
+thiserror = "2.0.21"
 # Observability (ARCHITECTURE.md §8): structured spans, no println!.
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 # V8 bindings (DECISIONS.md D2). Confined to the `engine` crate.
 v8 = "152.2.0"
 # Async runtime + OS CSPRNG, used only by `default-providers` (DECISIONS.md D5).
-tokio = "1.52.3"
-getrandom = "0.4.2"
+tokio = "1.54.1"
+getrandom = "0.4.3"
 # The WHATWG Encoding Standard: the label table and every decoder `TextDecoder`
 # accepts. The same implementation Firefox ships, so the legacy encodings are
 # the spec's tables rather than a hand-written subset.
@@ -83,11 +83,11 @@ tempfile = "3.27.0"
 #
 # Pinned at a stable release deliberately (D56): it is the only reliable Rust
 # implementation, and the `sqlite:` scheme keeps the choice swappable.
-turso_core = { version = "0.8.3", default-features = false, features = ["fs", "encryption", "json", "uuid", "time"] }
+turso_core = { version = "0.8.4", default-features = false, features = ["fs", "encryption", "json", "uuid", "time"] }
 # The parser `turso_core` itself depends on — no crate added. Read before a
 # statement reaches the engine, for the one statement that opens a file around
 # the connection's jailed VFS (`VACUUM INTO`).
-turso_parser = "0.8.3"
+turso_parser = "0.8.4"
 # WHATWG URL parsing, used by `runtime` for the URL family (DECISIONS.md D17).
 url = "2.5.9"
 # URLPattern, used by `runtime` for the URLPattern global. Same reasoning as
@@ -96,18 +96,18 @@ url = "2.5.9"
 urlpattern = "0.6.0"
 # The RegExp backend URLPattern compiles its components to. Confined to
 # `runtime`; already present transitively via `urlpattern`, so no new crate.
-regex = "1.13.1"
+regex = "1.13.2"
 # package.json parsing for node_modules resolution (DECISIONS.md D22). Confined
 # to `default-providers`; already present transitively, so no new crate.
-serde = "1.0.228"
-serde_json = "1.0.150"
+serde = "1.0.229"
+serde_json = "1.0.154"
 # Identifier characters for JSON5 keys (DECISIONS D191). Already in the binary
 # through `v8`'s `strck`, so it adds no crate.
-unicode-ident = "1.0.24"
+unicode-ident = "1.0.27"
 # Safe syscall wrappers (`kill`) for the child-process provider (DECISIONS D37).
 # Chosen over `libc` because `default-providers` forbids `unsafe`. Already in the
 # tree transitively (tempfile), so it adds no crate to the graph.
-rustix = { version = "1.1.4", default-features = false }
+rustix = { version = "1.1.6", default-features = false }
 # Socket options that must be set *before* bind — `SO_REUSEPORT`, which is how
 # several processes share one listening port and let the kernel balance across
 # them. `TcpListener::bind` gives no hook for that, so the listener is built by
@@ -119,46 +119,46 @@ socket2 = "0.6.5"
 # `default-providers`; already present transitively, so no new crate.
 dunce = "1.0.5"
 # Async byte-stream trait for provider bodies (trait-only, tiny).
-futures-core = "0.3.32"
+futures-core = "0.3.34"
 # Runtime-agnostic mpsc channel (no tokio) — backs the streaming `fetch` request
 # body: JS pushes chunks into a bounded sender, the transport drains the receiver
 # as a `ByteStream`. Bounded capacity gives upload backpressure.
-futures-channel = { version = "0.3.32", default-features = false, features = ["alloc"] }
-futures-io = { version = "0.3.32", default-features = false, features = ["std"] }
-futures-util = { version = "0.3.32", default-features = false }
+futures-channel = { version = "0.3.34", default-features = false, features = ["alloc"] }
+futures-io = { version = "0.3.34", default-features = false, features = ["std"] }
+futures-util = { version = "0.3.34", default-features = false }
 # Never shipped (DECISIONS D217): every protocol is `es-runtime-http`'s and the
 # client's types are `default-providers`' own (`http_types`). Kept for the
 # tests, as an independent HTTP implementation to drive ours with, and for the
 # `http_floor` baseline. All MIT. Dev-dependencies of `default-providers` only.
-hyper = { version = "1.10.1", default-features = false }
-hyper-util = { version = "0.1.20", default-features = false, features = ["tokio"] }
+hyper = { version = "1.13.0", default-features = false }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 # Streaming decoders for the HTTP client's content-codings (D198): the same
 # three `CompressionStream` implements (SPEC §2.8). `zstd` is left out — the
 # runtime decodes it nowhere else.
-async-compression = { version = "0.4.42", default-features = false, features = ["tokio", "gzip", "brotli", "zlib"] }
+async-compression = { version = "0.4.54", default-features = false, features = ["tokio", "gzip", "brotli", "zlib"] }
 # Test-only, with hyper: the bodies its client sends and collects.
-http-body-util = "0.1.3"
+http-body-util = "0.1.5"
 # TLS for `runtime:net` client sockets (`secureTransport: "on"`, DECISIONS D28).
 # rustls via tokio-rustls with the `aws-lc-rs` provider (selected explicitly —
 # naming it keeps the choice explicit whatever else the tree compiles in);
 # trust anchors from the bundled Mozilla set (webpki-roots, no platform I/O).
 # Confined to `default-providers`; the HTTP client (D198) uses the same stack.
-tokio-util = { version = "0.7.18", default-features = false }
-tokio-rustls = { version = "0.26.4", default-features = false, features = ["aws-lc-rs", "tls12"] }
+tokio-util = { version = "0.7.20", default-features = false }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-lc-rs", "tls12"] }
 # Named only to turn on `prefer-post-quantum` (DECISIONS.md D199), which rustls
 # enables by default and tokio-rustls's `default-features = false` turns off:
 # the hybrid X25519MLKEM768 key exchange is offered first rather than last, so
 # a recorded session cannot be decrypted later by a quantum computer. Already
 # in the tree through tokio-rustls.
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "tls12", "prefer-post-quantum"] }
-webpki-roots = "1.0.11"
+webpki-roots = "1.0.12"
 # RFC 6455 WebSocket framing for the `WebSocket` global (DECISIONS D29). TLS is
 # done by us (tokio-rustls, above) and the established stream handed to
 # `client_async`, so no TLS feature is pulled here. Confined to default-providers.
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 # Dev-only: self-signed certs for the hermetic net-TLS test.
 rcgen = "0.14"
-bytes = "1.11.1"
+bytes = "1.12.2"
 # WebCrypto backend: the RustCrypto suite (DECISIONS.md D9). Used by `runtime`.
 # Two generations, deliberately: the hashes and KDFs (`sha2`, `hmac`, `hkdf`,
 # `pbkdf2`, `sha3`, `argon2`, `scrypt`) on `digest` 0.11, and the ciphers
@@ -167,7 +167,7 @@ bytes = "1.11.1"
 # same `cipher` 0.4 crates: moving ours alone would ship both cipher stacks.
 # Move them together once neither holds `cipher` 0.4.
 sha1 = "0.11.0"
-sha2 = "0.11.0"
+sha2 = "0.11.3"
 hmac = "0.13.0"
 aes-gcm = "0.10.3"
 aes = "0.8.4"
@@ -221,14 +221,14 @@ rsa = { version = "=0.10.0-rc.20", default-features = false, features = ["std", 
 sha3 = "0.11.0"
 md-5 = "0.11.0"
 ripemd = "0.2.0"
-blake3 = "1.8.6"
+blake3 = "1.8.9"
 # The non-cryptographic set. `twox-hash`, `crc32fast` and `crc32c` were already
 # in the tree transitively; naming them here makes the dependency deliberate
 # rather than inherited. `random` is off: it pulls `rand` only to seed a
 # HashMap hasher, which is not how this runtime gets randomness (D9).
-twox-hash = { version = "2.1.3", default-features = false, features = ["std", "alloc", "xxhash64", "xxhash3_64"] }
-crc32fast = "1.5.0"
-crc32c = "0.6.8"
+twox-hash = { version = "2.1.5", default-features = false, features = ["std", "alloc", "xxhash64", "xxhash3_64"] }
+crc32fast = "1.5.6"
+crc32c = "0.6.9"
 # Password hashing. `getrandom` is off on all three: a salt is drawn by the JS
 # side from `crypto.getRandomValues`, so it comes from the Entropy provider like
 # every other random byte here, and the ops stay pure computation (D57).
@@ -243,9 +243,9 @@ subtle = "2.6.1"
 # Glob matching + directory walking for runtime:fs `Glob` (DECISIONS D25):
 # globset gives `**`/`{a,b}` semantics, walkdir the traversal we confine to the
 # root jail. Both permissive (MIT / Unlicense). Used only by default-providers.
-globset = "0.4.16"
-ignore = "0.4.23"
-walkdir = "2.5.0"
+globset = "0.4.22"
+ignore = "0.4.35"
+walkdir = "2.5.1"
 # Archive reading and writing for `runtime:archive` (DECISIONS D174), and for
 # reading a release archive in `upgrade` (D198). `tar` needs no default features (xattr is for extraction to a
 # real filesystem, which the provider does), and `zip` only deflate — the
@@ -361,7 +361,7 @@ rolldown_utils = "=1.3.1"
 oxc_resolver = "=11.24.3"
 rustc-hash = "2.1.3"
 arcstr = "1.2.0"
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 
 
 # The HTML tokenizer behind an `index.html` target (DECISIONS D61), and confined
@@ -379,7 +379,7 @@ anyhow = "1.0.104"
 # MIT, one transitive dependency (jetscii, MIT OR Apache-2.0). Considered and
 # rejected: lol-html, whose selector engine is MPL-2.0 (four Servo crates) —
 # copyleft, which deny.toml fails by policy (D10).
-html5gum = "0.9.1"
+html5gum = "0.9.2"
 # Filesystem events for `esdev --watch` (DECISIONS D59). Confined to `dev-cli`:
 # nothing in production watches anything. 8.2.0 rather than the 9.0 release
 # candidates, per D7 — a pre-release is taken only when it is the only option
