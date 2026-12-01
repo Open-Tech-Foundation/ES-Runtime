@@ -133,7 +133,12 @@ const server = serve(
   },
 );
 const { port } = await server.addr;
-const attempt = async (f) => { try { return await f(); } catch { return "refused"; } };
+// Each refusal says why on stderr, which a failing assertion prints: one
+// that should have connected and did not is otherwise a bare "refused".
+const attempt = async (f) => {
+  try { return await f(); }
+  catch (e) { console.error("refused:", e?.code ?? "", e?.message ?? String(e)); return "refused"; }
+};
 const fetched = await attempt(async () =>
   (await fetch(`https://localhost:${port}/`, { signal: AbortSignal.timeout(5000) })).text());
 const net = await attempt(async () => {
