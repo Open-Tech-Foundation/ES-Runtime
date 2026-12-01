@@ -283,7 +283,18 @@ function writeValue(w, value) {
 // One buffer rather than an array of values, because the op boundary's value
 // type has no bigint: an i64 parameter would round through a double on the way
 // down, losing the value before the engine ever saw it.
+// The counts travel as 16-bit integers; past that they would wrap and bind the
+// wrong values. SQLite's own ceiling (SQLITE_MAX_VARIABLE_NUMBER) is 32766.
+const MAX_PARAMS = 32767;
+
 function writeParams(w, positional, named) {
+  for (const [list, what] of [[positional, "positional"], [named, "named"]]) {
+    if (list.length > MAX_PARAMS) {
+      throw new RangeError(
+        `a statement takes at most ${MAX_PARAMS} ${what} parameters; this one has ${list.length}`,
+      );
+    }
+  }
   w.i16(positional.length);
   for (const value of positional) writeValue(w, value);
   w.i16(named.length);

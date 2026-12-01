@@ -1632,3 +1632,31 @@ fn vacuum_into_cannot_write_around_the_jail() {
     );
     assert!(!base.join("inside.db").exists());
 }
+
+/// Parameter counts travel as 16-bit integers: past 32767 they wrapped, and
+/// 70000 values bound as 4464. Too many is refused before the host.
+#[test]
+fn more_parameters_than_the_count_can_carry_are_refused() {
+    let out = run(
+        "too_many_params",
+        r#"
+        import { connect, sqlite } from "runtime:db";
+        const db = await connect("sqlite:./app.db", { driver: sqlite });
+        try {
+          await db.query("SELECT ?", new Array(70000).fill(1));
+          console.log("bound");
+        } catch (e) {
+          console.log(e.name + ": " + e.message);
+        }
+        await db.close();
+        "#,
+        &[],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let s = stdout(&out);
+    assert!(
+        s.contains("a statement takes at most 32767 positional parameters; this one has 70000"),
+        "{s}"
+    );
+    assert!(!s.contains("bound"), "{s}");
+}

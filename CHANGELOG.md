@@ -120,6 +120,10 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **A statement with more than 32767 parameters is refused.** The count
+  crossed to the host as a 16-bit integer, so 70000 values wrapped and bound
+  as 4464. The driver now refuses it, and the host refuses a negative count.
+
 - **`new Response(body, { statusText })` refuses a value that is not a reason
   phrase.** CR, LF and NUL were accepted, which the Fetch standard forbids.
   The server never wrote `statusText` to the wire, so nothing could be

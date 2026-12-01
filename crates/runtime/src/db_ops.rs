@@ -360,13 +360,18 @@ impl Reader<'_> {
         Ok(i32::from_be_bytes(self.take(4)?.try_into().unwrap()))
     }
 
+    /// A parameter count, which the driver writes as a non-negative `i16`.
+    fn count(&mut self) -> std::result::Result<usize, OpError> {
+        usize::try_from(self.i16()?).map_err(|_| malformed("a parameter count is negative"))
+    }
+
     fn params(&mut self) -> std::result::Result<DbParams, OpError> {
-        let positional_count = self.i16()? as usize;
+        let positional_count = self.count()?;
         let mut positional = Vec::with_capacity(positional_count.min(64));
         for _ in 0..positional_count {
             positional.push(self.value()?);
         }
-        let named_count = self.i16()? as usize;
+        let named_count = self.count()?;
         let mut named = Vec::with_capacity(named_count.min(64));
         for _ in 0..named_count {
             let len = self.i32()?;
@@ -520,6 +525,11 @@ mod tests {
         let mut lying = Vec::new();
         lying.extend_from_slice(&999i16.to_be_bytes());
         assert!(decode_params(&lying).is_err());
+
+        // A negative count is malformed, not usize::MAX values to read.
+        let negative = (-1i16).to_be_bytes().to_vec();
+        let err = decode_params(&negative).expect_err("refused");
+        assert!(format!("{err:?}").contains("negative"), "{err:?}");
 
         // A value whose payload carries no tag at all.
         let mut untagged = Vec::new();
