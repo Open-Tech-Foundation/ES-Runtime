@@ -79,6 +79,11 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **`new Response(body, { statusText })` refuses a value that is not a reason
+  phrase.** CR, LF and NUL were accepted, which the Fetch standard forbids.
+  The server never wrote `statusText` to the wire, so nothing could be
+  injected through it; it is now a `TypeError`, as in browsers and Node.
+
 - **A child process running at `exit()` no longer outlives the program (Unix).**
   Every other way out ended children through their destructors, but `exit()`
   leaves without running any, so a `sleep 300` started before it kept running.

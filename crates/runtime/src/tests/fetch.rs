@@ -681,3 +681,27 @@ fn soak_streaming_fetch_does_not_leak() {
         ITERS / 2
     );
 }
+
+/// `statusText` must be a reason phrase (Fetch): no CR, LF or NUL — the
+/// characters that would let it be read as more than one status line. Tab,
+/// space, visible ASCII and obs-text are kept.
+#[test]
+fn a_status_text_that_is_not_a_reason_phrase_is_a_type_error() {
+    let _g = v8_guard();
+    let mut rt = runtime_with_net(Arc::new(MockNet::ok("x")));
+    let out = eval_async(
+        &mut rt,
+        "const out = []; \
+         for (const t of ['OK\\r\\nX-Evil: 1', 'a\\nb', 'a\\0b', 'Not Found', 'tab\\there', '\\u00e9']) { \
+           try { out.push(JSON.stringify(new Response(null, { statusText: t }).statusText)); } \
+           catch (e) { out.push(e.name); } \
+         } \
+         return out.join('|');",
+    );
+    assert_eq!(
+        out,
+        Value::String(
+            "TypeError|TypeError|TypeError|\"Not Found\"|\"tab\\there\"|\"\u{e9}\"".into()
+        )
+    );
+}

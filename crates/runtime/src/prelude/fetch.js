@@ -748,9 +748,20 @@
         if (NULL_BODY_STATUS.has(status) && body !== null && body !== undefined) {
           throw new TypeError(`Response with a null body status (${status}) cannot have a body`);
         }
+        // Fetch: `statusText` must match HTTP's reason-phrase — tab, space,
+        // visible ASCII and obs-text. No CR or LF, which is what makes it a
+        // value that could ever be spliced into a status line.
+        if (
+          options.statusText !== undefined &&
+          !/^[\t\x20-\x7e\x80-\xff]*$/.test(String(options.statusText))
+        ) {
+          throw new TypeError(
+            `Response statusText ${JSON.stringify(String(options.statusText))} is not a valid reason phrase`,
+          );
+        }
       }
       this.#status = status;
-      this.#statusText = options.statusText ?? "";
+      this.#statusText = options.statusText === undefined ? "" : String(options.statusText);
       this.#headers = new Headers(options.headers);
       this.#url = options.url ?? "";
       // Only the runtime sets this: a script cannot construct a response that
