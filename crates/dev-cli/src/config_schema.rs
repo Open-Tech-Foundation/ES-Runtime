@@ -228,6 +228,11 @@ mod build {
             "outDir" => {
                 string("Where the dev loop writes its builds, inside the project. Default: .dev")
             }
+            "allowedHosts" => strings(
+                "More names esdev start and esdev preview answer to, beside localhost, \
+                 .localhost names and IP addresses: an exact name, or .name for it and \
+                 every name under it (D257).",
+            ),
             "targets" => map_of(
                 object(keys::TARGET, target, "A target only the dev loop builds."),
                 "Targets `esdev start` builds and `esdev build` never does (D224).",

@@ -123,6 +123,7 @@ pub async fn run(config: PreviewConfig) -> Result<(), String> {
             crate::devserver::Miss::Static
         },
         built,
+        hosts: crate::devserver::AllowedHosts::new(&project.start.allowed_hosts),
     });
 
     let paint = crate::style::Palette::stderr();

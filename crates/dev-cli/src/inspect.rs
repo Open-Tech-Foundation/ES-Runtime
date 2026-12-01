@@ -626,7 +626,7 @@ pub fn origin_is_allowed(head: &str) -> bool {
 }
 
 /// The value of the first `name` header in a request head, trimmed.
-fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
     head.lines().skip(1).find_map(|line| {
         let (key, value) = line.split_once(':')?;
         key.trim().eq_ignore_ascii_case(name).then(|| value.trim())

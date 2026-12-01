@@ -153,7 +153,7 @@ fn get(port: u16, path: &str) -> String {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = write!(
         stream,
-        "GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
     );
     let mut out = String::new();
     let _ = stream.read_to_string(&mut out);

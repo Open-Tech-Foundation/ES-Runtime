@@ -5244,3 +5244,16 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 - **Capping `iterations` or `modulusLength` here.** CPU, not memory: D241 covers it, and RSA is bounded at 4096 bits by the `rsa` crate.
 
 **Consequences:** HMAC keys generated without a `length` are twice as long as before, as everywhere else. A program that passed out-of-range or fractional numbers gets the `TypeError` WebIDL promises. The ops fuzz target no longer finds the 4 GB allocation.
+
+### D257 — esdev's listeners answer only the names a developer reaches them by, and the update channel only pages from those names · *Accepted (2026-12-01)* · *amends the update channel's "any origin" (D235)*
+
+**Context:** found in the pre-release review. `esdev start` and `esdev preview` answered any `Host`: a page on `attacker.example` that re-resolves its name to `127.0.0.1` (DNS rebinding) read the dev build, the preview build and every `proxy` route as its own origin. The update channel (`/@esdev/hmr`) accepted any `Origin`, and a WebSocket is not subject to CORS: a page the developer merely has open connected as `https://evil.example` and received the next build failure — the file name and the offending source lines. A 404 named the served directory's absolute path. Vite closed the same hole in 2025 (CVE-2025-24010) with `server.allowedHosts`: `localhost`, names under `.localhost` and every IP address by default, more by configuration, `preview.allowedHosts` defaulting to it. `--inspect` here already refuses rebound names (CVE-2018-7160's fix).
+
+**Decision (maintainer, 2026-12-01):**
+- **A request whose `Host` is not allowed is answered `403` before anything else** — files, proxy routes and the update channel alike, on `esdev start` and `esdev preview`. Allowed: `localhost`, any name under `.localhost`, any IP literal (a `--host` server reached from another machine by address), and the names in `dev.allowedHosts`. An entry is an exact name; a leading `.` admits the name and every name under it (`.ngrok-free.app`), as in Vite.
+- **The update channel's upgrade is refused unless its `Origin` is absent or names an allowed host**, on any port and either scheme: the page is usually served from the application's port, not esdev's. A non-browser client sends no `Origin`.
+- **A 404 names the path asked for, not the directory it was looked for in.** The terminal still says where esdev serves from.
+
+**Rejected:** Vite's `allowedHosts: true` (allow every name) — it is the hole, spelled as a setting; a tunnel is a suffix entry. A per-session token on the update channel — a page that passes the `Origin` check is one the developer opened from an allowed name, and the token would have to be served to it anyway. Checking `Origin` on plain requests — without CORS headers a cross-origin page cannot read the answer, and the `Host` check stops the rebound read.
+
+**Consequences:** a project reached under a custom name (`myapp.test`, a tunnel) lists it under `dev.allowedHosts`; the 403 says so. The application's own servers (`dev.servers` entries esdev runs) are the application's to guard, as in production.

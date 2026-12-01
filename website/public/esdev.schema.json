@@ -382,6 +382,13 @@
             "additionalProperties": false
           },
           "description": "Targets `esdev start` builds and `esdev build` never does (D224)."
+        },
+        "allowedHosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "More names esdev start and esdev preview answer to, beside localhost, .localhost names and IP addresses: an exact name, or .name for it and every name under it (D257)."
         }
       },
       "additionalProperties": false

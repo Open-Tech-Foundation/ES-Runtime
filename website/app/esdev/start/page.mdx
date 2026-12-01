@@ -189,6 +189,24 @@ esdev's listeners — the web entry's and the update channel — are on loopback
 forward the update channel's port too, which the banner names. A server's own
 binding is its `serve()` call, as in production.
 
+### Which names it answers to
+
+esdev's listeners answer to `localhost`, names under `.localhost`, and IP
+addresses. A request under any other name is refused with `403`, and the update
+channel refuses a page whose origin is not on one of those names — so a site
+open in your browser cannot rebind its own name to `127.0.0.1` and read your
+build, or subscribe to your build errors. The same rule holds for
+`esdev preview`.
+
+To reach the project by another name — a hosts-file name, a tunnel — list it:
+
+```json
+"dev": { "allowedHosts": ["myapp.test", ".ngrok-free.app"] }
+```
+
+An entry is a name without scheme or port. A leading `.` admits that name and
+every name under it. There is no entry that admits every name.
+
 ## Options
 
 | | |
@@ -217,6 +235,7 @@ watches:
   every save.
 - `watch.paths` adds watched paths, resolved relative to `esdev.json`.
 - `outDir` is the [loop's own output directory](#a-server-entry).
+- `allowedHosts` adds [names esdev answers to](#which-names-it-answers-to).
 
 ## The gateway: `proxy`
 

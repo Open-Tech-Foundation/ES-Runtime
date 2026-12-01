@@ -251,7 +251,7 @@ fn get(port: u16, request: &str) -> Answer {
 }
 
 fn req(method: &str, path: &str, extra: &[&str]) -> String {
-    let mut r = format!("{method} {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n");
+    let mut r = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
     for h in extra {
         r.push_str(h);
         r.push_str("\r\n");
@@ -1028,12 +1028,12 @@ fn a_path_prefix_is_forwarded_to_the_api_server() {
         "{echo}"
     );
     assert!(echo.contains(&format!("host=127.0.0.1:{api}")), "{echo}");
-    assert!(echo.contains("forwarded-host=x"), "{echo}");
+    assert!(echo.contains("forwarded-host=localhost"), "{echo}");
     assert!(echo.contains("connection=close"), "{echo}");
 
     let posted = get(
         port,
-        "POST /api/items HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n\
+        "POST /api/items HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
          Content-Length: 10\r\nConnection: close\r\n\r\n{\"a\":true}",
     );
     assert_eq!(status(&posted), "200", "{}", posted.status);
@@ -1062,7 +1062,7 @@ fn a_path_prefix_is_forwarded_to_the_api_server() {
     ws.set_read_timeout(Some(Duration::from_secs(10)))
         .expect("timeout");
     ws.write_all(
-        b"GET /api/socket HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+        b"GET /api/socket HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
           Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
     )
     .expect("upgrade");

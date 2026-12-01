@@ -138,6 +138,9 @@ pub struct Start {
     /// spelling of an output: it may not overlap any target's `out` or
     /// `outDir`, and it stays inside the project.
     pub out_dir: Option<String>,
+    /// `dev.allowedHosts`: names esdev's listeners answer to beside the
+    /// loopback ones and IP addresses (D257).
+    pub allowed_hosts: Vec<String>,
 }
 
 /// The `dev.servers` entry esdev serves: an HTML target's dev build on a port
@@ -470,7 +473,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
 
 const BUILD_KEYS: &[&str] = &["targets", "importPolicy", "subresourceIntegrity"];
 const RESOLVE_KEYS: &[&str] = &["alias"];
-const DEV_KEYS: &[&str] = &["servers", "watch", "outDir", "targets"];
+const DEV_KEYS: &[&str] = &["servers", "watch", "outDir", "targets", "allowedHosts"];
 const DEV_WATCH_KEYS: &[&str] = &["targets", "paths"];
 
 /// The keys `test` may carry.
@@ -1436,12 +1439,14 @@ fn read_dev(value: &Map<String, Value>, targets: &[Target], file: &str) -> Resul
             }
         }
     }
+    let allowed_hosts = read_allowed_hosts(value.get("allowedHosts"), file)?;
     Ok(Start {
         watch_targets,
         web,
         servers,
         pinned_port: None,
         out_dir,
+        allowed_hosts,
     })
 }
 
@@ -1649,6 +1654,30 @@ fn read_watch_paths(value: Option<&Value>, file: &str) -> Result<Vec<String>, St
 /// directory that *is* a deploy output, contains one, or sits inside one
 /// recreates the overwrite the separation exists to prevent — silently, one
 /// save at a time.
+/// `dev.allowedHosts` (D257): host names, each exact or `.`-prefixed for a
+/// domain and every name under it. A scheme, port, path or wildcard is
+/// refused — the entry is a name, and there is no "every name".
+fn read_allowed_hosts(value: Option<&Value>, file: &str) -> Result<Vec<String>, String> {
+    let names = string_array(value, file, "`dev.allowedHosts`")?;
+    for name in &names {
+        let bare = name.strip_prefix('.').unwrap_or(name);
+        let valid = !bare.is_empty()
+            && bare
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+            && !bare.starts_with('.');
+        if !valid {
+            return Err(format!(
+                "{file}: `dev.allowedHosts` has \"{name}\", which is not a host name. An entry \
+                 is a name as the browser's address bar shows it, without scheme or port: \
+                 \"myapp.test\", or \".example.com\" for it and every name under it. \
+                 There is no wildcard for every name."
+            ));
+        }
+    }
+    Ok(names)
+}
+
 fn read_dev_out_dir(
     map: &Map<String, Value>,
     file: &str,
@@ -2160,6 +2189,39 @@ mod tests {
     /// Parses `text` as a config, or returns the error message.
     fn read(text: &str) -> Result<Project, String> {
         parse(text, PathBuf::from("."), "esdev.json").map(|p| p.expect("a config"))
+    }
+
+    /// `dev.allowedHosts` (D257): names, exact or `.`-prefixed, and nothing
+    /// that would stand for every name.
+    #[test]
+    fn dev_allowed_hosts_is_a_list_of_names() {
+        let project = read(
+            r#"{"build": {"targets": {"web": {"entry": "index.html", "outDir": "dist"}}},
+                "dev": {"allowedHosts": ["myapp.test", ".ngrok-free.app"]}}"#,
+        )
+        .expect("parsed");
+        assert_eq!(
+            project.start.allowed_hosts,
+            ["myapp.test", ".ngrok-free.app"]
+        );
+        for bad in [
+            r#"["*"]"#,
+            r#"["."]"#,
+            r#"[""]"#,
+            r#"["http://myapp.test"]"#,
+            r#"["myapp.test:3000"]"#,
+            r#"["myapp.test/x"]"#,
+            r#"["..x"]"#,
+            r#"true"#,
+        ] {
+            let err = read(&format!(
+                r#"{{"build": {{"targets": {{"web": {{"entry": "index.html", "outDir": "dist"}}}}}},
+                    "dev": {{"allowedHosts": {bad}}}}}"#
+            ))
+            .err()
+            .unwrap_or_else(|| panic!("{bad} was accepted"));
+            assert!(err.contains("allowedHosts"), "{bad}: {err}");
+        }
     }
 
     #[test]

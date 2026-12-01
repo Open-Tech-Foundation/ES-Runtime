@@ -26,6 +26,17 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ## [Unreleased]
 
+### Security
+
+- **`esdev start` and `esdev preview` answer only names a developer reaches
+  them by (D257).** They answered any `Host`, so a page that rebound its own
+  name to `127.0.0.1` could read the build and every `proxy` route. The update
+  channel accepted any `Origin`, so any open page could subscribe to build
+  failures, which carry file names and source lines. Now a `Host` other than
+  `localhost`, a `.localhost` name, an IP address or a name in the new
+  `dev.allowedHosts` gets `403`, and the update channel refuses a page from any
+  other name. A 404 no longer names the served directory's path on disk.
+
 ### Fixed
 
 - **`--trace-permissions` no longer prints an esrun line that cannot run.** For

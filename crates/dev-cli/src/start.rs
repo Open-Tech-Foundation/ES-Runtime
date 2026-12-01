@@ -372,6 +372,7 @@ pub async fn start(config: StartConfig) -> Result<(), String> {
             trust,
             miss: crate::devserver::Miss::Spa,
             built,
+            hosts: crate::devserver::AllowedHosts::new(&project.start.allowed_hosts),
         }),
     ));
 

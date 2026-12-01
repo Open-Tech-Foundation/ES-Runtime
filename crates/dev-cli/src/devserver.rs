@@ -27,9 +27,15 @@
 //!
 //! `GET /@esdev/hmr` is a **WebSocket** carrying successful rebuild updates and
 //! the current build failure, if there is one. It is esdev's rather than the
-//! application's, so no template carries dev-only code, and it accepts any
-//! origin because the page it talks to is usually on the application's port
-//! rather than this one.
+//! application's, so no template carries dev-only code. It accepts a page from
+//! any port, because the page it talks to is usually on the application's port
+//! rather than this one — but only from a name [`AllowedHosts`] admits (D257).
+//!
+//! # Which names it answers to
+//!
+//! Every request is checked against [`AllowedHosts`] before anything else:
+//! loopback keeps other machines out, but not a page in the developer's own
+//! browser whose name re-resolves to `127.0.0.1` (DNS rebinding).
 //!
 //! ## Why a WebSocket and not the event stream it used to be
 //!
@@ -192,6 +198,78 @@ pub struct DevServer {
     /// arrives in between waits for it rather than meeting a 404 for a page
     /// that is about to exist.
     pub built: tokio::sync::watch::Receiver<bool>,
+    /// The names this endpoint answers to (D257).
+    pub hosts: AllowedHosts,
+}
+
+/// The names esdev's listeners answer to, and the pages its update channel
+/// talks to (D257): `localhost`, names under `.localhost`, IP literals, and
+/// what `dev.allowedHosts` adds — an exact name, or `.name` for the name and
+/// every name under it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AllowedHosts {
+    /// From `dev.allowedHosts`, lower-cased.
+    extra: Vec<String>,
+}
+
+impl AllowedHosts {
+    /// The defaults plus `extra`, as `dev.allowedHosts` spells them.
+    pub fn new(extra: &[String]) -> AllowedHosts {
+        AllowedHosts {
+            extra: extra.iter().map(|name| name.to_ascii_lowercase()).collect(),
+        }
+    }
+
+    /// Whether a `Host` value (`name[:port]`, `[v6][:port]`) is admitted.
+    pub fn admits_authority(&self, authority: &str) -> bool {
+        let name = match authority.strip_prefix('[') {
+            Some(rest) => {
+                return match rest.split_once(']') {
+                    Some((v6, after)) if after.is_empty() || after.starts_with(':') => {
+                        v6.parse::<std::net::Ipv6Addr>().is_ok()
+                    }
+                    _ => false,
+                };
+            }
+            None => authority
+                .rsplit_once(':')
+                .map_or(authority, |(name, _port)| name),
+        };
+        self.admits_name(name)
+    }
+
+    /// Whether a host name, without a port, is admitted.
+    fn admits_name(&self, name: &str) -> bool {
+        let name = name.to_ascii_lowercase();
+        let name = name.strip_suffix('.').unwrap_or(&name);
+        if name.is_empty() {
+            return false;
+        }
+        if name == "localhost"
+            || name.ends_with(".localhost")
+            || name.parse::<std::net::Ipv4Addr>().is_ok()
+        {
+            return true;
+        }
+        self.extra
+            .iter()
+            .any(|entry| match entry.strip_prefix('.') {
+                Some(domain) => name == domain || name.ends_with(entry.as_str()),
+                None => name == entry,
+            })
+    }
+
+    /// Whether an `Origin` may use the update channel: an `http`/`https` page
+    /// on an admitted name, on any port. `null` and other schemes are not.
+    pub fn admits_origin(&self, origin: &str) -> bool {
+        let Some(authority) = origin
+            .strip_prefix("http://")
+            .or_else(|| origin.strip_prefix("https://"))
+        else {
+            return false;
+        };
+        !authority.contains(['/', '@']) && self.admits_authority(authority)
+    }
 }
 
 /// What a request for a missing file is answered with (D154).
@@ -228,6 +306,19 @@ async fn handle(mut stream: TcpStream, server: std::sync::Arc<DevServer>) {
     let Some(head) = read_head(&mut stream).await else {
         return;
     };
+    // Before anything is served or forwarded: a name the developer did not
+    // reach this by is a page that rebound its own (D257).
+    let host = crate::inspect::header(&head, "host").unwrap_or("");
+    if !server.hosts.admits_authority(host) {
+        let head_only = matches!(crate::inspect::request_method(&head), Some("HEAD"));
+        let message = format!(
+            "esdev does not answer to the name \"{host}\". It answers to localhost, \
+             names under .localhost, IP addresses, and the names in `dev.allowedHosts` \
+             in esdev.json — add this one there if you reach the project by it."
+        );
+        respond_error(&mut stream, "403 Forbidden", &message, head_only, &[]).await;
+        return;
+    }
     let Some(target) = request_path(&head) else {
         return;
     };
@@ -244,6 +335,22 @@ async fn handle(mut stream: TcpStream, server: std::sync::Arc<DevServer>) {
         // MUST be GET), so only GET reaches the upgrader: a HEAD is
         // answered like any error here — headers, no body — and anything
         // else is refused rather than upgraded.
+        // A WebSocket is not subject to CORS: any page may open one, and says
+        // which page it is. Only one on an admitted name is told about builds.
+        if let Some(origin) = crate::inspect::header(&head, "origin")
+            && !server.hosts.admits_origin(origin)
+        {
+            respond_error(
+                &mut stream,
+                "403 Forbidden",
+                "esdev's update channel answers pages on localhost, IP addresses \
+                 and the names in `dev.allowedHosts`.",
+                false,
+                &[],
+            )
+            .await;
+            return;
+        }
         match crate::inspect::request_method(&head) {
             Some("GET") => {
                 updates(
@@ -620,7 +727,7 @@ async fn serve_file(
             respond_error(
                 stream,
                 "404 Not Found",
-                &format!("no {path} in {}", root.display()),
+                &format!("no {path} here"),
                 head_only,
                 &[],
             )
@@ -630,7 +737,7 @@ async fn serve_file(
             respond_error(
                 stream,
                 "404 Not Found",
-                &format!("no {path} in {}", root.display()),
+                &format!("no {path} here"),
                 head_only,
                 &[],
             )
@@ -1162,6 +1269,93 @@ pub(crate) fn strip_ansi(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::AllowedHosts;
+
+    /// D257's defaults: the names a developer reaches a local server by.
+    #[test]
+    fn loopback_names_and_addresses_are_answered_by_default() {
+        let hosts = AllowedHosts::default();
+        for host in [
+            "localhost",
+            "localhost:5173",
+            "LocalHost:5173",
+            "app.localhost:5173",
+            "localhost.:5173",
+            "127.0.0.1:5173",
+            "192.168.1.20:5173",
+            "[::1]:5173",
+            "[::1]",
+        ] {
+            assert!(hosts.admits_authority(host), "{host}");
+        }
+    }
+
+    /// DNS rebinding: the attacker's own name, now resolving to loopback.
+    #[test]
+    fn a_rebound_name_is_refused() {
+        let hosts = AllowedHosts::default();
+        for host in [
+            "",
+            "evil.example",
+            "evil.example:5173",
+            "localhost.evil.example",
+            "127.0.0.1.nip.io:5173",
+            "evillocalhost:5173",
+            "[::1]evil:5173",
+            "[not-an-address]:5173",
+        ] {
+            assert!(!hosts.admits_authority(host), "{host}");
+        }
+    }
+
+    #[test]
+    fn dev_allowed_hosts_adds_exact_names_and_dotted_domains() {
+        let hosts = AllowedHosts::new(&["myapp.test".into(), ".Tunnel.Example".into()]);
+        for host in [
+            "myapp.test:5173",
+            "MYAPP.TEST",
+            "tunnel.example",
+            "a.tunnel.example:443",
+            "a.b.tunnel.example",
+        ] {
+            assert!(hosts.admits_authority(host), "{host}");
+        }
+        for host in [
+            "sub.myapp.test",
+            "xmyapp.test",
+            "eviltunnel.example",
+            "tunnel.example.evil",
+        ] {
+            assert!(!hosts.admits_authority(host), "{host}");
+        }
+    }
+
+    /// The update channel takes a page from any port on an admitted name, and
+    /// nothing else a browser can say.
+    #[test]
+    fn an_origin_is_admitted_by_its_name_on_any_port() {
+        let hosts = AllowedHosts::new(&["myapp.test".into()]);
+        for origin in [
+            "http://localhost:3000",
+            "https://localhost",
+            "http://127.0.0.1:5173",
+            "http://[::1]:8080",
+            "http://myapp.test:3000",
+        ] {
+            assert!(hosts.admits_origin(origin), "{origin}");
+        }
+        for origin in [
+            "https://evil.example",
+            "null",
+            "file://",
+            "chrome-extension://abc",
+            "http://localhost@evil.example",
+            "http://evil.example/localhost",
+            "localhost:3000",
+        ] {
+            assert!(!hosts.admits_origin(origin), "{origin}");
+        }
+    }
 
     /// A content-hashed build asset is cached for good by `esdev preview`, as
     /// production would; anything else, the dev loop's unhashed output among
