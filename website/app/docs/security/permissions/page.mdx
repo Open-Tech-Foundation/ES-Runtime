@@ -59,6 +59,12 @@ esrun --allow-all --deny-run app.js         # everything, minus these
 can make a deployment command's intent obvious. `esdev` is the exception: it
 grants everything for development.
 
+File access stays inside the project root under `--allow-all` too. To reach a
+path outside it, name the path: `esrun --allow-all --allow-read=/etc/ssl/certs
+app.js` reads the project and the certificates. This is the one `--allow-<name>`
+that combines with `--allow-all`, because it adds a place rather than a
+capability.
+
 | Name | Covers |
 | --- | --- |
 | `read` | `runtime:fs` / `runtime:wasi` reads |

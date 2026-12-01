@@ -117,7 +117,34 @@ fn allow_all_keeps_file_access_inside_the_root() {
     let help = esrun().arg("--help").output().expect("spawn esrun");
     let help = stdout(&help);
     assert!(!help.contains("unsandboxed"), "{help}");
-    assert!(help.contains("stays inside the project root"), "{help}");
+    assert!(help.contains("stays in"), "{help}");
+}
+
+/// D258: beside `--allow-all`, a read path outside the root adds it — the
+/// project and that path are readable, and the path is not writable.
+#[test]
+fn allow_all_reaches_a_named_path_outside_the_root() {
+    let outside = std::env::temp_dir().join("esrun-d258-outside");
+    std::fs::create_dir_all(&outside).expect("create outside dir");
+    std::fs::write(outside.join("cert.pem"), "PEM").expect("write outside file");
+    write("d258-inside.txt", "inside");
+    let out = run(
+        &["-A", &format!("--allow-read={}", outside.display())],
+        &format!(
+            "import {{ file, write }} from 'runtime:fs'; \
+             console.log(await file({:?}).text()); \
+             console.log(await file('./d258-inside.txt').text()); \
+             try {{ await write({:?}, 'x'); console.log('wrote'); }} \
+             catch (e) {{ console.log(e.code); }}",
+            outside.join("cert.pem").to_string_lossy(),
+            outside.join("new.txt").to_string_lossy(),
+        ),
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(
+        stdout(&out).lines().collect::<Vec<_>>(),
+        ["PEM", "inside", "ERR_JAIL_ESCAPE"]
+    );
 }
 
 /// The help reads in an 80-column terminal: no line is wrapped by it.

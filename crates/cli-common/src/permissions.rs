@@ -330,7 +330,18 @@ impl Permissions {
                     if let Some(whole) = whole.get(&allow.cap) {
                         return Err(mixed_scope_error(&allow.flag, whole));
                     }
-                    let entries = scopes.entry(allow.cap).or_default();
+                    if self.adds_root(allow) {
+                        refuse_paths_inside_root(&allow.flag, values)?;
+                    }
+                    let entries = scopes.entry(allow.cap).or_insert_with(|| {
+                        // Beside `--allow-all` the list adds to the project
+                        // root rather than narrowing to itself (D258).
+                        if self.adds_root(allow) {
+                            vec![".".to_string()]
+                        } else {
+                            Vec::new()
+                        }
+                    });
                     for value in values {
                         if !entries.contains(value) {
                             entries.push(value.clone());
@@ -340,6 +351,19 @@ impl Permissions {
             }
         }
         Ok(scopes)
+    }
+
+    /// Whether `allow` names paths outside the project root for esrun's
+    /// `--allow-all` to reach as well (D258). `--allow-all` grants every
+    /// capability, but file access stays in the root as a bare `--allow-read`
+    /// does; a path list beside it *adds* subtrees, as it does beside a bare
+    /// grant (D54). esdev already reaches every path (D233), so there it adds
+    /// nothing and keeps its rule-2 error.
+    fn adds_root(&self, allow: &Allow) -> bool {
+        self.allow_all
+            && self.baseline == Baseline::Nothing
+            && matches!(allow.cap, Capability::FileRead | Capability::FileWrite)
+            && allow.values.is_some()
     }
 
     /// The first scoped flag written for `cap`, for an error message.
@@ -365,8 +389,23 @@ impl Permissions {
         }
         // Rule 2, in whichever direction this command line is going.
         if self.permissive() {
-            if let Some(Allow { flag, .. }) = self.allowed.first() {
+            if let Some(Allow { flag, .. }) =
+                self.allowed.iter().find(|allow| !self.adds_root(allow))
+            {
                 return Err(self.wrong_direction(flag, true));
+            }
+            // A path list beside `--allow-all` adds to a grant; one for a
+            // capability this line also denies has nothing to add to.
+            for allow in self.allowed.iter().filter(|allow| self.adds_root(allow)) {
+                if let Some((deny, _)) = self.denied.iter().find(|(_, cap)| *cap == allow.cap) {
+                    return Err(format!(
+                        "{deny} and {} disagree: one takes the capability away, the other \
+                         names more places to use it.\n\n\
+                         No flag overrides another, so there is nothing to resolve this with. \
+                         Pass only one of them.",
+                        allow.flag
+                    ));
+                }
             }
             let mut caps = CapabilitySet::all();
             for (_, cap) in &self.denied {
@@ -423,6 +462,28 @@ impl Permissions {
              end, or {sibling} to name single capabilities."
         )
     }
+}
+
+/// Beside `--allow-all`, a path entry reaches somewhere the root does not
+/// (D258): one inside the working directory is already reached, and a flag
+/// that changes nothing is refused rather than read as protection (D38).
+fn refuse_paths_inside_root(flag: &str, entries: &[String]) -> Result<(), String> {
+    let Ok(cwd) = std::env::current_dir() else {
+        return Ok(());
+    };
+    let root = es_runtime_default_providers::path::canonicalize(&cwd).unwrap_or(cwd);
+    for entry in entries {
+        let joined = root.join(entry);
+        let real = es_runtime_default_providers::path::canonicalize(&joined).unwrap_or(joined);
+        if es_runtime_default_providers::path::within_root(&real, &root) {
+            return Err(format!(
+                "{flag}: {entry} is inside the project root, which --allow-all already \
+                 reaches. Beside --allow-all, a path list names places outside the root \
+                 to reach as well, such as --allow-read=/etc/ssl/certs."
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The `--allow-<name>=<list>` flags that accept a scope list today, for the
@@ -553,6 +614,57 @@ mod tests {
         // Which is to say: the same line is fine from the other baseline.
         assert!(resolve(Baseline::Everything, &["--deny-net"]).is_ok());
         assert!(resolve(Baseline::Nothing, &["--allow-net"]).is_ok());
+    }
+
+    /// The flags `line` describes, as parsed, with their scope lists.
+    fn scopes_of(baseline: Baseline, line: &[&str]) -> Result<Scopes, String> {
+        let mut permissions = Permissions::new(baseline);
+        for arg in line {
+            let (flag, value) = match arg.split_once('=') {
+                Some((flag, value)) => (flag, Some(value)),
+                None => (*arg, None),
+            };
+            match flag {
+                "--deny-all" => permissions.deny_all(),
+                "--allow-all" => permissions.allow_all(),
+                _ => {
+                    let allow = flag.starts_with("--allow-");
+                    let name = &flag[if allow { 8 } else { 7 }..];
+                    permissions.record(flag, name, allow, value)?;
+                }
+            }
+        }
+        permissions.resolve()?;
+        permissions.scopes()
+    }
+
+    /// D258: beside esrun's `--allow-all`, a read or write path list outside
+    /// the root adds to the root; nothing else changes.
+    #[test]
+    fn a_path_list_beside_allow_all_adds_to_the_root() {
+        // `/` is outside the test's working directory, which is the root.
+        let scopes = scopes_of(Baseline::Nothing, &["--allow-all", "--allow-read=/"]).unwrap();
+        assert_eq!(scopes[&Capability::FileRead], [".", "/"]);
+        assert!(!scopes.contains_key(&Capability::FileWrite));
+        let caps = resolve(Baseline::Nothing, &["--allow-all", "--allow-write=/"]);
+        assert!(caps.is_ok(), "{caps:?}");
+
+        // Inside the root: already reached, so refused.
+        let err = scopes_of(Baseline::Nothing, &["--allow-all", "--allow-read=."]).unwrap_err();
+        assert!(err.contains("inside the project root"), "{err}");
+        // Other scoped capabilities are not jailed: still refused.
+        let err = resolve(Baseline::Nothing, &["--allow-all", "--allow-net=x.com"]).unwrap_err();
+        assert!(err.contains("cannot be combined"), "{err}");
+        // A deny and a list for the same capability disagree.
+        let err = resolve(
+            Baseline::Nothing,
+            &["--allow-all", "--deny-read", "--allow-read=/etc"],
+        )
+        .unwrap_err();
+        assert!(err.contains("disagree"), "{err}");
+        // esdev reaches every path already: nothing to add.
+        let err = resolve(Baseline::Everything, &["--allow-read=/etc"]).unwrap_err();
+        assert!(err.contains("--allow-read=/etc"), "{err}");
     }
 
     /// Rule 1, from either baseline: the two `--all` flags cannot be combined.

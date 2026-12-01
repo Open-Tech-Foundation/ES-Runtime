@@ -5257,3 +5257,17 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 **Rejected:** Vite's `allowedHosts: true` (allow every name) — it is the hole, spelled as a setting; a tunnel is a suffix entry. A per-session token on the update channel — a page that passes the `Origin` check is one the developer opened from an allowed name, and the token would have to be served to it anyway. Checking `Origin` on plain requests — without CORS headers a cross-origin page cannot read the answer, and the `Host` check stops the rebound read.
 
 **Consequences:** a project reached under a custom name (`myapp.test`, a tunnel) lists it under `dev.allowedHosts`; the 403 says so. The application's own servers (`dev.servers` entries esdev runs) are the application's to guard, as in production.
+
+### D258 — Beside esrun's `--allow-all`, a read or write path list adds places outside the root · *Accepted (2026-12-01)* · *amends D38 rule 2, extends D54*
+
+**Context:** found in the pre-release review. `--allow-all` grants every capability, but file access stays inside the project root, as with a bare `--allow-read` (D54: the jail is the default boundary). A path outside the root is reached by naming it — `--allow-read=/etc/ssl/certs` — but D38 rule 2 refused every `--allow-<name>` beside `--allow-all`, with a message that `--allow-all` "already grants everything" it would. For a path outside the root that was false: an `-A` run could never reach one.
+
+**Decision (maintainer, 2026-12-01):**
+- **Under esrun's `--allow-all`, `--allow-read=<paths>` and `--allow-write=<paths>` are accepted, and each entry adds that subtree beside the project root** — the meaning a path outside the root already has beside a bare grant (D54). Read and write stay separate grants.
+- **An entry inside the root is refused**: `--allow-all` already reaches it, and a flag that changes nothing reads as protection that is not there (D38).
+- **`--deny-<name>` and a path list for the same capability are refused together**, like every pair of flags that disagree.
+- Every other scoped `--allow-<name>=<list>` stays refused beside `--allow-all`: those capabilities are not jailed, so `--allow-all` does grant everything the list would. esdev is unchanged: it reaches every path already (D233).
+
+**Rejected:** lifting the jail under `--allow-all` — the root is the boundary nothing on the command line moves, and an operator granting everything still names where outside it the program reaches. A separate `--allow-path` flag — a second vocabulary for what `--allow-read=<path>` already says.
+
+**Consequences:** `esrun -A --allow-read=/etc/ssl/certs app.js` reads the project and the certificates, and nothing else outside the root.

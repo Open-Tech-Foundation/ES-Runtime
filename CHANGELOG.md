@@ -11,6 +11,15 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ## [Unreleased]
 
+### Changed
+
+- **`--allow-all` can reach a path outside the project root (D258).** File
+  access under `--allow-all` stays in the root, and the flag to name a path
+  outside it, `--allow-read=<path>`, was refused beside `--allow-all` with a
+  message saying `--allow-all` already reached it. It now adds that path:
+  `esrun -A --allow-read=/etc/ssl/certs app.js`. An entry inside the root, and
+  a `--deny-read` beside an `--allow-read` list, are refused.
+
 ### Security
 
 - **The installers refuse a download they cannot verify.** `install.sh` and

@@ -65,8 +65,9 @@ PERMISSIONS:
                                 diagnostics-detail
     --allow-<name>=<list>       ...narrowed to a comma-separated list, for read,
                                 write, net, listen, env, run and signals
-    -A, --allow-all             Grant every capability; file access still
-                                stays inside the project root
+    -A, --allow-all             Grant every capability; file access stays in
+                                the project root, plus any --allow-read=<path>
+                                or --allow-write=<path> outside it
     --deny-<name>               Take one back; requires --allow-all; repeatable
     --deny-all                  Grant nothing — the default, said outright
 
