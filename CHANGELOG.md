@@ -58,6 +58,11 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **YAML alias expansion is bounded by size, not only by node count.** One
+  1 MiB string aliased 20,000 times is 20,000 nodes — under the node limit —
+  and 20 GiB of copies on the host heap, outside `--max-heap`; a 1 MiB
+  document exhausted the machine. Aliases may now add at most 64 MiB.
+
 - **A WASI path with `\` or NUL is refused.** Paths were split on `/` only,
   so on Windows `..\..\x` climbed out of its preopen past the `..` check.
   Such a path is now `ENOTCAPABLE` on every host.

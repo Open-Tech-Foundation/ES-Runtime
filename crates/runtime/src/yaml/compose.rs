@@ -23,6 +23,29 @@ pub(crate) const MAX_DEPTH: usize = 256;
 /// aliases (the "billion laughs" document) expand without limit.
 pub(crate) const MAX_ALIAS_NODES: usize = 1_000_000;
 
+/// How many bytes aliases may add to a document, in total. A node count alone
+/// does not bound memory: one 1 MiB string aliased 20,000 times is 20,000
+/// nodes and 20 GiB of copies, on the host heap, outside `--max-heap`.
+pub(crate) const MAX_ALIAS_BYTES: usize = 64 * 1024 * 1024;
+
+/// About how many bytes a copy of `value` takes: its text and binary
+/// contents, plus a word per node. An estimate for the budget, not an account.
+fn approx_bytes(value: &Value) -> usize {
+    const NODE: usize = 8;
+    match value {
+        Value::String(s) | Value::Other(s) => NODE + s.len(),
+        Value::Bytes(b) => NODE + b.len(),
+        Value::Array(items) => items
+            .iter()
+            .fold(NODE, |sum, item| sum.saturating_add(approx_bytes(item))),
+        Value::Object(entries) => entries.iter().fold(NODE, |sum, (key, item)| {
+            sum.saturating_add(key.len())
+                .saturating_add(approx_bytes(item))
+        }),
+        _ => NODE,
+    }
+}
+
 const TAG_PREFIX: &str = "tag:yaml.org,2002:";
 
 struct Anchor {
@@ -30,6 +53,8 @@ struct Anchor {
     /// The scalar's text, for when an alias is used as a mapping key.
     key: Option<String>,
     nodes: usize,
+    /// [`approx_bytes`] of the value, taken once when the anchor is set.
+    bytes: usize,
 }
 
 struct Composer {
@@ -38,6 +63,7 @@ struct Composer {
     /// Anchors whose node is still being built; an alias to one is a cycle.
     open: Vec<String>,
     alias_nodes: usize,
+    alias_bytes: usize,
 }
 
 /// A composed node, with what a mapping needs to use it as a key.
@@ -57,6 +83,7 @@ pub(crate) fn compose(input: &str) -> Result<Value, Error> {
         anchors: HashMap::new(),
         open: Vec::new(),
         alias_nodes: 0,
+        alias_bytes: 0,
     };
     composer.expect(|k| matches!(k, EventKind::StreamStart))?;
     let first = composer.next()?;
@@ -111,6 +138,7 @@ impl Composer {
                     value: node.value.clone(),
                     key: node.key.clone(),
                     nodes: node.nodes,
+                    bytes: approx_bytes(&node.value),
                 },
             );
         }
@@ -133,6 +161,16 @@ impl Composer {
                 if self.alias_nodes > MAX_ALIAS_NODES {
                     return Err(Error::limit(
                         format!("aliases expand to more than {MAX_ALIAS_NODES} nodes"),
+                        start,
+                    ));
+                }
+                self.alias_bytes = self.alias_bytes.saturating_add(anchor.bytes);
+                if self.alias_bytes > MAX_ALIAS_BYTES {
+                    return Err(Error::limit(
+                        format!(
+                            "aliases expand to more than {} MiB",
+                            MAX_ALIAS_BYTES / (1024 * 1024)
+                        ),
                         start,
                     ));
                 }

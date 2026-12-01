@@ -385,6 +385,21 @@ fn alias_expansion_is_bounded() {
     assert!(e.message.contains("aliases expand"), "{e}");
 }
 
+/// Few nodes can still be a lot of bytes: one large scalar aliased many times
+/// is refused once the copies pass the byte budget, before they are all made.
+#[test]
+fn alias_expansion_is_bounded_by_size_too() {
+    let big = "x".repeat(1024 * 1024);
+    let refs = vec!["*a"; 100].join(", ");
+    let e = err(&format!("a: &a \"{big}\"\nb: [{refs}]\n"));
+    assert_eq!(e.kind, ErrorKind::Limit);
+    assert!(e.message.contains("MiB"), "{e}");
+
+    // Small values aliased often stay well inside it.
+    let refs = vec!["*a"; 10_000].join(", ");
+    assert!(parse(&format!("a: &a [1, 2, 3]\nb: [{refs}]\n")).is_ok());
+}
+
 #[test]
 fn nesting_is_bounded() {
     let ok = format!("{}{}", "[".repeat(MAX - 1), "]".repeat(MAX - 1));

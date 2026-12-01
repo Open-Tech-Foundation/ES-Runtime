@@ -114,7 +114,7 @@ Merge keys (`<<`) are applied, and a key written in the mapping wins over a merg
 | A sequence or mapping as a key | `SyntaxError` |
 | A tag other than `!!str`, `!!int`, `!!float`, `!!bool`, `!!null`, `!!seq`, `!!map`, `!!binary`, `!!timestamp`, `!!set`, `!!omap`, `!!pairs` | `SyntaxError` |
 | Nesting deeper than 256 levels | `RangeError` |
-| Aliases expanding to more than 1,000,000 nodes | `RangeError` |
+| Aliases expanding to more than 1,000,000 nodes, or more than 64 MiB | `RangeError` |
 
 `build` writes block style with two-space indentation. A string is quoted when, written plain, it would read back as something else —
 under the core schema, or under the wider schema js-yaml applies by default and
