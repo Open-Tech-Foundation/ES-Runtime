@@ -69,7 +69,7 @@ Run JS files like `node`/`bun`:
 
 ```sh
 esrun examples/hello.js
-esrun examples/modules/main.mjs   # ES module: import/export + top-level await
+esrun --allow-imports examples/modules/main.mjs   # imports a sibling module
 esrun -e='console.log(6 * 7)'
 esrun --env-file=.env app.mjs     # load env vars from a .env file
 esrun --allow-net app.mjs         # grant one capability at a time
