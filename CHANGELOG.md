@@ -58,6 +58,11 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **An HTTP/2 `:path` that is not origin-form is refused (RFC 9113 §8.3.1).**
+  Any non-empty `:path` was joined to the authority, so `@evil.com/x` made
+  `request.url` name `evil.com`. A request whose `http`/`https` path does not
+  begin with `/` (or is not `*` for `OPTIONS`) is now malformed.
+
 - **An allowlist matches an IPv4 address in its IPv4-mapped form.**
   `--allow-net`/`--allow-listen` compared `127.0.0.1` and `::ffff:127.0.0.1`
   as different hosts, so a dual-stack socket's peer address could fail or

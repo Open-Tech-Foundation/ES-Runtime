@@ -147,6 +147,16 @@ pub(crate) fn check(
                 }
                 match pseudo.path.as_deref() {
                     None | Some(b"") => return Err(malformed(stream, "no :path")),
+                    // §8.3.1: an `http`/`https` path is origin-form, or `*`
+                    // for `OPTIONS`. Anything else — `@evil.com/x` — would
+                    // change the host once joined to the authority.
+                    Some(path)
+                        if matches!(pseudo.scheme.as_deref(), Some(b"http" | b"https"))
+                            && !path.starts_with(b"/")
+                            && !(path == b"*" && method == b"OPTIONS") =>
+                    {
+                        return Err(malformed(stream, ":path is not origin-form"));
+                    }
                     Some(_) => {}
                 }
             }
@@ -181,4 +191,36 @@ pub(crate) fn content_length(
         length = Some(n);
     }
     Ok(length)
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    fn request(method: &str, path: &str) -> Result<(Pseudo, FieldList), H2Error> {
+        let field = |n: &str, v: &str| (n.as_bytes().to_vec(), v.as_bytes().to_vec());
+        check(
+            1,
+            Section::Request,
+            vec![
+                field(":method", method),
+                field(":scheme", "https"),
+                field(":authority", "example.com"),
+                field(":path", path),
+            ],
+        )
+    }
+
+    /// RFC 9113 §8.3.1: a path that is not origin-form is malformed, so it
+    /// can never be joined to the authority as userinfo or a second host.
+    #[test]
+    fn a_path_must_be_origin_form_or_options_star() {
+        for path in ["/", "/a?b=c", "//double"] {
+            assert!(request("GET", path).is_ok(), "{path}");
+        }
+        assert!(request("OPTIONS", "*").is_ok());
+        for path in ["@evil.com/x", "evil.com/x", "*", "http://evil.com/"] {
+            assert!(request("GET", path).is_err(), "{path} accepted");
+        }
+    }
 }

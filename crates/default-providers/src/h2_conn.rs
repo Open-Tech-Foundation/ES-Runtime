@@ -267,6 +267,12 @@ fn request_url(origin: &str, named: Option<&[u8]>, path: Option<&[u8]>) -> Optio
     if path == "*" {
         return Some(format!("{scheme}://{host}{path}"));
     }
+    // Joined to the authority, anything but an absolute path could name a
+    // different host (`@evil.com/x`). The h2 layer already refuses one
+    // (RFC 9113 §8.3.1); this keeps the URL right whatever reaches it.
+    if !path.starts_with('/') {
+        return None;
+    }
     served_url(format!("{scheme}://{host}{path}"))
 }
 
@@ -1250,5 +1256,21 @@ mod driver_tests {
             end_stream: true
         }));
         assert!(peer.closed, "nothing left open: the connection closes");
+    }
+
+    /// A path is joined to the authority only when it is absolute: one that
+    /// is not could put the authority in userinfo and name another host.
+    #[test]
+    fn a_path_that_is_not_absolute_names_no_url() {
+        assert_eq!(
+            super::request_url("https://127.0.0.1:443", Some(b"example.com"), Some(b"/a")).as_deref(),
+            Some("https://example.com/a")
+        );
+        for path in [&b"@evil.com/x"[..], b"evil.com", b"?q"] {
+            assert_eq!(
+                super::request_url("https://127.0.0.1:443", Some(b"example.com"), Some(path)),
+                None
+            );
+        }
     }
 }
