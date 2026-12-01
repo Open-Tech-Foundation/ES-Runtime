@@ -162,12 +162,14 @@ fn secret_keyed_values_are_redacted_everywhere_but_unmaskable() {
 fn secret_key_convention_covers_the_full_pattern_set() {
     // Positives: *_SECRET(S), *_PASSWORD(S), *_PASS, *_KEY(S), *_TOKEN(S), and
     // CREDENTIAL / AUTH as underscore-delimited words. Negatives: lookalikes
-    // (MONKEY ends in KEY, AUTHOR contains AUTH) and ordinary config keys.
+    // (MONKEY ends in KEY, AUTHOR contains AUTH), names that run the word into
+    // another (DBAUTH, XCREDENTIAL — the docs ask for `_`, D264) and ordinary
+    // config keys.
     let envf = write(
         "patterns.env",
         "API_KEY=v\nACCESS_TOKEN=v\nDB_PASS=v\nDB_PASSWORD=v\nAPP_SECRET=v\n\
          AWS_CREDENTIALS=v\nAUTH_TOKEN=v\nAPI_AUTH=v\nPUBLIC_KEY=v\n\
-         MONKEY=v\nAUTHOR=v\nDATABASE_URL=v\n",
+         MONKEY=v\nAUTHOR=v\nDBAUTH=v\nXCREDENTIAL=v\nDATABASE_URL=v\n",
     );
     let app = write(
         "patterns.mjs",
@@ -175,7 +177,7 @@ fn secret_key_convention_covers_the_full_pattern_set() {
         import { env } from "runtime:process";
         const keys = ["API_KEY","ACCESS_TOKEN","DB_PASS","DB_PASSWORD","APP_SECRET",
           "AWS_CREDENTIALS","AUTH_TOKEN","API_AUTH","PUBLIC_KEY",
-          "MONKEY","AUTHOR","DATABASE_URL"];
+          "MONKEY","AUTHOR","DBAUTH","XCREDENTIAL","DATABASE_URL"];
         for (const k of keys)
           console.log(k + "=" + (String(env[k]) === "[redacted]" ? "masked" : "plain"));
         "#,
@@ -200,7 +202,13 @@ fn secret_key_convention_covers_the_full_pattern_set() {
     ] {
         assert!(s.contains(masked), "expected {masked}\n{s}");
     }
-    for plain in ["MONKEY=plain", "AUTHOR=plain", "DATABASE_URL=plain"] {
+    for plain in [
+        "MONKEY=plain",
+        "AUTHOR=plain",
+        "DBAUTH=plain",
+        "XCREDENTIAL=plain",
+        "DATABASE_URL=plain",
+    ] {
         assert!(s.contains(plain), "expected {plain}\n{s}");
     }
 }

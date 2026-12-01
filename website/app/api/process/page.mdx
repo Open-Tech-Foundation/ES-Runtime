@@ -272,8 +272,15 @@ answer given in advance could be stale by the time the call happens.
 ## Secrets — masked by default
 
 Secret-bearing keys are exposed as a `Secret` that renders as `[redacted]` in
-console, strings, and JSON. A key qualifies if it ends in `_KEY`, `_TOKEN`,
-`_SECRET`, `_PASS(WORD)`, or contains `CREDENTIAL`/`AUTH`.
+console, strings, and JSON. Name a secret so it is masked:
+
+- end it in `_KEY`, `_TOKEN`, `_SECRET`, `_PASS` or `_PASSWORD` (a plural
+  works too): `STRIPE_API_KEY`, `DB_PASSWORD`;
+- or make `AUTH` or `CREDENTIAL(S)` one of its `_`-separated words:
+  `DB_AUTH`, `AUTH_HEADER`, `AWS_CREDENTIALS`.
+
+The match ignores case. Other names are plain strings: `APIKEY`, `DBAUTH` and
+`MYCREDENTIAL` are not masked.
 
 ```js
 import { env, unmask } from "runtime:process";

@@ -13,6 +13,12 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Changed
 
+- **The docs state how to name a secret so it is masked (D264).** The
+  reference said keys "containing" `CREDENTIAL` or `AUTH` were masked;
+  `DBAUTH` and `XCREDENTIAL` never were. It now gives the rule masking has
+  always applied: end the name in `_KEY`, `_TOKEN`, `_SECRET` or
+  `_PASS(WORD)`, or make `AUTH`/`CREDENTIAL(S)` a `_`-separated word.
+
 - **Dependencies updated within their compatible ranges:** tokio 1.54.1,
   hyper 1.13.0, hyper-util 0.1.21, tokio-rustls 0.26.6, webpki-roots 1.0.12,
   turso_core 0.8.4, serde 1.0.229, serde_json 1.0.154, bytes 1.12.2,

@@ -70,7 +70,8 @@ Secret-bearing keys are wrapped so they print as `[redacted]` in logs, strings,
 and JSON.
 
 A key qualifies if it ends in `_KEY`, `_TOKEN`, `_SECRET`, `_PASS(WORD)`, or
-contains `CREDENTIAL`/`AUTH`.
+has `CREDENTIAL`/`AUTH` as a `_`-separated word. See
+[how to name a secret](/api/process#secrets--masked-by-default).
 
 ```js
 import { env, unmask } from "runtime:process";

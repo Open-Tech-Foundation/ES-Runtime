@@ -33,8 +33,8 @@ environment, so a checked-in file cannot clobber production configuration.
 esrun --env-file=.env.production --allow-env=PORT,DATABASE_URL app.js
 ```
 
-Keys ending in `_KEY` / `_TOKEN` / `_SECRET` / `_PASS(WORD)`, or containing
-`CREDENTIAL` / `AUTH`, become [`Secret`](/api/process) values that print as
+Keys ending in `_KEY` / `_TOKEN` / `_SECRET` / `_PASS(WORD)`, or with
+`CREDENTIAL` / `AUTH` as a `_`-separated word, become [`Secret`](/api/process) values that print as
 `[redacted]` in logs and JSON.
 
 <Callout type="danger" title="Masking is for accidents, not attackers">
