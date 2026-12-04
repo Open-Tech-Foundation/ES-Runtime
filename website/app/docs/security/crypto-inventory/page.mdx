@@ -1,0 +1,56 @@
+---
+title: Cryptography inventory
+description: Every place ES-Runtime uses cryptography, the algorithms it uses there, and their post-quantum status.
+---
+
+# Cryptography inventory
+
+Where `esrun` and `esdev` use cryptography, with which algorithms and
+libraries. Use it to fill in your own inventory when you plan a post-quantum
+(PQC) migration. The **CNSA 2.0** column says whether the algorithm is in the
+NSA's Commercial National Security Algorithm Suite 2.0: ML-KEM-1024, ML-DSA-87,
+AES-256, SHA-384/512, and LMS/XMSS for signing software.
+
+## Key establishment
+
+| Where | Algorithms | Library | CNSA 2.0 |
+| --- | --- | --- | --- |
+| TLS 1.3, every client and server | X25519MLKEM768 (hybrid, preferred), X25519, P-256, P-384 | rustls on aws-lc-rs | Post-quantum hybrid; not ML-KEM-1024 |
+| TLS 1.2 fallback | ECDHE: X25519, P-256, P-384 | rustls on aws-lc-rs | No |
+| `crypto.subtle` `deriveBits` / `deriveKey` | ECDH (P-256/384/521), X25519 | RustCrypto `p256` `p384` `p521` `x25519-dalek` | No (classical) |
+| `crypto.subtle` `encrypt` / `wrapKey` | RSA-OAEP | RustCrypto `rsa` | No (classical) |
+
+No finite-field Diffie-Hellman and no static-RSA key exchange is offered
+anywhere.
+
+## Signatures and certificates
+
+| Where | Algorithms | Library | CNSA 2.0 |
+| --- | --- | --- | --- |
+| TLS certificate verification | ECDSA P-256/P-384, Ed25519, RSA PKCS#1 v1.5 and PSS | rustls-webpki | No |
+| Trust store | Mozilla roots (bundled) or `--tls-ca` | webpki-roots | Follows the roots |
+| `crypto.subtle` `sign` / `verify` | Ed25519, ECDSA (P-256/384/521), RSASSA-PKCS1-v1_5, RSA-PSS, HMAC | RustCrypto | No (classical) |
+| `esdev upgrade` download check | SHA-256 checksum over HTTPS; no signature | `sha2` | No |
+
+## Symmetric encryption and hashing
+
+| Where | Algorithms | Library | CNSA 2.0 |
+| --- | --- | --- | --- |
+| TLS 1.3 record protection | AES-256-GCM-SHA384 (preferred), AES-128-GCM-SHA256, ChaCha20-Poly1305 | rustls on aws-lc-rs | AES-256-GCM-SHA384 |
+| `crypto.subtle` | AES-GCM (128/256), AES-CBC/CTR/KW (128/192/256), HKDF, PBKDF2, SHA-1/256/384/512 | RustCrypto | With 256-bit keys and SHA-384/512 |
+| [`runtime:hashing`](/api/hashing) | SHA-1/2/3, BLAKE3, MD5, RIPEMD-160; HMAC | RustCrypto, `blake3` | SHA-384/512 |
+| Password hashing | Argon2id (default), Argon2i/d, bcrypt, scrypt | RustCrypto | Not covered |
+| `esdev build` Subresource Integrity | SHA-384 | `sha2` | Yes |
+| Randomness | Operating-system CSPRNG | `getrandom` | Not covered |
+
+## Not yet available
+
+- **ML-KEM and ML-DSA in `crypto.subtle`.** Programs have no post-quantum
+  primitive of their own yet.
+- **A CNSA 2.0 TLS profile.** One that offers only TLS 1.3, ML-KEM-1024 and
+  AES-256-GCM-SHA384.
+- **Signed releases.** `esdev upgrade` checks a checksum, not a signature.
+
+See [Network security](/docs/security/networking) for TLS settings, and
+[TLS internals](/docs/internals/tls) for how the post-quantum key exchange
+behaves.

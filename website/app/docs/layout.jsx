@@ -218,6 +218,7 @@ const NAV = [
           { title: "Network security", path: "/docs/security/networking" },
           { title: "Filesystem and secrets", path: "/docs/security/filesystem" },
           { title: "Cryptography and hardening", path: "/docs/security/cryptography" },
+          { title: "Cryptography inventory", path: "/docs/security/crypto-inventory" },
         ],
       },
       { title: "Error diagnostics", path: "/docs/errors" },
