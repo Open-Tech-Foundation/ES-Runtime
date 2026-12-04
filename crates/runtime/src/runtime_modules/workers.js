@@ -248,6 +248,11 @@ function encode(value, what, limit = Infinity) {
   } catch (e) {
     throw new TypeError(`${what} cannot be stored — ${e?.message ?? e}`, { cause: e });
   }
+  // Shared memory lives in this process only (D269); stored, it would come
+  // back as a name for nothing. V8's own bytes start with 0xFF.
+  if (bytes[0] !== 0xff) {
+    throw new TypeError(`${what} cannot be stored — it holds a SharedArrayBuffer`);
+  }
   if (bytes.byteLength > limit) {
     fail(
       DurableErrorCode.StateTooLarge,

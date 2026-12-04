@@ -567,7 +567,7 @@ struct TestPortHub {
 #[derive(Default)]
 struct TestPort {
     peer: Option<u64>,
-    queue: std::collections::VecDeque<Vec<u8>>,
+    queue: std::collections::VecDeque<es_runtime_providers::Message>,
 }
 
 impl es_runtime_providers::PortHub for TestPortHub {
@@ -595,7 +595,7 @@ impl es_runtime_providers::PortHub for TestPortHub {
     fn post(
         &self,
         id: u64,
-        message: Vec<u8>,
+        message: es_runtime_providers::Message,
     ) -> std::result::Result<(), es_runtime_providers::ProviderError> {
         let mut ports = self.ports.lock().expect("port lock");
         if let Some(peer) = ports.get(&id).and_then(|port| port.peer)
@@ -610,7 +610,10 @@ impl es_runtime_providers::PortHub for TestPortHub {
         &self,
         id: u64,
     ) -> es_runtime_providers::BoxFuture<
-        std::result::Result<Option<Vec<u8>>, es_runtime_providers::ProviderError>,
+        std::result::Result<
+            Option<es_runtime_providers::Message>,
+            es_runtime_providers::ProviderError,
+        >,
     > {
         // Stays `Pending` while the queue is empty. No waker is registered
         // because none is needed: the runtime re-polls every pending op on

@@ -32,7 +32,7 @@ use es_runtime_common::UncaughtError;
 
 use crate::DriveFailure;
 use es_runtime_providers::{
-    BoxFuture, ProviderError, WorkerHost, WorkerIncoming, WorkerScope, WorkerSpec,
+    BoxFuture, Message, ProviderError, WorkerHost, WorkerIncoming, WorkerScope, WorkerSpec,
 };
 use tokio::sync::{Mutex, mpsc};
 
@@ -87,7 +87,7 @@ struct ThreadScope {
     to_parent: mpsc::UnboundedSender<WorkerIncoming>,
     // `Arc`, not a plain field: `BoxFuture` is `'static`, so a future returned
     // from `&self` cannot borrow — it has to own a handle.
-    from_parent: Arc<Mutex<mpsc::UnboundedReceiver<Vec<u8>>>>,
+    from_parent: Arc<Mutex<mpsc::UnboundedReceiver<Message>>>,
     closed: Arc<AtomicBool>,
     /// Wakes a `recv` that is *already* parked. The flag alone only stops the
     /// next one from parking, which is not enough: `self.close()` is normally
@@ -115,7 +115,7 @@ impl WorkerScope for ThreadScope {
         self.isolate
     }
 
-    fn post(&self, message: Vec<u8>) -> Result<(), ProviderError> {
+    fn post(&self, message: Message) -> Result<(), ProviderError> {
         // A send failure means the parent is gone. That is not the worker's
         // error to raise — it is about to be terminated anyway — so the message
         // is dropped, exactly as a browser drops one to a collected parent.
@@ -134,7 +134,7 @@ impl WorkerScope for ThreadScope {
         self.outbound.load(Ordering::SeqCst)
     }
 
-    fn recv(&self) -> BoxFuture<Result<Option<Vec<u8>>, ProviderError>> {
+    fn recv(&self) -> BoxFuture<Result<Option<Message>, ProviderError>> {
         let inbox = self.from_parent.clone();
         let closed = self.closed.clone();
         let closing = self.closing.clone();
@@ -217,7 +217,7 @@ impl WorkerScope for LateScope {
         true
     }
 
-    fn post(&self, message: Vec<u8>) -> Result<(), ProviderError> {
+    fn post(&self, message: Message) -> Result<(), ProviderError> {
         self.bound().map_or(Ok(()), |s| s.post(message))
     }
 
@@ -225,7 +225,7 @@ impl WorkerScope for LateScope {
         self.bound().map_or(0, |s| s.queued())
     }
 
-    fn recv(&self) -> BoxFuture<Result<Option<Vec<u8>>, ProviderError>> {
+    fn recv(&self) -> BoxFuture<Result<Option<Message>, ProviderError>> {
         if let Some(scope) = self.bound() {
             return scope.recv();
         }
@@ -262,7 +262,7 @@ struct Live {
     ///
     /// A std mutex, because `post` is synchronous and only ever swaps the
     /// handle in or out — never held across an await.
-    to_worker: std::sync::Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>,
+    to_worker: std::sync::Mutex<Option<mpsc::UnboundedSender<Message>>>,
     /// Messages posted to this worker and not yet taken by it — the depth
     /// `WorkerHost::queued` reports. Shared with the worker's own scope, which
     /// decrements as it receives.
@@ -390,7 +390,7 @@ impl ThreadWorkerHost {
 
 impl WorkerHost for ThreadWorkerHost {
     fn spawn(&self, spec: WorkerSpec) -> BoxFuture<Result<u64, ProviderError>> {
-        let (to_worker, worker_inbox) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (to_worker, worker_inbox) = mpsc::unbounded_channel::<Message>();
         let (to_parent, parent_inbox) = mpsc::unbounded_channel::<WorkerIncoming>();
         let closed = Arc::new(AtomicBool::new(false));
         // One counter per direction, each shared by the two ends of its queue:
@@ -532,7 +532,7 @@ impl WorkerHost for ThreadWorkerHost {
         }
     }
 
-    fn post(&self, id: u64, message: Vec<u8>) -> Result<(), ProviderError> {
+    fn post(&self, id: u64, message: Message) -> Result<(), ProviderError> {
         // A message to a worker that has already finished is dropped, not an
         // error: the spec has no delivery guarantee, and racing a `close()` is
         // ordinary rather than a fault in the sender.
@@ -1584,7 +1584,7 @@ mod tests {
             }
             for &id in &ids {
                 match host.recv(id).await.expect("recv") {
-                    Some(WorkerIncoming::Message(bytes)) => assert!(!bytes.is_empty()),
+                    Some(WorkerIncoming::Message(bytes)) => assert!(!bytes.bytes.is_empty()),
                     Some(WorkerIncoming::Error { error }) => panic!("agent failed: {error:?}"),
                     other => panic!("agent {id} ended without answering: {}", other.is_some()),
                 }
@@ -1706,7 +1706,7 @@ mod tests {
     /// bookkeeping, not about running an agent, and building one for real would
     /// mean a thread and a V8 isolate per case.
     fn live(parent: Option<u64>) -> Arc<Live> {
-        let (to_worker, _worker_inbox) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (to_worker, _worker_inbox) = mpsc::unbounded_channel::<Message>();
         let (_to_parent, parent_inbox) = mpsc::unbounded_channel::<WorkerIncoming>();
         Arc::new(Live {
             to_worker: std::sync::Mutex::new(Some(to_worker)),

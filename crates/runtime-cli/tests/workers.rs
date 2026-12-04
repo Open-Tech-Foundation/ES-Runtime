@@ -1903,3 +1903,67 @@ fn a_worker_cannot_write_to_a_socket_its_parent_opened() {
     assert!(said.starts_with("unreachable\n"), "{said}");
     assert!(said.ends_with("mine\n"), "{said}");
 }
+
+#[test]
+fn one_shared_array_buffer_message_reaches_every_receiver() {
+    // A message's shared memory belongs to the message (D269), not to its
+    // first reader: a BroadcastChannel post gives every worker the same
+    // allocation. With the old take-once registry only the first could read it.
+    let out = run(
+        "sab_broadcast",
+        r#"
+        const ch = new BroadcastChannel("mem");
+        ch.onmessage = (e) => {
+          Atomics.add(new Int32Array(e.data), 0, 1);
+          postMessage("added");
+          ch.close();
+        };
+        postMessage("ready");
+        "#,
+        r#"
+        const sab = new SharedArrayBuffer(4);
+        const workers = [0, 1].map(() => new Worker(new URL("WORKER_URL", import.meta.url)));
+        const ch = new BroadcastChannel("mem");
+        let ready = 0, added = 0;
+        for (const w of workers) {
+          w.onmessage = (e) => {
+            if (e.data === "ready" && ++ready === 2) ch.postMessage(sab);
+            if (e.data === "added" && ++added === 2) {
+              console.log(`count=${Atomics.load(new Int32Array(sab), 0)}`);
+              ch.close();
+              for (const w of workers) w.terminate();
+            }
+          };
+        }
+        "#,
+        &[],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out), "count=2\n");
+}
+
+#[test]
+fn a_forged_shared_memory_key_names_nothing() {
+    // The bytes name their message's shared memory by a 128-bit random key
+    // (D269). Altering it — as a hand-built blob would to reach another
+    // agent's buffer — finds no memory; the genuine bytes still read.
+    let out = run(
+        "sab_forged",
+        "",
+        r#"
+        const real = __structuredSerialize(new SharedArrayBuffer(8));
+        const forged = real.slice();
+        forged[4] ^= 0xff;
+        try {
+          __structuredDeserialize(forged);
+          console.log("forged read");
+        } catch (error) {
+          console.log(error.name);
+        }
+        console.log(__structuredDeserialize(real) instanceof SharedArrayBuffer);
+        "#,
+        &[],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out), "DataCloneError\ntrue\n");
+}

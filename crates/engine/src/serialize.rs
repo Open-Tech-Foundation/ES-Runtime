@@ -79,67 +79,12 @@ fn data_clone_error(message: &str) -> OpError {
 }
 
 // ---- SharedArrayBuffer ------------------------------------------------------
-
-/// A `SharedArrayBuffer`'s backing store, in transit between two agents.
-///
-/// Unlike an `ArrayBuffer` — whose contents are copied into the serialized
-/// bytes — a `SharedArrayBuffer` cannot be represented in the byte stream at
-/// all: *sharing the memory* is the whole point, so what travels is an id
-/// against this registry, and the receiving agent rebuilds a
-/// `SharedArrayBuffer` over the very same allocation.
-struct SharedBuffer(v8::SharedRef<v8::BackingStore>);
-
-// SAFETY: a `SharedArrayBuffer` backing store is the one V8 allocation designed
-// to be reached from several isolates on several threads at once — that is what
-// makes `SharedArrayBuffer` and `Atomics` work, and V8 hands the same
-// `BackingStore` to every isolate that shares one. The handle here is a C++
-// `shared_ptr`, whose control block is atomically refcounted, so cloning and
-// dropping it from another thread is exactly the operation the type is built
-// for. `BackingStore` itself is already `Send` in these bindings; only the
-// `SharedRef` wrapper lacks the impl, because it is generic over shared types
-// that are not all thread-safe.
 //
-// The bytes are guest-visible shared memory either way: races over them are
-// what `Atomics` exists to arbitrate, and are the guest's to resolve, not a
-// memory-safety property of this map.
-unsafe impl Send for SharedBuffer {}
-// SAFETY: as above — `&SharedRef` is only ever used to clone it, and the
-// refcount is atomic.
-unsafe impl Sync for SharedBuffer {}
+// A message's shared memory travels beside its bytes, owned by the message
+// (D269): see the `shared` module. Inside the V8 bytes a SharedArrayBuffer's id
+// is its index in that message's own list.
 
-/// Backing stores handed over by a `postMessage`, keyed by the id written into
-/// the serialized bytes.
-///
-/// Process-global because the two ends are different isolates on different
-/// threads: the sender registers, the receiver takes. An entry is removed when
-/// it is read, so the common path leaves nothing behind; a message that is
-/// never delivered — its worker terminated first — leaves its entry until the
-/// process ends, which is bounded by how many such messages were in flight.
-static SHARED_BUFFERS: std::sync::OnceLock<
-    std::sync::Mutex<(u32, std::collections::HashMap<u32, SharedBuffer>)>,
-> = std::sync::OnceLock::new();
-
-fn shared_buffers() -> &'static std::sync::Mutex<(u32, std::collections::HashMap<u32, SharedBuffer>)>
-{
-    SHARED_BUFFERS.get_or_init(|| std::sync::Mutex::new((0, std::collections::HashMap::new())))
-}
-
-/// Registers a backing store for transit and returns its id.
-fn register_shared(store: v8::SharedRef<v8::BackingStore>) -> Option<u32> {
-    let mut guard = shared_buffers().lock().ok()?;
-    let id = guard.0.checked_add(1)?;
-    guard.0 = id;
-    guard.1.insert(id, SharedBuffer(store));
-    Some(id)
-}
-
-/// Takes a registered backing store back out. `None` for an id that was never
-/// registered or has already been claimed — a forged id in a hand-written blob,
-/// which becomes a `DataCloneError` rather than a wrong allocation.
-fn take_shared(id: u32) -> Option<v8::SharedRef<v8::BackingStore>> {
-    let mut guard = shared_buffers().lock().ok()?;
-    guard.1.remove(&id).map(|shared| shared.0)
-}
+use crate::shared::{self, SharedBuffer};
 
 /// Looks up one of the prelude's host-object hooks. Absent (or not a function)
 /// means the prelude has not installed it, which is a build error rather than
@@ -172,7 +117,11 @@ fn view_bytes(value: v8::Local<'_, v8::Value>) -> Option<Vec<u8>> {
 
 // ---- serialize --------------------------------------------------------------
 
-struct Serializer;
+struct Serializer {
+    /// The SharedArrayBuffers met so far, in id order. Shared with
+    /// [`serialize`], which cannot get the delegate back from V8.
+    shared: std::rc::Rc<std::cell::RefCell<Vec<SharedBuffer>>>,
+}
 
 impl v8::ValueSerializerImpl for Serializer {
     fn throw_data_clone_error<'s>(
@@ -251,7 +200,10 @@ impl v8::ValueSerializerImpl for Serializer {
     ) -> Option<u32> {
         // Hand the *allocation* over, not a copy of it. Returning `None` here
         // is what made `postMessage(new SharedArrayBuffer(8))` a DataCloneError.
-        register_shared(shared_array_buffer.get_backing_store())
+        let mut shared = self.shared.borrow_mut();
+        let id = u32::try_from(shared.len()).ok()?;
+        shared.push(SharedBuffer(shared_array_buffer.get_backing_store()));
+        Some(id)
     }
 }
 
@@ -266,12 +218,26 @@ impl v8::ValueSerializerImpl for Serializer {
 pub(crate) fn serialize(
     scope: &mut v8::PinScope<'_, '_>,
     value: v8::Local<'_, v8::Value>,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, Option<shared::Hold>)> {
     let context = scope.get_current_context();
-    let serializer = v8::ValueSerializer::new(scope, Box::new(Serializer));
+    let shared_buffers = std::rc::Rc::default();
+    let delegate = Serializer {
+        shared: std::rc::Rc::clone(&shared_buffers),
+    };
+    let serializer = v8::ValueSerializer::new(scope, Box::new(delegate));
     serializer.write_header();
     match serializer.write_value(context, value) {
-        Some(true) => Ok(serializer.release()),
+        Some(true) => {
+            let bytes = serializer.release();
+            let buffers = shared_buffers.take();
+            if buffers.is_empty() {
+                return Ok((bytes, None));
+            }
+            let (mut message, hold) = shared::register(buffers)
+                .ok_or_else(|| Error::Internal("no entropy for a shared-memory key".into()))?;
+            message.extend_from_slice(&bytes);
+            Ok((message, Some(hold)))
+        }
         // `None`/`Some(false)` means an exception is already pending (the
         // delegate threw a DataCloneError, or the host codec did). Leave it for
         // the caller's scope to surface rather than replacing it.
@@ -281,7 +247,10 @@ pub(crate) fn serialize(
 
 // ---- deserialize ------------------------------------------------------------
 
-struct Deserializer;
+struct Deserializer {
+    /// The message's shared memory, indexed by the ids in its bytes.
+    shared: Vec<SharedBuffer>,
+}
 
 impl v8::ValueDeserializerImpl for Deserializer {
     fn read_host_object<'s>(
@@ -314,8 +283,17 @@ impl v8::ValueDeserializerImpl for Deserializer {
         // The same allocation the sender handed over, wrapped in this isolate's
         // own `SharedArrayBuffer` object. Two agents, two JS objects, one piece
         // of memory — which is what makes `Atomics` between them mean anything.
-        let store = take_shared(transfer_id)?;
         v8::allow_javascript_execution_scope!(let scope, scope);
+        let Some(buffer) = self.shared.get(transfer_id as usize) else {
+            // A forged or stale header: the memory it names is not this
+            // message's to give (D269).
+            throw(
+                scope,
+                &data_clone_error("the message's shared memory is not available"),
+            );
+            return None;
+        };
+        let store = buffer.0.clone();
         Some(v8::SharedArrayBuffer::with_backing_store(scope, &store))
     }
 }
@@ -328,7 +306,18 @@ pub(crate) fn deserialize<'s>(
     bytes: &[u8],
 ) -> Result<v8::Local<'s, v8::Value>> {
     let context = scope.get_current_context();
-    let deserializer = v8::ValueDeserializer::new(scope, Box::new(Deserializer), bytes);
+    // A shared-memory header names the message's buffers; a header naming none
+    // (forged, or its message long gone) reads as no buffers, so any id in the
+    // bytes is a DataCloneError rather than someone else's memory.
+    let (shared, bytes) = if shared::has_header(bytes) {
+        (
+            shared::buffers(bytes).unwrap_or_default(),
+            &bytes[shared::HEADER_LEN..],
+        )
+    } else {
+        (Vec::new(), bytes)
+    };
+    let deserializer = v8::ValueDeserializer::new(scope, Box::new(Deserializer { shared }), bytes);
     match deserializer.read_header(context) {
         Some(true) => {}
         _ => return Err(Error::Internal("unrecognized structured clone data".into())),
@@ -407,11 +396,20 @@ fn structured_serialize_inner(
     // `throw_data_clone_error` above is what turns that into a real
     // `DOMException`. Returning here lets that exception propagate rather than
     // replacing it with a vaguer one.
-    let Ok(bytes) = serialize(scope, value) else {
+    let Ok((bytes, hold)) = serialize(scope, value) else {
         return;
     };
-    // The Vec *moves* into the backing store — no copy on the way out.
-    let store = v8::ArrayBuffer::new_backing_store_from_vec(bytes).make_shared();
+    // The Vec *moves* into the backing store — no copy on the way out. With
+    // shared memory, the buffer owns the message's hold too, so it lives as long
+    // as this copy of the message does.
+    let store = match hold {
+        None => v8::ArrayBuffer::new_backing_store_from_vec(bytes).make_shared(),
+        Some(hold) => v8::ArrayBuffer::new_backing_store_from_bytes(Box::new(shared::HeldBytes {
+            bytes,
+            _hold: hold,
+        }))
+        .make_shared(),
+    };
     let buffer = v8::ArrayBuffer::with_backing_store(scope, &store);
     let length = buffer.byte_length();
     if let Some(view) = v8::Uint8Array::new(scope, buffer, 0, length) {

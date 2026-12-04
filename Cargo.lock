@@ -1488,6 +1488,7 @@ dependencies = [
  "es-runtime-bson",
  "es-runtime-common",
  "es-runtime-json",
+ "getrandom 0.4.3",
  "thiserror",
  "tracing",
  "v8",

@@ -44,6 +44,7 @@ mod json;
 mod module;
 pub mod op;
 mod serialize;
+pub mod shared;
 pub mod snapshot;
 pub mod sysinfo;
 mod sysmem;

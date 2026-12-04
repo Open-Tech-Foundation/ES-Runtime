@@ -72,12 +72,12 @@ impl WorkerHost for TestWorkerHost {
     fn post(
         &self,
         id: u64,
-        message: Vec<u8>,
+        message: es_runtime_providers::Message,
     ) -> std::result::Result<(), es_runtime_providers::ProviderError> {
         self.calls
             .lock()
             .expect("calls")
-            .push(format!("post {id} ({} bytes)", message.len()));
+            .push(format!("post {id} ({} bytes)", message.bytes.len()));
         Ok(())
     }
 

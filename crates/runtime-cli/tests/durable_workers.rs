@@ -2348,3 +2348,30 @@ fn a_sharded_room_hibernates_and_wakes() {
          ana: hi (1 starts, tag ana) / ben: woken? (2 starts, tag ben)"
     );
 }
+
+/// Shared memory lives in one process (D269): stored, it would come back as a
+/// name for nothing, so `state.set` refuses it rather than writing it.
+#[test]
+fn state_refuses_a_shared_array_buffer() {
+    let out = run(
+        "shared",
+        r#"
+        import { DurableWorker } from "runtime:workers";
+        export class Box extends DurableWorker {
+          put() {
+            try {
+              this.state.set("mem", { sab: new SharedArrayBuffer(8) });
+              return "stored";
+            } catch (error) {
+              return `${error.name}: ${error.message}`;
+            }
+          }
+        }
+        console.log(await Box.get("b").put());
+        "#,
+    );
+    assert_eq!(
+        ok(&out).trim(),
+        r#"TypeError: state.set("mem") cannot be stored — it holds a SharedArrayBuffer"#
+    );
+}

@@ -64,6 +64,15 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **A message owns its `SharedArrayBuffer`s (D269).** Shared memory posted to
+  a worker that ended before reading it stayed allocated until the process
+  exited, and the sequential id naming it let a hand-built message take
+  another agent's in-flight buffer. Each message now names its memory by a
+  random key and frees it when its last copy is dropped. A `BroadcastChannel`
+  post now gives every receiver the memory (only the first got it), and
+  durable state refuses a `SharedArrayBuffer` instead of storing a dangling
+  reference.
+
 - **YAML alias expansion is bounded by size, not only by node count.** One
   1 MiB string aliased 20,000 times is 20,000 nodes — under the node limit —
   and 20 GiB of copies on the host heap, outside `--max-heap`; a 1 MiB

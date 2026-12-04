@@ -23,7 +23,9 @@ use es_runtime_common::{
     Capability, CapabilitySet, ErrorCode, ExceptionClass, IntoException, UncaughtError,
 };
 use es_runtime_engine::{Engine, OpDecl, OpError, Value};
-use es_runtime_providers::{ProviderError, WorkerHost, WorkerIncoming, WorkerScope, WorkerSpec};
+use es_runtime_providers::{
+    Message, ProviderError, WorkerHost, WorkerIncoming, WorkerScope, WorkerSpec,
+};
 
 use crate::Result;
 
@@ -261,7 +263,7 @@ fn install_channel(
     let owned = children.clone();
     engine.register_op(OpDecl::sync(names.post, move |args| {
         let id = owned.check(arg_u64(&args, 0))?;
-        let message = arg_bytes(&args, 1);
+        let message = arg_message(&args, 1);
         require(&host)?.post(id, message).map_err(map_err)?;
         Ok(Value::Undefined)
     }))?;
@@ -298,9 +300,7 @@ fn install_channel(
                     // `null` ends the prelude's pump: the worker is gone and its
                     // queue is drained.
                     None => Value::Null,
-                    Some(WorkerIncoming::Message(bytes)) => {
-                        envelope("message", Value::Bytes(bytes))
-                    }
+                    Some(WorkerIncoming::Message(bytes)) => envelope("message", deliver(bytes)),
                     Some(WorkerIncoming::Error { error }) => envelope("error", failure(error)),
                     Some(WorkerIncoming::Closed) => envelope("close", Value::Undefined),
                 })
@@ -691,7 +691,7 @@ fn install_scope(engine: &mut dyn Engine, scope: Option<Arc<dyn WorkerScope>>) -
     // Sync, for the reason `worker_post` gives.
     let s = scope.clone();
     engine.register_op(OpDecl::sync("worker_self_post", move |args| {
-        let message = arg_bytes(&args, 0);
+        let message = arg_message(&args, 0);
         require_scope(&s)?.post(message).map_err(map_err)?;
         Ok(Value::Undefined)
     }))?;
@@ -708,7 +708,7 @@ fn install_scope(engine: &mut dyn Engine, scope: Option<Arc<dyn WorkerScope>>) -
         Box::pin(async move {
             let message = require_scope(&s)?.recv().await.map_err(map_err)?;
             Ok(match message {
-                Some(bytes) => Value::Bytes(bytes),
+                Some(bytes) => deliver(bytes),
                 None => Value::Null,
             })
         })
@@ -784,7 +784,7 @@ pub(crate) fn install_ports(
     let h = hub.clone();
     engine.register_op(OpDecl::sync("port_post", move |args| {
         let id = arg_u64(&args, 0);
-        let message = arg_bytes(&args, 1);
+        let message = arg_message(&args, 1);
         require_ports(&h)?.post(id, message).map_err(map_err)?;
         Ok(Value::Undefined)
     }))?;
@@ -796,7 +796,7 @@ pub(crate) fn install_ports(
             let id = arg_u64(&args, 0);
             Box::pin(async move {
                 Ok(match require_ports(&h)?.recv(id).await.map_err(map_err)? {
-                    Some(bytes) => Value::Bytes(bytes),
+                    Some(bytes) => deliver(bytes),
                     None => Value::Null,
                 })
             })
@@ -887,7 +887,7 @@ pub(crate) fn install_broadcast(
         let h = h.clone();
         let owned = owned.clone();
         let id = arg_u64(&args, 0);
-        let message = arg_bytes(&args, 1);
+        let message = arg_message(&args, 1);
         Box::pin(async move {
             let id = owned.check(id)?;
             require_hub(&h)?
@@ -908,7 +908,7 @@ pub(crate) fn install_broadcast(
                 // messages come back in *is* the delivery order, and the id
                 // says which channel each is for.
                 Ok(match require_hub(&h)?.recv_next().await.map_err(map_err)? {
-                    Some((id, bytes)) => envelope_id(id, Value::Bytes(bytes)),
+                    Some((id, bytes)) => envelope_id(id, deliver(bytes)),
                     None => Value::Null,
                 })
             })
@@ -990,6 +990,21 @@ fn arg_str(args: &[Value], i: usize) -> String {
 
 fn arg_u64(args: &[Value], i: usize) -> u64 {
     args.get(i).and_then(Value::as_number).unwrap_or(0.0) as u64
+}
+
+/// A structured-clone message from JS, with a hold on any shared memory it
+/// carries (D269) for as long as it is in transit.
+fn arg_message(args: &[Value], i: usize) -> Message {
+    let bytes = arg_bytes(args, i);
+    let keep = es_runtime_engine::shared::keep(&bytes);
+    Message { bytes, keep }
+}
+
+/// A received message as an op result. Its hold is pinned until the bytes
+/// become a JS `Uint8Array`, which takes a hold of its own.
+fn deliver(message: Message) -> Value {
+    es_runtime_engine::shared::pin(&message.bytes, message.keep);
+    Value::Bytes(message.bytes)
 }
 
 fn arg_bytes(args: &[Value], i: usize) -> Vec<u8> {

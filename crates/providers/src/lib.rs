@@ -2010,6 +2010,42 @@ pub struct WorkerSpec {
     pub cpu_time_ms: Option<u64>,
 }
 
+/// A structured-clone payload moving between agents.
+///
+/// `bytes` are the engine's (opaque here). `keep` holds whatever they refer to
+/// outside themselves — the shared memory of a `SharedArrayBuffer` the message
+/// carries (D269) — and is released when this message is dropped, delivered or
+/// not. A transport moves the whole value and never splits the two.
+#[derive(Clone, Default)]
+pub struct Message {
+    /// The serialized value.
+    pub bytes: Vec<u8>,
+    /// Keeps the message's shared memory alive; `None` when it has none.
+    pub keep: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
+}
+
+impl From<Vec<u8>> for Message {
+    fn from(bytes: Vec<u8>) -> Message {
+        Message { bytes, keep: None }
+    }
+}
+
+/// Equal when the bytes are, and both or neither carry shared memory.
+impl PartialEq for Message {
+    fn eq(&self, other: &Message) -> bool {
+        self.bytes == other.bytes && self.keep.is_some() == other.keep.is_some()
+    }
+}
+
+impl std::fmt::Debug for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Message")
+            .field("bytes", &self.bytes.len())
+            .field("shared", &self.keep.is_some())
+            .finish()
+    }
+}
+
 /// One event from a worker agent, surfaced by [`WorkerHost::recv`].
 pub enum WorkerIncoming {
     /// A `postMessage` payload, in the engine's structured-clone format.
@@ -2017,7 +2053,7 @@ pub enum WorkerIncoming {
     /// Opaque here: the bytes are produced and consumed by the two isolates,
     /// and this seam only moves them. They are **not** a wire format — see the
     /// engine's `serialize` module.
-    Message(Vec<u8>),
+    Message(Message),
     /// The worker failed: an uncaught exception, or a module that would not
     /// load. Surfaces on the parent's `Worker` as an `error` event.
     Error {
@@ -2067,7 +2103,7 @@ pub trait WorkerHost: Send + Sync {
     /// A message to a worker that has already ended is dropped rather than
     /// refused: the specification gives `postMessage` no delivery guarantee,
     /// and racing a `close()` is ordinary rather than a fault in the sender.
-    fn post(&self, id: u64, message: Vec<u8>) -> Result<(), ProviderError>;
+    fn post(&self, id: u64, message: Message) -> Result<(), ProviderError>;
 
     /// How many messages have been handed to [`post`](Self::post) for `id` and
     /// not yet taken by that worker.
@@ -2133,11 +2169,11 @@ pub trait PortHub: Send + Sync {
 
     /// Queues `message` for the **peer** of `id`. Dropped if the peer is gone,
     /// which is what a closed or never-transferred port looks like.
-    fn post(&self, id: u64, message: Vec<u8>) -> Result<(), ProviderError>;
+    fn post(&self, id: u64, message: Message) -> Result<(), ProviderError>;
 
     /// Awaits the next message for `id`; `None` once the port is closed, or as
     /// soon as [`detach_reader`](Self::detach_reader) is called.
-    fn recv(&self, id: u64) -> BoxFuture<Result<Option<Vec<u8>>, ProviderError>>;
+    fn recv(&self, id: u64) -> BoxFuture<Result<Option<Message>, ProviderError>>;
 
     /// Stops this agent reading `id`, **without consuming a queued message** —
     /// the port has been transferred, and the agent receiving it must find
@@ -2155,7 +2191,7 @@ pub trait PortHub: Send + Sync {
 /// same name, across every agent.
 ///
 /// One delivered broadcast: the subscription it is for, and its bytes.
-pub type Broadcast = (u64, Vec<u8>);
+pub type Broadcast = (u64, Message);
 
 /// Delivers `BroadcastChannel` messages across the agent cluster.
 ///
@@ -2182,7 +2218,7 @@ pub trait BroadcastHub: Send + Sync {
     /// `id` — a channel never receives its own posts — in the order those
     /// subscriptions were opened, which is the delivery order the spec requires
     /// ("port creation order").
-    fn publish(&self, id: u64, message: Vec<u8>) -> BoxFuture<Result<(), ProviderError>>;
+    fn publish(&self, id: u64, message: Message) -> BoxFuture<Result<(), ProviderError>>;
 
     /// Awaits the next message for **the calling agent**, across every
     /// subscription it holds. `None` once that agent has no open subscription
@@ -2225,7 +2261,7 @@ pub trait WorkerScope: Send + Sync {
 
     /// Sends one structured-clone payload to the parent agent. Synchronous,
     /// for the reason [`WorkerHost::post`] gives.
-    fn post(&self, message: Vec<u8>) -> Result<(), ProviderError>;
+    fn post(&self, message: Message) -> Result<(), ProviderError>;
 
     /// How many messages this worker has sent to its parent and the parent has
     /// not yet taken — see [`WorkerHost::queued`], which is the same number
@@ -2233,7 +2269,7 @@ pub trait WorkerScope: Send + Sync {
     fn queued(&self) -> usize;
 
     /// Awaits the next payload from the parent. `None` once the parent is gone.
-    fn recv(&self) -> BoxFuture<Result<Option<Vec<u8>>, ProviderError>>;
+    fn recv(&self) -> BoxFuture<Result<Option<Message>, ProviderError>>;
 
     /// `self.close()`: stop this worker after the current task. The agent
     /// finishes what it is doing and its loop then ends — unlike

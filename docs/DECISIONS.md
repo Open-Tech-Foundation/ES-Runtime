@@ -5367,3 +5367,13 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 **Compared:** Python's `zipfile`, Go's `archive/zip` and JSZip set no default limit at all; this keeps a default and makes it respect the operator's budget.
 
 **Rejected:** lowering the default for everyone (to 256 MiB, say) — it breaks large archives for programs that set no budget, and still does not honour a smaller one. Counting entry bytes against the V8 heap — V8 does not account external memory against its ceiling.
+
+### D269 — A message owns its shared memory · *Accepted (2026-12-04)*
+
+**Context:** from the external security review (C-5). A `SharedArrayBuffer` in a `postMessage` waited in a process-wide table under a sequential id until a receiver took it. A message never delivered — its worker terminated, its port closed — kept the memory until the process ended. The ids were also guessable: a hand-built blob passed to the global `__structuredDeserialize` could take another agent's in-flight buffer. And take-once meant a `BroadcastChannel` post reached only its first reader.
+
+**Decision (maintainer, 2026-12-04):** the buffers belong to the message. Serializing one that carries shared memory registers its buffers under a 128-bit random key and writes `00 'S' 'A' 'B' key` in front of V8's bytes, whose ids index that message's own list. Every live copy of the message holds the entry: the `Uint8Array` serialization returns (released when it is collected), a message queued in a transport (`providers::Message`, released when dropped), and the `Uint8Array` a receive op hands back. The last hold to go removes the entry. Deserializing clones the buffers rather than taking them. Durable state refuses shared memory — stored, it would name nothing.
+
+**Compared:** Node.js carries a message's shared buffers in the message object itself; this is the same ownership, kept beside bytes that cross the op boundary as a plain `Vec<u8>`.
+
+**Rejected:** a cap on table entries — it fails legitimate bursts and still leaks under the cap. Sweeping entries on agent exit — the receiving agent is not known when the message is written, and a long-lived main agent would still leak.

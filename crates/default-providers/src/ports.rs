@@ -17,14 +17,14 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use es_runtime_providers::{BoxFuture, PortHub, ProviderError};
+use es_runtime_providers::{BoxFuture, Message, PortHub, ProviderError};
 use tokio::sync::{Notify, mpsc};
 
 struct Port {
     /// The other end, until one side closes.
     peer: Option<u64>,
-    inbox: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Vec<u8>>>>,
-    deliver: mpsc::UnboundedSender<Vec<u8>>,
+    inbox: Arc<tokio::sync::Mutex<mpsc::UnboundedReceiver<Message>>>,
+    deliver: mpsc::UnboundedSender<Message>,
     /// Wakes a parked `recv` so a transfer can take the port away from this
     /// agent without the pump swallowing a message on the way out.
     detached: Arc<Notify>,
@@ -97,7 +97,7 @@ impl PortHub for ProcessPortHub {
         }
     }
 
-    fn post(&self, id: u64, message: Vec<u8>) -> Result<(), ProviderError> {
+    fn post(&self, id: u64, message: Message) -> Result<(), ProviderError> {
         if let Ok(ports) = self.ports.lock()
             && let Some(peer) = ports.get(&id).and_then(|port| port.peer)
             && let Some(target) = ports.get(&peer)
@@ -109,7 +109,7 @@ impl PortHub for ProcessPortHub {
         Ok(())
     }
 
-    fn recv(&self, id: u64) -> BoxFuture<Result<Option<Vec<u8>>, ProviderError>> {
+    fn recv(&self, id: u64) -> BoxFuture<Result<Option<Message>, ProviderError>> {
         let handles = self.ports.lock().ok().and_then(|ports| {
             ports
                 .get(&id)
@@ -162,8 +162,8 @@ mod tests {
     async fn a_post_reaches_the_peer_and_not_the_sender() {
         let hub = ProcessPortHub::new();
         let (a, b) = hub.create().unwrap();
-        hub.post(a, b"ping".to_vec()).unwrap();
-        assert_eq!(hub.recv(b).await.unwrap(), Some(b"ping".to_vec()));
+        hub.post(a, b"ping".to_vec().into()).unwrap();
+        assert_eq!(hub.recv(b).await.unwrap(), Some(b"ping".to_vec().into()));
         // Nothing came back the other way: closing `a` ends its own pump with
         // an empty queue.
         hub.close(a);
@@ -176,12 +176,15 @@ mod tests {
         // and must still find what was already in flight.
         let hub = ProcessPortHub::new();
         let (a, b) = hub.create().unwrap();
-        hub.post(a, b"in flight".to_vec()).unwrap();
+        hub.post(a, b"in flight".to_vec().into()).unwrap();
 
         hub.detach_reader(b);
         // A reader that parks *after* the detach still gets the message: the
         // notify only cancels a pump that is already waiting.
-        assert_eq!(hub.recv(b).await.unwrap(), Some(b"in flight".to_vec()));
+        assert_eq!(
+            hub.recv(b).await.unwrap(),
+            Some(b"in flight".to_vec().into())
+        );
     }
 
     #[tokio::test]
@@ -199,8 +202,8 @@ mod tests {
         assert_eq!(reader.await.unwrap(), None);
 
         // The port still works for whoever holds it next.
-        hub.post(a, b"later".to_vec()).unwrap();
-        assert_eq!(hub.recv(b).await.unwrap(), Some(b"later".to_vec()));
+        hub.post(a, b"later".to_vec().into()).unwrap();
+        assert_eq!(hub.recv(b).await.unwrap(), Some(b"later".to_vec().into()));
     }
 
     #[tokio::test]
@@ -209,7 +212,7 @@ mod tests {
         let (a, b) = hub.create().unwrap();
         hub.close(a);
         // `b` is still open, but its posts now reach nobody.
-        hub.post(b, b"lost".to_vec()).unwrap();
+        hub.post(b, b"lost".to_vec().into()).unwrap();
         hub.close(b);
         assert_eq!(hub.recv(b).await.unwrap(), None);
     }

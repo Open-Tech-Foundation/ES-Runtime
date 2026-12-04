@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::ThreadId;
 
-use es_runtime_providers::{BoxFuture, Broadcast, BroadcastHub, ProviderError};
+use es_runtime_providers::{BoxFuture, Broadcast, BroadcastHub, Message, ProviderError};
 use tokio::sync::Notify;
 
 /// One open `BroadcastChannel`.
@@ -37,13 +37,13 @@ struct Subscription {
     /// Published messages waiting for this subscription, each stamped with the
     /// hub-wide sequence it was published at. The stamp is what lets the agent's
     /// stream interleave its channels in publication order.
-    queue: VecDeque<(u64, Vec<u8>)>,
+    queue: VecDeque<(u64, Message)>,
 }
 
 /// What one round of [`ProcessBroadcastHub::take_next`] found.
 enum Next {
     /// A message, and the subscription it is for.
-    Message(u64, Vec<u8>),
+    Message(u64, Message),
     /// Subscriptions are open but none has anything yet: park.
     Idle,
     /// The agent holds no open subscription; its receive is over.
@@ -131,7 +131,7 @@ impl BroadcastHub for ProcessBroadcastHub {
         }
     }
 
-    fn publish(&self, id: u64, message: Vec<u8>) -> BoxFuture<Result<(), ProviderError>> {
+    fn publish(&self, id: u64, message: Message) -> BoxFuture<Result<(), ProviderError>> {
         let result = match self.subscriptions.lock() {
             Ok(mut subs) => {
                 // The sender's own name decides who hears it; posting from a
@@ -208,11 +208,11 @@ mod tests {
         let b = hub.subscribe("news".into()).unwrap();
         let elsewhere = hub.subscribe("other".into()).unwrap();
 
-        hub.publish(a, b"hello".to_vec()).await.unwrap();
+        hub.publish(a, b"hello".to_vec().into()).await.unwrap();
 
         assert_eq!(
             hub.recv_next().await.unwrap(),
-            Some((b, b"hello".to_vec())),
+            Some((b, b"hello".to_vec().into())),
             "only the peer of the same name hears it"
         );
         hub.close(a).await.unwrap();
@@ -232,14 +232,14 @@ mod tests {
         let c2 = hub.subscribe("order".into()).unwrap();
         let c3 = hub.subscribe("order".into()).unwrap();
 
-        hub.publish(c1, b"from c1".to_vec()).await.unwrap();
-        hub.publish(c3, b"from c3".to_vec()).await.unwrap();
-        hub.publish(c2, b"done".to_vec()).await.unwrap();
+        hub.publish(c1, b"from c1".to_vec().into()).await.unwrap();
+        hub.publish(c3, b"from c3".to_vec().into()).await.unwrap();
+        hub.publish(c2, b"done".to_vec().into()).await.unwrap();
 
         let mut seen = Vec::new();
         for _ in 0..6 {
             let (id, bytes) = hub.recv_next().await.unwrap().expect("a message");
-            seen.push((id, String::from_utf8(bytes).unwrap()));
+            seen.push((id, String::from_utf8(bytes.bytes).unwrap()));
         }
         assert_eq!(
             seen,

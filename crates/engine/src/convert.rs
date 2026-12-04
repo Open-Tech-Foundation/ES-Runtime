@@ -268,7 +268,20 @@ pub(crate) fn bytes_to_uint8array<'s>(
     bytes: Vec<u8>,
 ) -> v8::Local<'s, v8::Uint8Array> {
     let len = bytes.len();
-    let store = v8::ArrayBuffer::new_backing_store_from_vec(bytes).make_shared();
+    // A structured-clone message carrying shared memory (D269): this copy of it
+    // holds that memory for as long as JS can reach it, and releases the pin
+    // the receive op left to bridge the gap until now.
+    let store = match crate::shared::hold(&bytes) {
+        None => v8::ArrayBuffer::new_backing_store_from_vec(bytes).make_shared(),
+        Some(hold) => {
+            crate::shared::unpin(&bytes);
+            v8::ArrayBuffer::new_backing_store_from_bytes(Box::new(crate::shared::HeldBytes {
+                bytes,
+                _hold: hold,
+            }))
+            .make_shared()
+        }
+    };
     let buffer = v8::ArrayBuffer::with_backing_store(scope, &store);
     v8::Uint8Array::new(scope, buffer, 0, len).expect("uint8array construction")
 }
