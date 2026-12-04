@@ -39,6 +39,7 @@ esrun --tls-ca=<file|bundled>
                             Trust exactly these CAs for every TLS client;
                             repeatable (default: the bundled Mozilla roots)
 esrun --tls-crl=<file>      Check servers against these CRLs; repeatable
+esrun --tls-profile=<name>  default or cnsa2 (CNSA 2.0 algorithms only)
 esrun --proxy=<url>         Send fetch, WebSocket and --otel through a proxy
 esrun --no-proxy=<list>     Targets that go direct; repeatable
 esrun --otel[=<url>]        Export OpenTelemetry to a collector (bare:
@@ -88,6 +89,7 @@ script that genuinely wants a flag esrun also knows.
 | `--shutdown-grace=<ms>` | How long in-flight HTTP requests may finish after `^C`/`SIGTERM` before the process exits anyway. Default `10000`. See [Graceful shutdown](#graceful-shutdown). |
 | `--tls-ca=<file\|bundled>` | The certificate authorities every TLS client trusts; repeatable. Default: the bundled Mozilla roots. See [TLS trust](#tls-trust). |
 | `--tls-crl=<file>` | CRLs every TLS client checks servers against; repeatable. See [TLS trust](#tls-trust). |
+| `--tls-profile=<name>` | The algorithms every TLS client and server offers: `default` or `cnsa2`. See [TLS profile](#tls-profile). |
 | `--proxy=<url>` | The outbound proxy for `fetch`, `WebSocket` and `--otel`. See [Outbound proxy](#outbound-proxy). |
 | `--no-proxy=<list>` | Targets that go direct; repeatable. In `esrun` it requires `--proxy`; `esdev`, which also reads the proxy environment variables, takes it alone (`--no-proxy=*` turns proxying off). See [Outbound proxy](#outbound-proxy). |
 | `--otel[=<url>]` | Export OpenTelemetry traces to a collector. Bare, it uses `http://localhost:4318`. The **runtime** exports — your program needs no capability and no code. See [Telemetry](#telemetry). |
@@ -348,6 +350,27 @@ Nothing else changes trust: no environment variable (`SSL_CERT_FILE`,
 when one of the JavaScript runtimes' is set), no operating-system store, and no
 option to skip verification. A per-connection `ca` adds to the store for that
 connection. See [TLS trust internals](/docs/internals/tls).
+
+## TLS profile
+
+Every server speaks TLS 1.3 only. Clients offer TLS 1.3 and fall back to 1.2,
+since the far end is not the program's to choose. Key exchange prefers the
+hybrid post-quantum X25519MLKEM768.
+
+`--tls-profile=cnsa2` restricts every client and server to the NSA's CNSA 2.0
+suite, for deployments that must meet it:
+
+| | `cnsa2` |
+| --- | --- |
+| Versions | TLS 1.3 only, clients included |
+| Key exchange | ML-KEM-1024 |
+| Cipher suite | `TLS_AES_256_GCM_SHA384` |
+| Certificate and handshake signatures | ECDSA P-384 with SHA-384; RSA PSS or PKCS#1 with SHA-384/512 |
+
+A peer without these fails the handshake; nothing falls back. Most public
+servers do not offer ML-KEM-1024 on its own, so this profile is for traffic
+between systems you configure, usually with `--tls-ca` naming your own
+P-384 or RSA-3072 authority.
 
 ## Outbound proxy
 

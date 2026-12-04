@@ -16,9 +16,11 @@ AES-256, SHA-384/512, and LMS/XMSS for signing software.
 | Where | Algorithms | Library | CNSA 2.0 |
 | --- | --- | --- | --- |
 | TLS 1.3, every client and server | X25519MLKEM768 (hybrid, preferred), X25519, P-256, P-384 | rustls on aws-lc-rs | Post-quantum hybrid; not ML-KEM-1024 |
-| TLS 1.2 fallback | ECDHE: X25519, P-256, P-384 | rustls on aws-lc-rs | No |
+| TLS under [`--tls-profile=cnsa2`](/api/cli#tls-profile) | ML-KEM-1024 only, TLS 1.3 only | rustls on aws-lc-rs | Yes |
+| TLS 1.2 fallback, clients only (servers are TLS 1.3 only) | ECDHE: X25519, P-256, P-384 | rustls on aws-lc-rs | No |
 | `crypto.subtle` `deriveBits` / `deriveKey` | ECDH (P-256/384/521), X25519 | RustCrypto `p256` `p384` `p521` `x25519-dalek` | No (classical) |
 | `crypto.subtle` `encrypt` / `wrapKey` | RSA-OAEP | RustCrypto `rsa` | No (classical) |
+| `crypto.subtle` `encapsulateBits` / `encapsulateKey` | ML-KEM-512, ML-KEM-768, ML-KEM-1024 | RustCrypto `ml-kem` | ML-KEM-1024 |
 
 No finite-field Diffie-Hellman and no static-RSA key exchange is offered
 anywhere.
@@ -30,6 +32,7 @@ anywhere.
 | TLS certificate verification | ECDSA P-256/P-384, Ed25519, RSA PKCS#1 v1.5 and PSS | rustls-webpki | No |
 | Trust store | Mozilla roots (bundled) or `--tls-ca` | webpki-roots | Follows the roots |
 | `crypto.subtle` `sign` / `verify` | Ed25519, ECDSA (P-256/384/521), RSASSA-PKCS1-v1_5, RSA-PSS, HMAC | RustCrypto | No (classical) |
+| `crypto.subtle` `sign` / `verify` | ML-DSA-44, ML-DSA-65, ML-DSA-87 | RustCrypto `ml-dsa` | ML-DSA-87 |
 | `esdev upgrade` download check | SHA-256 checksum over HTTPS; no signature | `sha2` | No |
 
 ## Symmetric encryption and hashing
@@ -45,10 +48,6 @@ anywhere.
 
 ## Not yet available
 
-- **ML-KEM and ML-DSA in `crypto.subtle`.** Programs have no post-quantum
-  primitive of their own yet.
-- **A CNSA 2.0 TLS profile.** One that offers only TLS 1.3, ML-KEM-1024 and
-  AES-256-GCM-SHA384.
 - **Signed releases.** `esdev upgrade` checks a checksum, not a signature.
 
 See [Network security](/docs/security/networking) for TLS settings, and

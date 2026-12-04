@@ -11,7 +11,26 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ## [Unreleased]
 
+### Added
+
+- **Post-quantum WebCrypto (D270).** `crypto.subtle` implements ML-KEM-512,
+  ML-KEM-768 and ML-KEM-1024 (`encapsulateBits`, `encapsulateKey`,
+  `decapsulateBits`, `decapsulateKey`) and ML-DSA-44, ML-DSA-65 and ML-DSA-87
+  (`sign`/`verify`, with an optional `context`), per the W3C Modern
+  Algorithms in WebCrypto draft. Keys import and export as `raw-public`,
+  `raw-seed`, `spki`, seed-only `pkcs8` and `AKP` JWK, byte-identical to
+  Node.js.
+
+- **`--tls-profile=cnsa2` (D271).** Restricts every TLS client and server to
+  the CNSA 2.0 suite: TLS 1.3, ML-KEM-1024 key exchange,
+  `TLS_AES_256_GCM_SHA384`, and P-384 or RSA-SHA384+ certificates, with no
+  fallback.
+
 ### Changed
+
+- **TLS servers accept TLS 1.3 only (D271).** `serve`, WebSocket and
+  `runtime:net` servers refuse a TLS 1.2 handshake. Clients still fall back
+  to 1.2 for a server that has nothing newer.
 
 - **An in-memory archive read stays within `--max-heap` (D268).** Entry bytes
   live outside the JS heap, so `entry.bytes()` could hold up to the 1 GiB

@@ -64,6 +64,7 @@ mod tcp_connect;
 mod telemetry;
 mod timers;
 mod tls;
+mod tls_profile;
 #[cfg(test)]
 mod trace_capture;
 mod trust;
@@ -113,6 +114,7 @@ pub use system_websocket::SystemWebSocket;
 pub use task::TokioTaskSpawner;
 pub use telemetry::OtlpHttpSink;
 pub use timers::TokioTimers;
+pub use tls_profile::{TlsProfile, set_tls_profile};
 pub use trust::{TrustSource, TrustStore};
 pub use worker::{
     IsolatePool, IsolateProcess, ThreadWorkerHost, WorkerProcess, WorkerRuntimeFactory,

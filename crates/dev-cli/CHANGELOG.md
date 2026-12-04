@@ -64,6 +64,8 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Changed
 
+- **Dev and preview servers accept TLS 1.3 only (D271),** as `esrun`'s do.
+
 - **The file watcher is notify 9.0.0** (from 8.2.0), its first stable release.
   It fixes rename and replaced-path handling on Linux, and drops a duplicate
   generation of `windows-sys` from the build: nine crates fewer.

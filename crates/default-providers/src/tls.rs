@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use es_runtime_common::ErrorCode;
 use es_runtime_providers::{ProviderError, SecureContext};
 use tokio_rustls::TlsAcceptor;
+#[cfg(test)]
 use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::rustls::pki_types::pem::PemObject;
 use tokio_rustls::rustls::pki_types::{
@@ -104,6 +105,15 @@ impl ServerTls {
 /// provider ambiguous makes rustls panic at the first handshake, which is not
 /// a failure mode worth inheriting.
 fn acceptor(material: &ServerTlsMaterial, alpn: &[String]) -> Result<TlsAcceptor, ProviderError> {
+    acceptor_for(crate::tls_profile::current(), material, alpn)
+}
+
+/// [`acceptor`] under an explicit TLS profile (D271).
+fn acceptor_for(
+    profile: crate::tls_profile::TlsProfile,
+    material: &ServerTlsMaterial,
+    alpn: &[String],
+) -> Result<TlsAcceptor, ProviderError> {
     let certs = CertificateDer::pem_slice_iter(&material.cert)
         .collect::<Result<Vec<_>, _>>()
         .map_err(err)?;
@@ -111,9 +121,10 @@ fn acceptor(material: &ServerTlsMaterial, alpn: &[String]) -> Result<TlsAcceptor
         return Err(err("no certificates found in the PEM cert"));
     }
     let key = PrivateKeyDer::from_pem_slice(&material.key).map_err(err)?;
-    let provider = Arc::new(aws_lc_rs::default_provider());
+    let provider = crate::tls_profile::provider(profile);
+    // TLS 1.3 only (D271): see `tls_profile`.
     let builder = ServerConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(crate::tls_profile::server_versions(profile))
         .map_err(err)?;
     let builder = if material.request_cert {
         builder.with_client_cert_verifier(client_verifier(material, provider)?)
@@ -170,4 +181,122 @@ pub(crate) fn crls(
         return Err(err("crl holds no X509 CRL block"));
     }
     Ok(crls)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use tokio_rustls::TlsConnector;
+    use tokio_rustls::rustls::pki_types::ServerName;
+    use tokio_rustls::rustls::{ClientConfig, NamedGroup, ProtocolVersion, version};
+
+    use super::*;
+    use crate::tls_profile::TlsProfile;
+    use crate::trust::test_pki::Ca;
+
+    /// A handshake between a server under `server` and a client under
+    /// `client` offering `versions`; the version and key exchange agreed, or
+    /// `None` when it failed.
+    async fn handshake_with(
+        ca: &Ca,
+        server: TlsProfile,
+        client: TlsProfile,
+        versions: Option<&[&'static tokio_rustls::rustls::SupportedProtocolVersion]>,
+    ) -> Option<(ProtocolVersion, NamedGroup)> {
+        let leaf = ca.leaf(&["localhost"]);
+        let material = ServerTlsMaterial {
+            cert: leaf.cert_pem.clone().into_bytes(),
+            key: leaf.key_pem.clone().into_bytes(),
+            client_ca: Vec::new(),
+            crl: Vec::new(),
+            request_cert: false,
+        };
+        let acceptor = acceptor_for(server, &material, &[]).unwrap();
+        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+        let accept = tokio::spawn(async move { acceptor.accept(server_io).await.is_ok() });
+        let mut roots = RootCertStore::empty();
+        roots.add(ca.der.clone()).unwrap();
+        let config = match versions {
+            // A client pinned to some versions, under the default algorithms.
+            Some(versions) => {
+                ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+                    .with_protocol_versions(versions)
+                    .unwrap()
+                    .with_root_certificates(roots)
+                    .with_no_client_auth()
+            }
+            None => crate::trust::client_config_for(
+                client,
+                Arc::new(roots),
+                &[],
+                &es_runtime_providers::ClientIdentity::default(),
+                &[],
+            )
+            .unwrap(),
+        };
+        let connected = TlsConnector::from(Arc::new(config))
+            .connect(ServerName::try_from("localhost").unwrap(), client_io)
+            .await;
+        let _ = accept.await;
+        let tls = connected.ok()?;
+        let session = tls.get_ref().1;
+        Some((
+            session.protocol_version()?,
+            session.negotiated_key_exchange_group()?.name(),
+        ))
+    }
+
+    async fn handshake(
+        versions: &[&'static tokio_rustls::rustls::SupportedProtocolVersion],
+    ) -> Option<ProtocolVersion> {
+        let ca = Ca::new("Version CA");
+        handshake_with(
+            &ca,
+            TlsProfile::Default,
+            TlsProfile::Default,
+            Some(versions),
+        )
+        .await
+        .map(|(version, _)| version)
+    }
+
+    #[tokio::test]
+    async fn the_cnsa_profile_negotiates_ml_kem_1024_and_refuses_the_rest() {
+        let p384 = Ca::new_p384("CNSA CA");
+        assert_eq!(
+            handshake_with(&p384, TlsProfile::Cnsa2, TlsProfile::Cnsa2, None).await,
+            Some((ProtocolVersion::TLSv1_3, NamedGroup::MLKEM1024))
+        );
+        // A default client never offers ML-KEM-1024 alone: no common group.
+        assert_eq!(
+            handshake_with(&p384, TlsProfile::Cnsa2, TlsProfile::Default, None).await,
+            None
+        );
+        // A CNSA client refuses a P-256 certificate.
+        let p256 = Ca::new("P-256 CA");
+        assert_eq!(
+            handshake_with(&p256, TlsProfile::Cnsa2, TlsProfile::Cnsa2, None).await,
+            None
+        );
+        // The default profile still prefers the hybrid.
+        assert_eq!(
+            handshake_with(&p256, TlsProfile::Default, TlsProfile::Default, None).await,
+            Some((ProtocolVersion::TLSv1_3, NamedGroup::X25519MLKEM768))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_server_speaks_tls_1_3_and_refuses_1_2() {
+        assert_eq!(
+            handshake(&[&version::TLS13]).await,
+            Some(ProtocolVersion::TLSv1_3)
+        );
+        assert_eq!(handshake(&[&version::TLS12]).await, None);
+        // A client offering both gets 1.3.
+        assert_eq!(
+            handshake(&[&version::TLS12, &version::TLS13]).await,
+            Some(ProtocolVersion::TLSv1_3)
+        );
+    }
 }

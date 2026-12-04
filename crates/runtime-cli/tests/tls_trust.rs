@@ -30,13 +30,22 @@ impl Ca {
     }
 
     fn valid(name: &str, from: i32, to: i32) -> Ca {
+        Self::with_key(name, from, to, KeyPair::generate().unwrap())
+    }
+
+    /// A CA whose key, and every certificate it issues, is ECDSA P-384.
+    fn p384(name: &str) -> Ca {
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
+        Self::with_key(name, 2020, 2090, key)
+    }
+
+    fn with_key(name: &str, from: i32, to: i32, key: KeyPair) -> Ca {
         let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
         params.distinguished_name.push(DnType::CommonName, name);
         params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
         params.not_before = rcgen::date_time_ymd(from, 1, 1);
         params.not_after = rcgen::date_time_ymd(to, 1, 1);
-        let key = KeyPair::generate().unwrap();
         let pem = params.self_signed(&key).unwrap().pem();
         Ca { params, key, pem }
     }
@@ -47,7 +56,7 @@ impl Ca {
         let mut params = CertificateParams::new(names).unwrap();
         params.not_before = rcgen::date_time_ymd(from, 1, 1);
         params.not_after = rcgen::date_time_ymd(to, 1, 1);
-        let key = KeyPair::generate().unwrap();
+        let key = KeyPair::generate_for(self.key.algorithm()).unwrap();
         let cert = params
             .signed_by(&key, &Issuer::from_params(&self.params, &self.key))
             .unwrap();
@@ -64,7 +73,7 @@ impl Ca {
         let mut params = CertificateParams::new(vec!["localhost".to_string()]).unwrap();
         params.distinguished_name.push(DnType::CommonName, cn);
         params.serial_number = Some(rcgen::SerialNumber::from(serial));
-        let key = KeyPair::generate().unwrap();
+        let key = KeyPair::generate_for(self.key.algorithm()).unwrap();
         let cert = params
             .signed_by(&key, &Issuer::from_params(&self.params, &self.key))
             .unwrap();
@@ -794,5 +803,41 @@ await server.close();
         stdout(&out).contains("WSS:echo:hi REFUSED:TypeError,TypeError,TypeError"),
         "{}",
         stdout(&out)
+    );
+}
+
+/// Under `--tls-profile=cnsa2` (D271) the server and every client in one
+/// process speak TLS 1.3 with ML-KEM-1024 and accept only P-384 or RSA
+/// certificates: a P-384 authority works, a P-256 one is refused.
+#[test]
+fn the_cnsa_profile_trusts_a_p384_authority_and_refuses_p256() {
+    let profile = "--tls-profile=cnsa2".to_string();
+    let p384 = Ca::p384("CNSA CA");
+    let pem = file("cnsa-ca.pem", &p384.pem);
+    assert_clients(
+        &all_clients(&p384.localhost(), &[profile.clone(), tls_ca(&pem)]),
+        TRUSTED,
+    );
+    let p256 = Ca::new("P-256 CA");
+    let pem = file("p256-ca.pem", &p256.pem);
+    assert_clients(
+        &all_clients(&p256.localhost(), &[profile, tls_ca(&pem)]),
+        REFUSED,
+    );
+}
+
+#[test]
+fn an_unknown_tls_profile_is_refused_naming_the_choices() {
+    let app = file("noop.mjs", "");
+    let out = esrun()
+        .arg("--tls-profile=fips")
+        .arg(&app)
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("expected default or cnsa2"),
+        "stderr: {}",
+        stderr(&out)
     );
 }

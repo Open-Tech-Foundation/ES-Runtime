@@ -84,6 +84,8 @@ OPTIONS:
                                 (repeatable; `bundled` is the public roots).
                                 Default: the bundled Mozilla roots
     --tls-crl=<file>            Check servers against these CRLs (repeatable)
+    --tls-profile=<name>        default, or cnsa2: TLS 1.3, ML-KEM-1024 and
+                                AES-256-GCM-SHA384 only, P-384/RSA certs
     --proxy=<url>               Send fetch, WebSocket and --otel through this
                                 http:// or https:// proxy (user:pass@ for
                                 credentials). No environment variable is read
@@ -472,6 +474,7 @@ mod tests {
             "--shutdown-grace",
             "--tls-ca",
             "--tls-crl",
+            "--tls-profile",
             "--proxy",
             "--no-proxy",
             "--otel",

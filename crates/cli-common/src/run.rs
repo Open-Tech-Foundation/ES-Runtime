@@ -948,6 +948,9 @@ async fn execute(bin: &'static str, config: Config) -> Result<(), RunError> {
     // bundled Mozilla roots, or exactly what `--tls-ca` lists. Loaded before
     // anything runs, so a CA file that cannot be trusted stops the process
     // rather than a handshake in production.
+    // Which algorithms TLS offers (D271), set once before any connection.
+    es_runtime_default_providers::set_tls_profile(options.tls_profile)
+        .map_err(|e| e.to_string())?;
     let trust = TrustStore::load(&options.tls_ca)?.with_crl_files(&options.tls_crl)?;
     warn_ignored_ca_variables(bin);
     // Where outbound HTTP goes (D205): `fetch`, the WebSocket client and the

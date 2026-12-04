@@ -66,6 +66,9 @@ pub struct RunOptions {
     /// (repeatable, DECISIONS D197). Empty trusts the bundled Mozilla roots;
     /// otherwise exactly what is listed.
     pub tls_ca: Vec<TrustSource>,
+    /// The algorithms every TLS client and server offers, via
+    /// `--tls-profile=<default|cnsa2>` (DECISIONS D271).
+    pub tls_profile: es_runtime_default_providers::TlsProfile,
     /// PEM CRL files every TLS client checks servers against, via
     /// `--tls-crl=<file>` (repeatable, DECISIONS D202).
     pub tls_crl: Vec<std::path::PathBuf>,
@@ -95,6 +98,7 @@ impl Default for RunOptions {
             otel_min_duration_ms: None,
             otel_sample: None,
             tls_ca: Vec::new(),
+            tls_profile: es_runtime_default_providers::TlsProfile::Default,
             tls_crl: Vec::new(),
             proxy: None,
             no_proxy: None,
@@ -156,6 +160,10 @@ impl RunOptions {
             "--tls-ca" => {
                 self.tls_ca
                     .push(TrustSource::parse(require_value(flag, value)?)?);
+            }
+            "--tls-profile" => {
+                self.tls_profile =
+                    es_runtime_default_providers::TlsProfile::parse(require_value(flag, value)?)?;
             }
             "--tls-crl" => {
                 self.tls_crl.push(require_value(flag, value)?.into());
@@ -312,6 +320,18 @@ mod tests {
             options.tls_ca,
             [TrustSource::File("corp.pem".into()), TrustSource::Bundled]
         );
+    }
+
+    #[test]
+    fn tls_profile_takes_default_or_cnsa2() {
+        let mut options = RunOptions::default();
+        assert!(options.try_flag("--tls-profile", Some("cnsa2")).unwrap());
+        assert_eq!(
+            options.tls_profile,
+            es_runtime_default_providers::TlsProfile::Cnsa2
+        );
+        assert!(options.try_flag("--tls-profile", Some("fips")).is_err());
+        assert!(options.try_flag("--tls-profile", None).is_err());
     }
 
     #[test]

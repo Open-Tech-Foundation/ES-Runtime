@@ -140,6 +140,10 @@ session is safe as long as either half holds, so traffic recorded today stays
 private from a quantum computer later. The cost is about 1.2 KB more in the
 first handshake message.
 
+Servers accept TLS 1.3 only; clients fall back to 1.2. Under
+[`--tls-profile=cnsa2`](/api/cli#tls-profile) both sides offer ML-KEM-1024
+alone and nothing falls back (D271).
+
 ## What it costs
 
 The store is parsed once. Each client builds its TLS configuration from it on

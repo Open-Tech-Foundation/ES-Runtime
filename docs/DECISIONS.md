@@ -5377,3 +5377,23 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 **Compared:** Node.js carries a message's shared buffers in the message object itself; this is the same ownership, kept beside bytes that cross the op boundary as a plain `Vec<u8>`.
 
 **Rejected:** a cap on table entries — it fails legitimate bursts and still leaks under the cap. Sweeping entries on agent exit — the receiving agent is not known when the message is written, and a long-lived main agent would still leak.
+
+### D270 — ML-KEM and ML-DSA in `crypto.subtle` · *Accepted (2026-12-04)*
+
+**Context:** the NSA's December 2026 advisory "Immediate Actions to Push Toward Post-Quantum" asks for products to be updated so PQC can be enabled. TLS already negotiated a hybrid ML-KEM exchange, but a program had no post-quantum primitive of its own.
+
+**Decision (maintainer, 2026-12-04):** `crypto.subtle` implements ML-KEM-512/768/1024 (FIPS 203) and ML-DSA-44/65/87 (FIPS 204) in the shapes of the W3C "Modern Algorithms in WebCrypto" draft: `encapsulateBits`/`encapsulateKey`, `decapsulateBits`/`decapsulateKey`, ML-DSA `sign`/`verify` with an optional `context`, and the `raw-public`, `raw-seed`, `spki`, `pkcs8` (seed-only) and `jwk` (`AKP`) formats. A private key is its seed. Keys, ML-KEM's encapsulation randomness and ML-DSA's hedging randomness all come from the injected Entropy provider, so the primitives run deterministically on bytes the prelude supplies, as Ed25519 already does. Built on RustCrypto's `ml-kem` and `ml-dsa`: six crates (`ml-kem`, `ml-dsa`, `kem`, `module-lattice`, `shake`, `sponge-cursor`), from the same project as the rest of `crypto.subtle`. `ml-kem` also brings `sha3` 0.12 beside the workspace's 0.11: it is the next RustCrypto trait generation, which the HMAC-SHA3 code cannot take until the rest of the hashing crates move with it. Checked against Node.js 26: the same seed gives byte-identical `pkcs8`, `spki` and JWK, and each verifies the other's signatures and decapsulates the other's ciphertexts.
+
+**Rejected:** aws-lc-rs, already linked for TLS — its key generation and encapsulation draw from its own RNG, outside the Entropy provider. The expanded private-key form — the draft makes it `NotSupportedError`. `getPublicKey` and `SubtleCrypto.supports` — deferred to a later phase.
+
+### D271 — Servers speak TLS 1.3 only; `--tls-profile=cnsa2` · *Accepted (2026-12-04)* · *extends D199*
+
+**Context:** the NSA's December 2026 advisory asks for TLS services on TLS 1.3 with approved profiles, weaker groups removed, and PQC enabled "exclusively" where required. Servers accepted TLS 1.2, and there was no way to restrict a deployment to CNSA 2.0.
+
+**Decision (maintainer, 2026-12-04):** every TLS server (`serve`, WebSocket, `runtime:net`, and esdev's) accepts TLS 1.3 only. Clients keep TLS 1.2 as a fallback: the far end is not the program's to choose. `--tls-profile=cnsa2` restricts every client and server in the process to TLS 1.3, ML-KEM-1024 key exchange, `TLS_AES_256_GCM_SHA384`, and handshake and certificate signatures over ECDSA P-384 or RSA with SHA-384/512 (CNSA 1.0's certificate algorithms, until ML-DSA certificates can be verified). Nothing falls back. The profile is set once, before any connection, by a flag: esrun reads no TLS setting from the environment.
+
+**Compared:** rustls, Go's `crypto/tls` and OpenSSL take groups and cipher suites per configuration object; a process-wide profile keeps every client and server in one program on one policy, with no configuration left on a default.
+
+**Rejected:** TLS 1.3-only clients — `fetch` to a server still on 1.2 would fail with nothing the program can do. The hybrid `SecP384r1MLKEM1024` for the profile — rustls 0.23.46 does not ship it; pure ML-KEM-1024 is what CNSA 2.0 names. An `--tls-groups`/`--tls-ciphers` pair of flags — a list of knobs to get wrong; the advisory asks for approved profiles.
+
+**Consequences:** most public servers do not offer ML-KEM-1024 alone, so `cnsa2` is for traffic between systems the operator configures, usually with `--tls-ca` naming a P-384 or RSA-3072 authority.

@@ -15,7 +15,6 @@ use es_runtime_common::ErrorCode;
 use es_runtime_providers::ProviderError;
 use es_runtime_providers::{ClientIdentity, PeerCertificate};
 use tokio_rustls::rustls::client::WebPkiServerVerifier;
-use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::rustls::pki_types::pem::{self, PemObject, SectionKind};
 use tokio_rustls::rustls::pki_types::{
     CertificateDer, CertificateRevocationListDer, PrivateKeyDer,
@@ -463,9 +462,20 @@ pub(crate) fn client_config(
     identity: &ClientIdentity,
     alpn: &[&str],
 ) -> Result<ClientConfig, ProviderError> {
-    let provider = Arc::new(aws_lc_rs::default_provider());
+    client_config_for(crate::tls_profile::current(), roots, crls, identity, alpn)
+}
+
+/// [`client_config`] under an explicit TLS profile (D271).
+pub(crate) fn client_config_for(
+    profile: crate::tls_profile::TlsProfile,
+    roots: Arc<RootCertStore>,
+    crls: &[CertificateRevocationListDer<'static>],
+    identity: &ClientIdentity,
+    alpn: &[&str],
+) -> Result<ClientConfig, ProviderError> {
+    let provider = crate::tls_profile::provider(profile);
     let builder = ClientConfig::builder_with_provider(provider.clone())
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(crate::tls_profile::client_versions(profile))
         .map_err(tls_err)?;
     let builder = if crls.is_empty() {
         builder.with_root_certificates(roots)
@@ -1049,11 +1059,22 @@ pub(crate) mod test_pki {
 
     impl Ca {
         pub(crate) fn new(name: &str) -> Ca {
+            Ca::with_key(name, KeyPair::generate().unwrap())
+        }
+
+        /// A CA whose key, and every leaf's, is ECDSA P-384 (CNSA, D271).
+        pub(crate) fn new_p384(name: &str) -> Ca {
+            Ca::with_key(
+                name,
+                KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap(),
+            )
+        }
+
+        fn with_key(name: &str, key: KeyPair) -> Ca {
             let mut params = CertificateParams::new(Vec::<String>::new()).unwrap();
             params.distinguished_name.push(DnType::CommonName, name);
             params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
             params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
-            let key = KeyPair::generate().unwrap();
             let cert = params.self_signed(&key).unwrap();
             Ca {
                 pem: cert.pem(),
@@ -1088,7 +1109,7 @@ pub(crate) mod test_pki {
             params.serial_number = Some(rcgen::SerialNumber::from(serial));
             params.not_before = rcgen::date_time_ymd(not_before, 1, 1);
             params.not_after = rcgen::date_time_ymd(not_after, 1, 1);
-            let key = KeyPair::generate().unwrap();
+            let key = KeyPair::generate_for(self.key.algorithm()).unwrap();
             let issuer = Issuer::from_params(&self.params, &self.key);
             let cert = params.signed_by(&key, &issuer).unwrap();
             Leaf {
