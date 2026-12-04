@@ -219,6 +219,13 @@ rsa = { version = "=0.10.0-rc.20", default-features = false, features = ["std", 
 # Held at 0.11: already on `digest` 0.11 like the rest, and 0.12 drops the
 # block-level `CoreProxy` that `hmac` 0.13's `Hmac` needs for HMAC-SHA3.
 sha3 = "0.11.0"
+# Post-quantum WebCrypto (D270): FIPS 203 ML-KEM and FIPS 204 ML-DSA, from the
+# same RustCrypto line as the rest of `crypto.subtle`. Keys are made from seeds
+# and encapsulation/signing take their randomness as an argument, so every byte
+# of it still comes from the injected Entropy provider. `hazmat` is what exposes
+# the deterministic encapsulation that makes that possible.
+ml-kem = { version = "0.3.4", default-features = false, features = ["alloc", "hazmat"] }
+ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc"] }
 md-5 = "0.11.0"
 ripemd = "0.2.0"
 blake3 = "1.8.9"

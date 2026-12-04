@@ -55,6 +55,7 @@ pub(crate) fn install(
     // entropy of its own: keys are built from Entropy bytes the prelude draws,
     // and Ed25519 signing is deterministic.
     crate::curve25519_ops::install(engine, providers.task_spawner())?;
+    crate::pq_ops::install(engine, providers.task_spawner())?;
     // RSA WebCrypto (PKCS1-v1_5 / PSS / OAEP), Entropy-backed for key gen/salt.
     crate::rsa_ops::install(engine, providers.entropy(), providers.task_spawner())?;
     // runtime:process ops: state reads gated on Env, signals on Signals, and

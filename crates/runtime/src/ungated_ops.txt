@@ -181,6 +181,16 @@ port_create
 port_detach
 port_post
 port_recv
+pq_check_public
+pq_decapsulate
+pq_encapsulate
+pq_export_pkcs8
+pq_export_spki
+pq_import_pkcs8
+pq_import_spki
+pq_public
+pq_sign
+pq_verify
 process_arch
 process_args                      # the program's own argv, not host state the flags withhold (Node and Deno alike)
 process_concurrency

@@ -86,6 +86,11 @@
   // JWK calls them OKP ("octet key pair"), which is the name used throughout.
   const OKP_ALGS = new Set(["Ed25519", "X25519"]);
   const RSA_ALGS = new Set(["RSASSA-PKCS1-v1_5", "RSA-PSS", "RSA-OAEP"]);
+  // Post-quantum (D270), per the W3C "Modern Algorithms in WebCrypto" draft.
+  const ML_KEM = new Set(["ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"]);
+  const ML_DSA = new Set(["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]);
+  const KEM_PUBLIC = ["encapsulateKey", "encapsulateBits"];
+  const KEM_PRIVATE = ["decapsulateKey", "decapsulateBits"];
   // The block size, which is an HMAC key's default length (NIST SP 800-224,
   // Table 2; 512 for SHA-1).
   const HASH_BLOCK_BITS = { "SHA-1": 512, "SHA-256": 512, "SHA-384": 1024, "SHA-512": 1024 };
@@ -139,6 +144,8 @@
       private: ["decrypt", "unwrapKey"],
     },
   };
+  for (const name of ML_KEM) KEY_USAGES[name] = { public: KEM_PUBLIC, private: KEM_PRIVATE };
+  for (const name of ML_DSA) KEY_USAGES[name] = { public: ["verify"], private: ["sign"] };
 
   /// The usages `algorithmName` recognises for a key of `keyType`, or `null`
   /// when the algorithm is not one this runtime registers.
@@ -421,6 +428,154 @@
     throw new DOMException(`unsupported export format: ${format}`, "NotSupportedError");
   }
 
+  // ---- ML-KEM / ML-DSA (D270) ---------------------------------------------
+  //
+  // A private key is its seed (64 bytes for ML-KEM, 32 for ML-DSA) and a public
+  // key its encoding. `raw-public` (alias `raw`) and `raw-seed` are those bytes,
+  // `spki`/`pkcs8` the NIST-OID DER with the seed-only private form, `jwk` an
+  // "AKP" key with `pub` (and `priv`, the seed).
+
+  const pqSeedBytes = (name) => (ML_KEM.has(name) ? 64 : 32);
+
+  function pqKeyPair(name, seed, extractable, usages) {
+    const alg = { name };
+    const publicKey = ops.pq_public(name, seed);
+    const [pubOps, privOps] = ML_KEM.has(name) ? [KEM_PUBLIC, KEM_PRIVATE] : [["verify"], ["sign"]];
+    return {
+      privateKey: new CryptoKey("private", extractable, alg, usages.filter((u) => privOps.includes(u)), seed),
+      publicKey: new CryptoKey("public", true, alg, usages.filter((u) => pubOps.includes(u)), publicKey),
+    };
+  }
+
+  function importPqKey(format, keyData, algo, extractable, usages) {
+    const name = algo.name;
+    const alg = { name };
+    if (format === "raw-public" || format === "raw") {
+      const data = toBytes(keyData).slice();
+      ops.pq_check_public(name, data);
+      return new CryptoKey("public", extractable, alg, usages, data);
+    }
+    if (format === "raw-seed") {
+      const seed = toBytes(keyData).slice();
+      if (seed.length !== pqSeedBytes(name)) {
+        throw new DOMException(`a ${name} seed must be ${pqSeedBytes(name) * 8} bits`, "DataError");
+      }
+      return new CryptoKey("private", extractable, alg, usages, seed);
+    }
+    if (format === "spki") {
+      return new CryptoKey("public", extractable, alg, usages, ops.pq_import_spki(name, toBytes(keyData)));
+    }
+    if (format === "pkcs8") {
+      return new CryptoKey("private", extractable, alg, usages, ops.pq_import_pkcs8(name, toBytes(keyData)));
+    }
+    if (format === "jwk") {
+      const jwk = keyData;
+      if (jwk == null || typeof jwk !== "object") throw new DOMException("JWK must be an object", "DataError");
+      if (jwk.kty !== "AKP") throw new DOMException("JWK kty must be AKP", "DataError");
+      if (jwk.alg !== name) throw new DOMException(`JWK alg must be ${name}`, "DataError");
+      const use = ML_KEM.has(name) ? "enc" : "sig";
+      if (usages.length > 0 && jwk.use !== undefined && jwk.use !== use) {
+        throw new DOMException(`JWK use must be ${use}`, "DataError");
+      }
+      if (jwk.key_ops !== undefined) {
+        if (!Array.isArray(jwk.key_ops) || usages.some((u) => !jwk.key_ops.includes(u))) {
+          throw new DOMException("JWK key_ops does not allow the requested usages", "DataError");
+        }
+      }
+      if (jwk.ext === false && extractable) {
+        throw new DOMException("JWK ext is false but an extractable key was requested", "DataError");
+      }
+      if (typeof jwk.pub !== "string") throw new DOMException("JWK is missing pub", "DataError");
+      const pub = b64uToBytes(jwk.pub);
+      if (jwk.priv !== undefined) {
+        const seed = b64uToBytes(jwk.priv);
+        if (seed.length !== pqSeedBytes(name)) throw new DOMException("JWK priv has the wrong length", "DataError");
+        const derived = ops.pq_public(name, seed);
+        if (derived.length !== pub.length || derived.some((b, i) => b !== pub[i])) {
+          throw new DOMException("JWK pub does not match priv", "DataError");
+        }
+        return new CryptoKey("private", extractable, alg, usages, seed);
+      }
+      ops.pq_check_public(name, pub);
+      return new CryptoKey("public", extractable, alg, usages, pub);
+    }
+    throw new DOMException(`unsupported import format: ${format}`, "NotSupportedError");
+  }
+
+  function exportPqKey(format, key) {
+    if (!key.extractable) throw new DOMException("key is not extractable", "InvalidAccessError");
+    const name = key.algorithm.name;
+    const isPrivate = key.type === "private";
+    const onlyPublic = () => {
+      if (isPrivate) throw new DOMException(`${format} export is public-only`, "InvalidAccessError");
+    };
+    const onlyPrivate = () => {
+      if (!isPrivate) throw new DOMException(`${format} export is private-only`, "InvalidAccessError");
+    };
+    if (format === "raw-public" || format === "raw") {
+      onlyPublic();
+      return asArrayBuffer(key[KEY].slice());
+    }
+    if (format === "spki") {
+      onlyPublic();
+      return asArrayBuffer(ops.pq_export_spki(name, key[KEY]));
+    }
+    if (format === "raw-seed") {
+      onlyPrivate();
+      return asArrayBuffer(key[KEY].slice());
+    }
+    if (format === "pkcs8") {
+      onlyPrivate();
+      return asArrayBuffer(ops.pq_export_pkcs8(name, key[KEY]));
+    }
+    if (format === "jwk") {
+      const jwk = {
+        kty: "AKP",
+        alg: name,
+        pub: bytesToB64u(isPrivate ? ops.pq_public(name, key[KEY]) : key[KEY]),
+        key_ops: [...key.usages],
+        ext: key.extractable,
+      };
+      if (isPrivate) jwk.priv = bytesToB64u(key[KEY]);
+      return jwk;
+    }
+    throw new DOMException(`unsupported export format: ${format}`, "NotSupportedError");
+  }
+
+  // ML-DSA's optional context, at most 255 bytes (FIPS 204 §5.2).
+  function mlDsaContext(algo) {
+    const context = algo.context === undefined ? new Uint8Array(0) : toBytes(algo.context);
+    if (context.length > 255) {
+      throw new DOMException("the ML-DSA context must be at most 255 bytes", "OperationError");
+    }
+    return context;
+  }
+
+  // The checks every encapsulate/decapsulate makes before it runs.
+  function kemKey(algorithm, key, usage, type) {
+    const algo = normalizeAlgorithm(algorithm);
+    if (!ML_KEM.has(algo?.name)) {
+      throw new DOMException(`${algo?.name} does not support ${usage}`, "NotSupportedError");
+    }
+    if (!(key instanceof CryptoKey) || key.algorithm.name !== algo.name) {
+      throw new DOMException(`the key is not an ${algo.name} key`, "InvalidAccessError");
+    }
+    if (key.type !== type) throw new DOMException(`${usage} needs a ${type} key`, "InvalidAccessError");
+    requireUsage(key, usage);
+    return algo;
+  }
+
+  async function encapsulate(algorithm, key, usage) {
+    const algo = kemKey(algorithm, key, usage, "public");
+    const [ciphertext, shared] = await ops.pq_encapsulate(algo.name, key[KEY], ops.random_bytes(32));
+    return { ciphertext, shared };
+  }
+
+  async function decapsulate(algorithm, key, ciphertext, usage) {
+    const algo = kemKey(algorithm, key, usage, "private");
+    return await ops.pq_decapsulate(algo.name, key[KEY], toBytes(ciphertext));
+  }
+
   function importEcKey(format, keyData, algo, extractable, usages) {
     const curve = ecCurve(algo);
     const alg = { name: algo.name, namedCurve: curve };
@@ -682,6 +837,10 @@
           publicKey: new CryptoKey("public", true, alg, usages.filter((u) => pubOps.includes(u)), publicKey),
         };
       }
+      if (ML_KEM.has(algo.name) || ML_DSA.has(algo.name)) {
+        // The seed is the key: drawn from the injected entropy, like Ed25519's.
+        return pqKeyPair(algo.name, ops.random_bytes(pqSeedBytes(algo.name)), extractable, usages);
+      }
       if (EC_ALGS.has(algo.name)) {
         const curve = ecCurve(algo);
         const alg = { name: algo.name, namedCurve: curve };
@@ -722,6 +881,11 @@
 
   async function importKeyInner(format, keyData, algorithm, extractable, usages) {
       const algo = normalizeAlgorithm(algorithm, "importKey");
+      if (ML_KEM.has(algo.name) || ML_DSA.has(algo.name)) {
+        return importPqKey(format, keyData, algo, extractable, usages);
+      }
+      // "raw-secret" is the draft's name for a symmetric key's "raw".
+      if (format === "raw-secret") format = "raw";
       if (OKP_ALGS.has(algo.name)) {
         return importOkpKey(format, keyData, algo, extractable, usages);
       }
@@ -772,8 +936,30 @@
   }
 
   Object.assign(subtle, {
+    // Key encapsulation (D270): the sender makes a fresh shared secret and the
+    // ciphertext that carries it; only the private key's holder recovers it.
+    async encapsulateBits(algorithm, encapsulationKey) {
+      const { ciphertext, shared } = await encapsulate(algorithm, encapsulationKey, "encapsulateBits");
+      return { sharedKey: asArrayBuffer(shared), ciphertext: asArrayBuffer(ciphertext) };
+    },
+    async encapsulateKey(algorithm, encapsulationKey, sharedKeyAlgorithm, extractable, usages) {
+      const { ciphertext, shared } = await encapsulate(algorithm, encapsulationKey, "encapsulateKey");
+      const sharedKey = await subtle.importKey("raw-secret", shared, sharedKeyAlgorithm, extractable, usages);
+      return { sharedKey, ciphertext: asArrayBuffer(ciphertext) };
+    },
+    async decapsulateBits(algorithm, decapsulationKey, ciphertext) {
+      return asArrayBuffer(await decapsulate(algorithm, decapsulationKey, ciphertext, "decapsulateBits"));
+    },
+    async decapsulateKey(algorithm, decapsulationKey, ciphertext, sharedKeyAlgorithm, extractable, usages) {
+      const shared = await decapsulate(algorithm, decapsulationKey, ciphertext, "decapsulateKey");
+      return await subtle.importKey("raw-secret", shared, sharedKeyAlgorithm, extractable, usages);
+    },
 
     async exportKey(format, key) {
+      if (ML_KEM.has(key.algorithm.name) || ML_DSA.has(key.algorithm.name)) {
+        return exportPqKey(format, key);
+      }
+      if (format === "raw-secret" && key.type === "secret") format = "raw";
       if (OKP_ALGS.has(key.algorithm.name)) {
         return exportOkpKey(format, key);
       }
@@ -797,6 +983,16 @@
       const algo = normalizeAlgorithm(algorithm, "sign");
       requireOperation(normalizeAlgorithm(algorithm).name, "sign");
       requireUsage(key, "sign");
+      if (ML_DSA.has(algo.name)) {
+        if (key.algorithm.name !== algo.name) {
+          throw new DOMException(`the key is not an ${algo.name} key`, "InvalidAccessError");
+        }
+        // Hedged signing: FIPS 204's default, with `rnd` from the injected
+        // entropy rather than an ambient RNG.
+        return asArrayBuffer(
+          await ops.pq_sign(algo.name, key[KEY], toBytes(data), mlDsaContext(algo), ops.random_bytes(32)),
+        );
+      }
       if (algo.name === "Ed25519") {
         // No hash to choose and no nonce to source: Ed25519 fixes SHA-512 and
         // derives its nonce from the key and message (RFC 8032).
@@ -827,6 +1023,12 @@
       const algo = normalizeAlgorithm(algorithm, "verify");
       requireOperation(normalizeAlgorithm(algorithm).name, "verify");
       requireUsage(key, "verify");
+      if (ML_DSA.has(algo.name)) {
+        if (key.algorithm.name !== algo.name) {
+          throw new DOMException(`the key is not an ${algo.name} key`, "InvalidAccessError");
+        }
+        return await ops.pq_verify(algo.name, key[KEY], toBytes(data), mlDsaContext(algo), toBytes(signature));
+      }
       if (algo.name === "Ed25519") {
         return await ops.subtle_ed25519_verify(key[KEY], toBytes(signature), toBytes(data));
       }

@@ -406,3 +406,104 @@ test("getRandomValues rejects a non-integer view with TypeMismatchError", () => 
   // …and the integer views still work.
   assertEquals(crypto.getRandomValues(new Uint8Array(4)).length, 4);
 });
+
+// ---- Post-quantum: ML-KEM / ML-DSA (D270) ---------------------------------
+
+test("ML-KEM: both sides get the same 256-bit shared key, at every size", async () => {
+  for (const name of ["ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"]) {
+    const kp = await crypto.subtle.generateKey(name, false, ["encapsulateBits", "decapsulateBits"]);
+    assertEquals(kp.publicKey.usages.join(), "encapsulateBits");
+    assertEquals(kp.privateKey.usages.join(), "decapsulateBits");
+    assertEquals(kp.publicKey.extractable, true);
+    const { sharedKey, ciphertext } = await crypto.subtle.encapsulateBits(name, kp.publicKey);
+    assertEquals(sharedKey.byteLength, 32);
+    const recovered = await crypto.subtle.decapsulateBits(name, kp.privateKey, ciphertext);
+    assertEquals(hex(recovered), hex(sharedKey));
+  }
+});
+
+test("ML-KEM: encapsulateKey/decapsulateKey give a usable AES key", async () => {
+  const kp = await crypto.subtle.generateKey("ML-KEM-1024", false, ["encapsulateKey", "decapsulateKey"]);
+  const aes = { name: "AES-GCM", length: 256 };
+  const { sharedKey, ciphertext } = await crypto.subtle.encapsulateKey(
+    "ML-KEM-1024", kp.publicKey, aes, false, ["encrypt"]);
+  const theirs = await crypto.subtle.decapsulateKey(
+    "ML-KEM-1024", kp.privateKey, ciphertext, aes, false, ["decrypt"]);
+  const iv = new Uint8Array(12);
+  const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, sharedKey, new TextEncoder().encode("pq"));
+  const opened = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, theirs, sealed);
+  assertEquals(new TextDecoder().decode(opened), "pq");
+  // A shared key with no usage is a malformed call.
+  await assertRejects(
+    () => crypto.subtle.encapsulateKey("ML-KEM-1024", kp.publicKey, aes, false, []), "SyntaxError");
+});
+
+test("ML-KEM: the wrong key or usage is an InvalidAccessError", async () => {
+  const kp = await crypto.subtle.generateKey("ML-KEM-768", false, ["encapsulateBits", "decapsulateBits"]);
+  await assertRejects(() => crypto.subtle.encapsulateBits("ML-KEM-512", kp.publicKey), "InvalidAccessError");
+  await assertRejects(() => crypto.subtle.encapsulateBits("ML-KEM-768", kp.privateKey), "InvalidAccessError");
+  await assertRejects(
+    () => crypto.subtle.decapsulateBits("ML-KEM-768", kp.privateKey, new Uint8Array(3)), "OperationError");
+  const bitsOnly = await crypto.subtle.generateKey("ML-KEM-768", false, ["encapsulateBits", "decapsulateBits"]);
+  await assertRejects(
+    () => crypto.subtle.encapsulateKey("ML-KEM-768", bitsOnly.publicKey, "HMAC", false, ["sign"]),
+    "InvalidAccessError");
+});
+
+test("ML-KEM: every format round-trips and keeps decapsulating", async () => {
+  const name = "ML-KEM-768";
+  const kp = await crypto.subtle.generateKey(name, true, ["encapsulateBits", "decapsulateBits"]);
+  const seed = await crypto.subtle.exportKey("raw-seed", kp.privateKey);
+  assertEquals(seed.byteLength, 64);
+  const raw = await crypto.subtle.exportKey("raw-public", kp.publicKey);
+  assertEquals(raw.byteLength, 1184);
+  const spki = await crypto.subtle.exportKey("spki", kp.publicKey);
+  const pkcs8 = await crypto.subtle.exportKey("pkcs8", kp.privateKey);
+  const jwk = await crypto.subtle.exportKey("jwk", kp.privateKey);
+  assertEquals(jwk.kty, "AKP");
+  assertEquals(jwk.alg, name);
+  for (const [format, data, usage] of [
+    ["raw-public", raw, "encapsulateBits"], ["spki", spki, "encapsulateBits"],
+    ["raw-seed", seed, "decapsulateBits"], ["pkcs8", pkcs8, "decapsulateBits"],
+    ["jwk", jwk, "decapsulateBits"],
+  ]) {
+    const key = await crypto.subtle.importKey(format, data, name, true, [usage]);
+    if (key.type === "public") {
+      assertEquals(hex(await crypto.subtle.exportKey("raw-public", key)), hex(raw));
+    } else {
+      assertEquals(hex(await crypto.subtle.exportKey("raw-seed", key)), hex(seed));
+    }
+  }
+  await assertRejects(() => crypto.subtle.importKey("raw-seed", new Uint8Array(32), name, true, ["decapsulateBits"]), "DataError");
+  await assertRejects(() => crypto.subtle.importKey("spki", spki, "ML-KEM-512", true, ["encapsulateBits"]), "DataError");
+  await assertRejects(() => crypto.subtle.exportKey("spki", kp.privateKey), "InvalidAccessError");
+  await assertRejects(() => crypto.subtle.importKey("raw-private", seed, name, true, ["decapsulateBits"]), "NotSupportedError");
+});
+
+test("ML-DSA: signs and verifies, bound to its context", async () => {
+  const enc = new TextEncoder();
+  for (const name of ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]) {
+    const kp = await crypto.subtle.generateKey(name, true, ["sign", "verify"]);
+    const msg = enc.encode("release 1.0");
+    const sig = await crypto.subtle.sign(name, kp.privateKey, msg);
+    assertEquals(await crypto.subtle.verify(name, kp.publicKey, sig, msg), true);
+    assertEquals(await crypto.subtle.verify(name, kp.publicKey, sig, enc.encode("release 1.1")), false);
+    const context = enc.encode("firmware");
+    const bound = await crypto.subtle.sign({ name, context }, kp.privateKey, msg);
+    assertEquals(await crypto.subtle.verify({ name, context }, kp.publicKey, bound, msg), true);
+    assertEquals(await crypto.subtle.verify(name, kp.publicKey, bound, msg), false);
+  }
+  const kp = await crypto.subtle.generateKey("ML-DSA-87", true, ["sign", "verify"]);
+  await assertRejects(
+    () => crypto.subtle.sign({ name: "ML-DSA-87", context: new Uint8Array(256) }, kp.privateKey, new Uint8Array(1)),
+    "OperationError");
+  // A seed and its pkcs8 are the same key: a signature from one verifies under
+  // the public key exported from the other.
+  const pkcs8 = await crypto.subtle.exportKey("pkcs8", kp.privateKey);
+  const again = await crypto.subtle.importKey("pkcs8", pkcs8, "ML-DSA-87", false, ["sign"]);
+  const sig = await crypto.subtle.sign("ML-DSA-87", again, new Uint8Array([1]));
+  const spki = await crypto.subtle.exportKey("spki", kp.publicKey);
+  const pub = await crypto.subtle.importKey("spki", spki, "ML-DSA-87", false, ["verify"]);
+  assertEquals(await crypto.subtle.verify("ML-DSA-87", pub, sig, new Uint8Array([1])), true);
+  await assertRejects(() => crypto.subtle.generateKey("ML-DSA-65", true, ["encrypt"]), "SyntaxError");
+});

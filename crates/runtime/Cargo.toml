@@ -42,6 +42,8 @@ p521.workspace = true
 rsa.workspace = true
 # runtime:hashing (DECISIONS.md D57).
 sha3.workspace = true
+ml-kem.workspace = true
+ml-dsa.workspace = true
 md-5.workspace = true
 ripemd.workspace = true
 blake3.workspace = true

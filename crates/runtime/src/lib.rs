@@ -58,6 +58,7 @@ pub mod otlp;
 mod pdf_ops;
 mod pg_ops;
 mod postgres;
+mod pq_ops;
 mod prelude;
 mod process_ops;
 mod rsa_ops;
