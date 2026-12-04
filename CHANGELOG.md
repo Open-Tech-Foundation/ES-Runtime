@@ -13,6 +13,12 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Changed
 
+- **An in-memory archive read stays within `--max-heap` (D268).** Entry bytes
+  live outside the JS heap, so `entry.bytes()` could hold up to the 1 GiB
+  `maxBytes` default whatever heap budget was set. Without an explicit
+  `maxBytes`, `bytes()`, `text()` and `files()` now stop at the smaller of
+  1 GiB and the agent's heap ceiling; extraction and streams keep 1 GiB.
+
 - **The docs state how to name a secret so it is masked (D264).** The
   reference said keys "containing" `CREDENTIAL` or `AUTH` were masked;
   `DBAUTH` and `XCREDENTIAL` never were. It now gives the rule masking has

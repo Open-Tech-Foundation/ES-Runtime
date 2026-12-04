@@ -74,6 +74,9 @@ impl Compression {
 pub(crate) struct Limits {
     pub max_entries: usize,
     pub max_bytes: u64,
+    /// Whether the caller set `maxBytes` — an explicit value is never lowered
+    /// by [`Limits::in_memory`].
+    pub bytes_set: bool,
 }
 
 impl Default for Limits {
@@ -81,6 +84,25 @@ impl Default for Limits {
         Limits {
             max_entries: DEFAULT_MAX_ENTRIES,
             max_bytes: DEFAULT_MAX_BYTES,
+            bytes_set: false,
+        }
+    }
+}
+
+impl Limits {
+    /// The bounds for a read whose result is held in memory (D268).
+    ///
+    /// Entry bytes live outside the JS heap, so `--max-heap` does not bound
+    /// them. Unless the caller chose `maxBytes`, such a read is capped at the
+    /// agent's heap ceiling as well — a budget the operator set holds.
+    /// Extraction and streaming hold no archive in memory and keep the default.
+    pub(crate) fn in_memory(self, ceiling: u64) -> Limits {
+        if self.bytes_set {
+            return self;
+        }
+        Limits {
+            max_bytes: self.max_bytes.min(ceiling),
+            ..self
         }
     }
 }
@@ -1976,6 +1998,20 @@ mod tests {
     }
 
     #[test]
+    fn an_in_memory_read_is_capped_at_the_heap_unless_max_bytes_was_set() {
+        let default = Limits::default();
+        assert_eq!(default.in_memory(256 << 20).max_bytes, 256 << 20);
+        // A ceiling above the default leaves the default alone.
+        assert_eq!(default.in_memory(u64::MAX).max_bytes, DEFAULT_MAX_BYTES);
+        let chosen = Limits {
+            max_bytes: 2 << 30,
+            bytes_set: true,
+            ..Limits::default()
+        };
+        assert_eq!(chosen.in_memory(256 << 20).max_bytes, 2 << 30);
+    }
+
+    #[test]
     fn tar_round_trip_is_deterministic() {
         let first = build(sample(), Format::Tar, Compression::None, &Limits::default()).unwrap();
         let second = build(sample(), Format::Tar, Compression::None, &Limits::default()).unwrap();
@@ -2050,6 +2086,7 @@ mod tests {
         let limits = Limits {
             max_entries: 2,
             max_bytes: 1_000,
+            bytes_set: true,
         };
         assert!(matches!(list(&bytes, &limits), Err(Error::TooLarge(_))));
 
@@ -2071,6 +2108,7 @@ mod tests {
         let limits = Limits {
             max_entries: 2,
             max_bytes: 1_000,
+            bytes_set: true,
         };
         assert!(matches!(
             build(sample(), Format::Tar, Compression::None, &limits),
@@ -2543,6 +2581,7 @@ mod tests {
         let limits = Limits {
             max_entries: 10,
             max_bytes: 1_024,
+            bytes_set: true,
         };
         for result in every_gzip_pass(gzip(&tar), limits) {
             assert!(matches!(result, Err(Error::TooLarge(_))), "{result:?}");

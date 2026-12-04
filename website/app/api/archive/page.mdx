@@ -56,7 +56,7 @@ contents. This reads the whole input file into memory.
 | `compress` | `"none"` | `"gzip"` for tar, `"deflate"` for zip, or `"none"`. A combination the format cannot carry is a `TypeError`. |
 | `level` | `6` | Compression level with `"gzip"` or `"deflate"`: `1` is fastest, `9` smallest. Outside 1–9 is a `RangeError`; with `compress: "none"` it is a `TypeError`. |
 | `maxEntries` | `100000` | Entry-count cap, on build and read. For zip the count is read from the end record before the central directory is parsed. Over it is `RangeError` with `ERR_ARCHIVE_TOO_LARGE`. |
-| `maxBytes` | `1073741824` (1 GiB) | Cap on uncompressed bytes, on build and read, checked against declared sizes before allocation and against bytes actually decompressed. Over it is `RangeError` with `ERR_ARCHIVE_TOO_LARGE`. |
+| `maxBytes` | `1073741824` (1 GiB) | Cap on uncompressed bytes, on build and read, checked against declared sizes before allocation and against bytes actually decompressed. Unset, a read held in memory (`bytes()`, `text()`, `files()`) is also capped at the agent's heap ceiling (`--max-heap`, a worker's `memory`); extraction and streams are not. Over it is `RangeError` with `ERR_ARCHIVE_TOO_LARGE`. |
 
 Builds are deterministic: entries are sorted by path, ownership is `0:0`,
 modes are `0644` for files and `0755` for directories, and the timestamp is

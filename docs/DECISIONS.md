@@ -5357,3 +5357,13 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 
 **Rejected:** setup keyed by arbitrary globs — a second way to say which files get the DOM, which `test.dom` already says; it would drift from it.
 
+
+### D268 — An in-memory archive read is capped at the heap ceiling · *Accepted (2026-12-04)*
+
+**Context:** from the external security review. `runtime:archive` caps uncompressed bytes at `maxBytes`, 1 GiB by default. Entry bytes are host memory, outside the JS heap, so under `--max-heap 256` (or a worker's `memory`) one `entry.bytes()` could still hold 1 GiB: the budget the operator set did not hold.
+
+**Decision (maintainer, 2026-12-04):** a read whose result is held in memory (`bytes()`, `text()`, `files()`), when the caller set no `maxBytes`, is capped at the smaller of 1 GiB and the agent's heap ceiling. An explicit `maxBytes` is never lowered. Extraction and streams hold no archive in memory and keep 1 GiB.
+
+**Compared:** Python's `zipfile`, Go's `archive/zip` and JSZip set no default limit at all; this keeps a default and makes it respect the operator's budget.
+
+**Rejected:** lowering the default for everyone (to 256 MiB, say) — it breaks large archives for programs that set no budget, and still does not honour a smaller one. Counting entry bytes against the V8 heap — V8 does not account external memory against its ceiling.

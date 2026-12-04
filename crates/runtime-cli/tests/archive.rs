@@ -767,3 +767,44 @@ for (const options of [{ compress: "gzip", level: 0 }, { compress: "gzip", level
         ["RangeError", "RangeError", "TypeError", "TypeError"]
     );
 }
+
+/// Under `--max-heap`, an in-memory read without `maxBytes` stops at the heap
+/// ceiling (D268): entry bytes live outside the JS heap, so nothing else would
+/// bound them. An explicit `maxBytes` wins, and extraction — which holds no
+/// archive in memory — keeps the 1 GiB default.
+#[test]
+fn an_in_memory_read_is_capped_at_max_heap() {
+    let source = r#"
+import { Archive } from "runtime:archive";
+
+const big = new Uint8Array(96 << 20);
+const packed = await new Archive({ "big.bin": big }, { format: "tar", compress: "gzip" }).bytes();
+
+const [entry] = await new Archive(packed).entries();
+try {
+  await entry.bytes();
+  console.log("read");
+} catch (error) {
+  console.log(error.code);
+}
+
+const [chosen] = await new Archive(packed, { maxBytes: 128 << 20 }).entries();
+eq((await chosen.bytes()).byteLength, 96 << 20, "explicit maxBytes");
+
+const written = await new Archive(packed).extract("archive_heap_out");
+eq(written.files, 1, "extract keeps the default");
+console.log("ok");
+"#;
+    let _ = std::fs::remove_dir_all(temp("archive_heap_out"));
+    assert_eq!(
+        run(
+            "archive_heap.mjs",
+            source,
+            &["--deny-all", "--allow-write", "--max-heap=48"]
+        )
+        .lines()
+        .collect::<Vec<_>>(),
+        ["ERR_ARCHIVE_TOO_LARGE", "ok"]
+    );
+    let _ = std::fs::remove_dir_all(temp("archive_heap_out"));
+}

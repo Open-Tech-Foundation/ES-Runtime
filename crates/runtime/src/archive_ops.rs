@@ -86,6 +86,12 @@ pub(crate) fn install(
     let next_archive = Rc::new(RefCell::new(0_u64));
     let next_stream = Rc::new(RefCell::new(0_u64));
     let next_meta = Rc::new(RefCell::new(0_u64));
+    // This agent's heap ceiling: an in-memory read's default byte cap (D268).
+    let (_, heap_limit, _) = engine.heap_bytes();
+    let memory_ceiling = match heap_limit {
+        0 => archive::DEFAULT_MAX_BYTES,
+        limit => limit as u64,
+    };
 
     engine.register_op(OpDecl::sync("archive_build", |mut args| {
         let entries = parse_entries(args.get_mut(0))?;
@@ -199,7 +205,12 @@ pub(crate) fn install(
             let id = number_arg(&args, 0, "handle")?;
             let selection = selection_arg(&args, 1)?;
             let handle = lookup(&reg, id)?;
-            Ok((handle.source, handle.format, handle.limits, selection))
+            Ok((
+                handle.source,
+                handle.format,
+                handle.limits.in_memory(memory_ceiling),
+                selection,
+            ))
         })(
         );
         let spawner = s.clone();
@@ -784,6 +795,7 @@ fn parse_limits(value: Option<&Value>) -> std::result::Result<Limits, OpError> {
             }
             "maxBytes" => {
                 limits.max_bytes = number_value(value, "maxBytes")?;
+                limits.bytes_set = true;
             }
             _ => {}
         }
