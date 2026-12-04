@@ -48,7 +48,8 @@ namespace) is unstable and may change between minor releases until the API freez
   hyper 1.13.0, hyper-util 0.1.21, tokio-rustls 0.26.6, webpki-roots 1.0.12,
   turso_core 0.8.4, serde 1.0.229, serde_json 1.0.154, bytes 1.12.2,
   async-compression 0.4.54, sha2 0.11.3, blake3 1.8.9, globset 0.4.22,
-  ignore 0.4.35 and other patch releases. `zip` stays at 9.0.5 and
+  ignore 0.4.35, pin-project-lite 0.2.19 (0.2.17 was yanked) and other patch
+  releases. `zip` stays at 9.0.5 and
   `encoding_rs` at 0.8.35: their newer releases add crates to the build.
 
 - **A worker's `memory` holds its `ArrayBuffer`s too (D261).** V8's heap
