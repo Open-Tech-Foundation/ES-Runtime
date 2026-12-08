@@ -224,6 +224,17 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **A rolled-back `state.transaction` no longer leaves its writes resident
+  (F29).** `get` read the value the failed transaction had set, and since that
+  write was no longer pending it was never written again, so the process and a
+  restart disagreed. The resident keys are now put back as the rollback left
+  the database, sharded or not. A transaction that threw while a `set` it had
+  not awaited was still being written no longer panics the database engine:
+  the write finishes, then is rolled back with the rest.
+
+- **A nested `state.transaction` is a `TypeError` instead of a hang (F30).**
+  It waited on the transaction it was inside, for ever.
+
 - **A `Command` timeout or abort settles even when the child ignores
   `SIGTERM` (D275, F27).** The child is sent `killSignal` and, if it is still
   running 2 s later, `SIGKILL`; `maxBuffer` stops a child the same way. Before,

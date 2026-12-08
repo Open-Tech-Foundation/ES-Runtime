@@ -5504,3 +5504,13 @@ The site's WASI reference keeps its promises — preopens isolated from each oth
 - **`SIGKILL` at once** (Python's `subprocess.run`): takes away a child's chance to clean up, which is why `killSignal` exists.
 - **A grace option:** one more knob for a value nobody has asked to tune; 2 s is long enough for a clean shutdown of a command-line tool and short enough not to look like a hang. A program that wants longer sends its own signals with `spawn()` and `kill()`.
 - **Clamping a large `timeout`,** as Node does with a warning: a silent change to what the caller asked for.
+
+### D276 — `state.transaction` does not nest · *Accepted (2026-12-09)* · *amends D81*
+
+**Context:** reviews F29 and F30 (0.50.0). A rolled-back transaction left its key writes resident (fixed as a bug: the cache is journalled per transaction and put back). A nested `transaction` waited on the one it was inside, for ever.
+
+**Decision:** a durable worker runs one call at a time, so a `transaction()` while one is open is the same call's — nested, or a second started before the first ended. It rejects with a `TypeError` at once.
+
+**Rejected:**
+- **Joining the open transaction:** the inner call's "rolls back when it throws" would then depend on whether the outer one catches; a caller reading the inner call alone could not tell what it does.
+- **Savepoints,** as `runtime:db` nests: without an async context the runtime cannot tell a nested call from two started together in the same call, and two interleaved savepoints are not a nesting.

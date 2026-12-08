@@ -197,7 +197,9 @@ comparisons.
 </Callout>
 
 `state.transaction(fn)` covers both halves: it commits when `fn` returns and
-rolls back when it throws. **Schema changes apply on the first wake after a
+rolls back when it throws, and after a rollback `get` reads what it read before.
+Transactions do not nest: one started while another is open is a `TypeError`,
+since the open one already covers the work. **Schema changes apply on the first wake after a
 deploy** — a newly declared field gets its column *and is filled in from the
 documents already there*. Nothing is ever dropped.
 

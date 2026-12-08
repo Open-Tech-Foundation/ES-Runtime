@@ -562,6 +562,9 @@ function handled(promise) {
  * behind the call that changed it, and never handed to a caller before it is on
  * disk (see the gate in `LiveWorker.call`).
  */
+const NESTED_TRANSACTION =
+  "state.transaction() inside an open transaction: the open one already covers this work — run it directly";
+
 class State {
   #db;
   #values = new Map(); // key -> { value, bytes }
@@ -588,6 +591,10 @@ class State {
   #txChain = { tail: Promise.resolve() };
   #tx = false;
   #txWrites = []; // the writes the open transaction has started, awaited or not
+  // While a transaction is open: each key it changed, mapped to what the cache
+  // held before (`undefined` for absent), so a rollback can put the cache back
+  // as the database will be (F29).
+  #undo = null;
 
   constructor(db, { rows, alarm, attempt, index, collections, remote = false }) {
     this.#db = db;
@@ -673,6 +680,7 @@ class State {
     this.#open();
     const k = this.#key(key);
     const held = this.#values.get(k);
+    this.#journal(k);
     if (held) this.#bytes -= held.bytes;
     this.#values.delete(k);
     this.#dirty.add(k);
@@ -684,6 +692,7 @@ class State {
     for (const key of keys) {
       const k = this.#key(key);
       const held = this.#values.get(k);
+      this.#journal(k);
       if (held) this.#bytes -= held.bytes;
       this.#values.delete(k);
       this.#dirty.add(k);
@@ -731,12 +740,14 @@ class State {
     this.#open();
     for (const [key, bytes] of puts) {
       const held = this.#values.get(key);
+      this.#journal(key);
       this.#bytes = this.#bytes - (held?.bytes ?? 0) + bytes.byteLength;
       this.#values.set(key, { value: undefined, bytes: bytes.byteLength, encoded: bytes });
       this.#dirty.add(key);
     }
     for (const key of dels) {
       const held = this.#values.get(key);
+      this.#journal(key);
       if (held) this.#bytes -= held.bytes;
       this.#values.delete(key);
       this.#dirty.add(key);
@@ -864,12 +875,29 @@ class State {
    */
   transaction(work) {
     this.#open();
+    // A worker runs one call at a time, so a transaction already open is this
+    // call's own: a nested one, or two started together. Either waited on
+    // itself for ever (F30). The open one already covers the work.
+    if (this.#tx) return Promise.reject(new TypeError(NESTED_TRANSACTION));
     return this.run(async () => {
       this.#tx = true;
       this.#txWrites = [];
+      this.#undo = new Map();
+      const bytes = this.#bytes;
+      const dirty = new Set(this.#dirty);
+      let committed = false;
       try {
-        return await this.#db.transaction(async () => {
-          const value = await work();
+        const result = await this.#db.transaction(async () => {
+          let value;
+          try {
+            value = await work();
+          } catch (e) {
+            // The writes `work` started without awaiting are still statements
+            // on this connection; a ROLLBACK under them panicked the engine.
+            // They are let finish, then undone with the rest.
+            await Promise.allSettled(this.#txWrites);
+            throw e;
+          }
           // Anything `set` left behind goes in before the commit, so a
           // transaction really does cover both halves of this worker's storage.
           await this.#flushWithin();
@@ -881,9 +909,23 @@ class State {
           await Promise.all(this.#txWrites);
           return value;
         });
+        committed = true;
+        return result;
       } finally {
+        if (!committed) {
+          // Rolled back: the cache goes back to what the database now holds.
+          // The keys dirty at the start were written into the transaction and
+          // rolled back with it, so they are dirty again.
+          for (const [key, held] of this.#undo) {
+            if (held === undefined) this.#values.delete(key);
+            else this.#values.set(key, held);
+          }
+          this.#bytes = bytes;
+          this.#dirty = dirty;
+        }
         this.#tx = false;
         this.#txWrites = [];
+        this.#undo = null;
       }
     });
   }
@@ -976,6 +1018,11 @@ class State {
     );
   }
 
+  // Notes `key`'s cached entry the first time an open transaction changes it.
+  #journal(key) {
+    if (this.#undo !== null && !this.#undo.has(key)) this.#undo.set(key, this.#values.get(key));
+  }
+
   #write(key, value) {
     const bytes = encode(value, `state.set(${JSON.stringify(key)})`, config.valueLimit);
     const held = this.#values.get(key);
@@ -997,6 +1044,7 @@ class State {
           "limit — state this size belongs in a database of its own",
       );
     }
+    this.#journal(key);
     this.#bytes = next;
     this.#values.set(key, { value, bytes: bytes.byteLength, encoded: bytes });
     this.#dirty.add(key);
@@ -3191,6 +3239,8 @@ class ShardState {
   #collections;
   #opened = new Map();
   #closed = false;
+  #tx = false;
+  #undo = null; // as `State`'s: what a rollback puts back in the cache
 
   constructor(key, { entries, alarm, collections }) {
     this.#key = key;
@@ -3344,19 +3394,48 @@ class ShardState {
    */
   async transaction(work) {
     this.#open();
-    await this.sync();
-    await this.#link("tx-begin", {});
-    let value;
+    if (this.#tx) throw new TypeError(NESTED_TRANSACTION);
+    this.#tx = true;
     try {
-      value = await work();
       await this.sync();
-    } catch (e) {
-      await this.sync().catch(() => {});
-      await this.#link("tx-end", { ok: false, error: describeError(e) }).catch(() => {});
-      throw e;
+      await this.#link("tx-begin", {});
+      this.#undo = new Map();
+      const bytes = this.#bytes;
+      let value;
+      try {
+        value = await work();
+        await this.sync();
+      } catch (e) {
+        await this.sync().catch(() => {});
+        await this.#link("tx-end", { ok: false, error: describeError(e) }).catch(() => {});
+        this.#rollBack(bytes);
+        throw e;
+      }
+      try {
+        await this.#link("tx-end", { ok: true });
+      } catch (e) {
+        this.#rollBack(bytes);
+        throw e;
+      }
+      return value;
+    } finally {
+      this.#tx = false;
+      this.#undo = null;
     }
-    await this.#link("tx-end", { ok: true });
-    return value;
+  }
+
+  // The host rolled the transaction back: every write it carried is gone, so
+  // the cache goes back to what it held before (F29).
+  #rollBack(bytes) {
+    for (const [key, held] of this.#undo) {
+      if (held === undefined) this.#values.delete(key);
+      else this.#values.set(key, held);
+    }
+    this.#bytes = bytes;
+  }
+
+  #journal(key) {
+    if (this.#undo !== null && !this.#undo.has(key)) this.#undo.set(key, this.#values.get(key));
   }
 
   set alarmHandler(present) {
@@ -3398,6 +3477,7 @@ class ShardState {
           "limit — state this size belongs in a database of its own",
       );
     }
+    this.#journal(key);
     this.#bytes = next;
     this.#values.set(key, { value, decoded: true, bytes: bytes.byteLength, encoded: bytes });
     this.#puts.set(key, bytes);
@@ -3406,6 +3486,7 @@ class ShardState {
 
   #remove(key) {
     const held = this.#values.get(key);
+    this.#journal(key);
     if (held) this.#bytes -= held.bytes;
     this.#values.delete(key);
     this.#puts.delete(key);

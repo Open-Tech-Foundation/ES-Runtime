@@ -185,7 +185,12 @@ declare module "runtime:workers" {
     readonly alarm: DurableAlarm;
     /** A collection the class declared in `static schema`. */
     collection<T = Record<string, unknown>>(name: string): DurableCollection<T>;
-    /** Runs `work` in one transaction over the keys and the collections alike. */
+    /**
+     * Runs `work` in one transaction over the keys and the collections alike:
+     * committed when it returns, rolled back — the resident keys included —
+     * when it throws. Calling it while a transaction is open rejects with a
+     * `TypeError`.
+     */
     transaction<T>(work: () => T | Promise<T>): Promise<T>;
   }
 

@@ -958,10 +958,9 @@ fn a_transaction_covers_the_keys_and_the_collections_together() {
         await shutdown();
     "#,
     );
-    // The rolled-back key is gone from the file; what is resident is the write
-    // that was made, which is why this is checked after a fresh materialization
-    // below rather than only here.
-    assert_eq!(ok(&out).trim(), "committed no\n1 true false");
+    // The rolled-back key is gone from the file and from what is resident
+    // (F29): the cache is put back as the rollback left the database.
+    assert_eq!(ok(&out).trim(), "committed no\n1 true true");
 }
 
 /// A `set` inside a transaction that the body does not await is still part of
@@ -1619,7 +1618,15 @@ const SHARDED: &str = r#"
             throw new RangeError("undone");
           });
         } catch (e) {
-          return `${e.name}:${e.message}`;
+          return `${e.name}:${e.message}:${this.state.has("goneKey")}`;
+        }
+      }
+      async nested() {
+        try {
+          await this.state.transaction(() => this.state.transaction(async () => {}));
+          return "joined";
+        } catch (e) {
+          return e.name;
         }
       }
       async committed() {
@@ -1737,10 +1744,14 @@ fn collections_and_transactions_work_from_a_shard() {
         r#"const c = Cart.get("c");
            console.log(await c.lines());
            console.log(await c.rollback());
+           console.log(await c.nested());
            await c.committed();
            await shutdown();"#,
     );
-    assert_eq!(ok(&out).trim(), "a9,c3 3\nRangeError:undone");
+    assert_eq!(
+        ok(&out).trim(),
+        "a9,c3 3\nRangeError:undone:false\nTypeError"
+    );
 
     // Read back unsharded, from the file: the rolled-back key and document are
     // not there, the committed ones are.
@@ -2374,4 +2385,83 @@ fn state_refuses_a_shared_array_buffer() {
         ok(&out).trim(),
         r#"TypeError: state.set("mem") cannot be stored — it holds a SharedArrayBuffer"#
     );
+}
+
+/// A rolled-back transaction puts the resident state back as the database has
+/// it (F29): a key it set reads its old value, a key it deleted is back, a key
+/// it created is gone, a write made before it is still written — and a later
+/// process reads the same. A nested transaction is a `TypeError`, not a wait
+/// on itself (F30).
+#[test]
+fn a_rolled_back_transaction_leaves_nothing_resident_and_nesting_is_refused() {
+    let base = dir("transaction-rollback-cache");
+    std::fs::write(
+        base.join("w.mjs"),
+        r#"
+        import { DurableWorker } from "runtime:workers";
+        export class W extends DurableWorker {
+          async seed() {
+            await this.state.setMany({ x: "old", kept: "here" });
+          }
+          async fail() {
+            this.state.set("before", "written"); // dirty when the transaction opens
+            try {
+              await this.state.transaction(async () => {
+                this.state.set("x", "new");
+                this.state.set("fresh", 1);
+                this.state.delete("kept");
+                throw new Error("boom");
+              });
+            } catch (e) {
+              return e.message;
+            }
+          }
+          async nested() {
+            const started = Date.now();
+            try {
+              await this.state.transaction(async () => {
+                this.state.set("outer", 1);
+                await this.state.transaction(async () => this.state.set("inner", 1));
+              });
+              return "joined";
+            } catch (e) {
+              return `${e.name} ${Date.now() - started < 1000} ${this.state.has("outer")}`;
+            }
+          }
+          async read() {
+            return JSON.stringify([
+              this.state.get("x"), this.state.get("kept"), this.state.has("fresh"),
+              this.state.get("before"), this.state.size, this.state.bytes > 0,
+            ]);
+          }
+        }
+    "#,
+    )
+    .expect("write class");
+    let first = run_in(
+        &base,
+        "first.mjs",
+        r#"import { W } from "./w.mjs";
+           import { shutdown } from "runtime:workers";
+           const w = W.get("a");
+           await w.seed();
+           console.log(await w.fail());
+           console.log(await w.read());
+           console.log(await w.nested());
+           await shutdown();"#,
+        &[],
+    );
+    let expected = r#"["old","here",false,"written",3,true]"#;
+    assert_eq!(
+        ok(&first).trim(),
+        format!("boom\n{expected}\nTypeError true false")
+    );
+    let again = run_in(
+        &base,
+        "again.mjs",
+        r#"import { W } from "./w.mjs";
+           console.log(await W.get("a").read());"#,
+        &[],
+    );
+    assert_eq!(ok(&again).trim(), expected);
 }
