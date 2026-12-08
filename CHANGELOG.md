@@ -95,6 +95,13 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **One escape test table for every filesystem door (D272).** `..`, absolute
+  paths, links out (final and on the way) and hostile temp prefixes now run
+  against `runtime:fs`, a `Tree`, the synchronous door at the root and beneath a
+  directory (WASI's preopens), the embedded database and the module loader,
+  in one test module. A door added later joins that table instead of
+  carrying its own copy.
+
 - **A message owns its `SharedArrayBuffer`s (D269).** Shared memory posted to
   a worker that ended before reading it stayed allocated until the process
   exited, and the sequential id naming it let a hand-built message take

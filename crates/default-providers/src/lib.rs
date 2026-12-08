@@ -32,6 +32,8 @@ mod datagram;
 mod dns;
 mod driver;
 mod entropy;
+#[cfg(all(test, unix))]
+mod escape_corpus;
 mod esm_resolve;
 mod h1_conn;
 mod h2_conn;
