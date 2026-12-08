@@ -160,6 +160,13 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **A module is read from where it was resolved (D272).** Resolution
+  confined a module to the project root and its linked packages, then the
+  loader read it again by path. A directory replaced with a link between the
+  two made `import` (and a worker's entry module) load source from outside
+  the root. The read now goes through the jail's descriptor walk and is
+  refused with `ERR_JAIL_ESCAPE`.
+
 - **A temp-name prefix cannot leave its directory (D272).** `makeTempFile`
   and `makeTempDir` passed `prefix` to the directory they create in
   unchecked, so `{ prefix: "../x-" }` or an absolute prefix created an empty

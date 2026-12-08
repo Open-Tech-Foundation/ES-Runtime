@@ -564,6 +564,33 @@ fn escape(roots: &[PathBuf]) -> Refusal {
     }
 }
 
+/// Reads a whole file confined to `roots`, through the descriptor walk
+/// (DECISIONS D272).
+///
+/// For a door that reads under roots of its own rather than under the jail's
+/// grants: module loading reads beneath the project root and the packages it
+/// links (D234), and is governed by the import policy, not by `--allow-read`
+/// (D21/D40). Resolution decided which file; this reads *that* file. The path
+/// is confined again, the directory it resolved in is pinned by descriptor,
+/// and the final name is opened without following a link — so a directory
+/// replaced with a link after resolution, or during this call, is refused
+/// rather than read through. `shown` is what an error names (D141).
+pub(crate) fn read_confined(
+    p: &Path,
+    roots: &[PathBuf],
+    shown: &str,
+) -> Result<Vec<u8>, ProviderError> {
+    use std::io::Read;
+    let real = confine(p, roots).map_err(|refused| refused.named(shown))?;
+    let anchored = anchor::anchor(&real, roots, shown)?;
+    let mut bytes = Vec::new();
+    anchored
+        .open()?
+        .read_to_end(&mut bytes)
+        .map_err(|e| anchor::failed(shown, e))?;
+    Ok(bytes)
+}
+
 pub(crate) fn confine(abs: &Path, roots: &[PathBuf]) -> Result<PathBuf, Refusal> {
     let mut existing = abs.to_path_buf();
     let mut tail: Vec<OsString> = Vec::new();
