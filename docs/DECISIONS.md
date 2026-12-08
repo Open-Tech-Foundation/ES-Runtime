@@ -5472,3 +5472,21 @@ The site's WASI reference keeps its promises — preopens isolated from each oth
 - **Only a turn that has run an interval is interrupted,** as the pool's CPU watchdog interrupts only a turn past its budget. A shorter turn is held when it ends; an agent between turns is not watched; with none running, the watchdog parks. An agent marks itself running at a tick's start and at every way into its code outside one (module evaluation, `eval`, a dynamic import's linking), and the watchdog is woken only if it is parked. Twenty workers ticking constantly cost about 1% of a core more with ceilings than without, inside run-to-run noise.
 - **The statistics are read only when needed:** buffers plus the whole counter inside the ceiling means inside it, so the common end of a turn is one counter read.
 - **Found on the way, not changed here:** an idle worker with a message handler ticks about once a millisecond (`ASYNC_FALLBACK_MS` in the driver), about 1% of a core each; 20 idle workers used ~1.5 s of CPU in 10 s. Its own entry.
+
+### D274 — Database connections require TLS unless told otherwise · *Accepted (2026-12-09)* · *amends D199 (MySQL default)*
+
+**Context:** review F24 (0.50.0). PostgreSQL's and MySQL's default `sslmode` was `prefer`, libpq's default: ask for TLS and, when a server answers `N` (PostgreSQL) or offers no `SSL` capability (MySQL), go on in plaintext. A fake server that declined TLS received the password in the clear — PostgreSQL's cleartext and MD5 methods send it, and every method sends the session. Supplying `sslRootCert` did not change that, which reads as "verify the server" and was still downgradable. Anyone between the client and the server can decline on the server's behalf, so `prefer` protects against nobody who is actually there.
+
+**Decision (maintainer, 2026-12-09):**
+- **The default is `require`**, for every host: a server that declines TLS is refused (`ERR_DB_UNSUPPORTED`) before the startup packet or handshake response — and so the password — is sent. TLS is verified as everywhere in the runtime (D197), so `require` is libpq's `verify-full`.
+- **`prefer` stays, by name only.** It is what an existing connection string says, and on a network the deployment trusts it is a choice; the reference states that it sends the password in the clear on fallback.
+- **`prefer` with `sslRootCert`, `sslCert` or `sslKey` is a `TypeError`:** a certificate option says the server must be verified, and `prefer` says it need not be.
+- **Spellings:** libpq's `verify-ca` and `verify-full`, and MySQL's `VERIFY_CA` and `VERIFY_IDENTITY`, mean `require`. Anything else — libpq's `allow`, which tries plaintext *first*, and a typo — is a `TypeError`, from the URL, `PGSSLMODE` or the option alike. A value the driver did not know used to be ignored, leaving the default in place.
+- **Below JavaScript,** an unknown mode reaching the op means `require`, so a missed check fails safe.
+
+**Rejected:**
+- **`require` for remote hosts and `prefer` for loopback** (the review's alternative): a rule keyed on the address is one more thing to know, a container's database is rarely on loopback, and a local server without TLS is one `?sslmode=disable` away — said in the error.
+- **Removing `prefer`:** breaks connection strings that name it, for a choice the user made explicitly.
+- **An unverified "encrypt only" mode** for self-signed servers: rejected by D199 for MySQL and for the same reasons here.
+
+**Cost:** a connection string without `sslmode` to a server without TLS — most local development servers — now fails until it says `sslmode=disable`. The error names the fix.

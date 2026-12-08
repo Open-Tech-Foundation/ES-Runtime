@@ -32,16 +32,16 @@ URL leaves out. Options win over the URL, and the URL over the environment.
 
 ## TLS
 
-`sslmode` is `"prefer"` by default: TLS when the server offers it. Use
-`"require"` to refuse a connection without it, and pass `sslRootCert` (PEM) to
-trust a private certificate authority:
+`sslmode` is `"require"` by default: a server that declines TLS is refused
+before anything, the password included, is sent. A local server without TLS
+needs `?sslmode=disable`. Pass `sslRootCert` (PEM) to trust a private
+certificate authority:
 
 ```js
 import { file } from "runtime:fs";
 
 const db = await connect("postgres://app@db.internal/app", {
   driver: postgres,
-  sslmode: "require",
   sslRootCert: await file("./certs/ca.pem").text(),
 });
 ```

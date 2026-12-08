@@ -48,11 +48,12 @@ postgres://user:password@host:5432/database?sslmode=require
 | port | `5432` |
 | user | `postgres` |
 | database | the user's name |
-| `sslmode` | `prefer` |
+| `sslmode` | `require` |
 
-`sslmode=prefer` asks for TLS and continues without it if the server declines;
-`require` fails instead; `disable` never asks. Options passed to `connect()`
-override the URL.
+`sslmode=require` insists on verified TLS; `disable` never asks; `prefer` asks
+and continues without TLS, password included, if the server declines. `verify-ca`
+and `verify-full` mean `require`, since TLS here is always verified. Options
+passed to `connect()` override the URL.
 
 ```js
 const db = await connect("postgres://localhost/app", {
@@ -318,8 +319,9 @@ Closing a connection that has already died is not an error and does not hang.
 
 ## TLS and private certificate authorities
 
-`sslmode=prefer` (default) asks for TLS and continues without it if the server
-declines; `require` fails instead; `disable` never asks.
+`sslmode=require` (default) fails when the server declines TLS; `prefer`
+continues without it, and cannot be combined with `sslRootCert`, `sslCert` or
+`sslKey`; `disable` never asks.
 
 An internal PostgreSQL usually presents a certificate from a **private**
 authority, which the public roots have never heard of. Name it:

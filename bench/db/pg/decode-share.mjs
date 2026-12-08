@@ -11,7 +11,7 @@ import { env } from "runtime:process";
 import { connect } from "runtime:db";
 import { driver as postgres } from "./.driver/index.js";
 
-const db = await connect(env.PG_URL, { driver: postgres });
+const db = await connect(env.PG_URL, { driver: postgres, sslmode: "disable" });
 const N = 10_000;
 const SQL = `SELECT a, b, c, d, e FROM bench_num WHERE id <= ${N}`;
 

@@ -1660,3 +1660,106 @@ fn more_parameters_than_the_count_can_carry_are_refused() {
     );
     assert!(!s.contains("bound"), "{s}");
 }
+
+/// A server that turns TLS down and records whether the client went on without
+/// it. PostgreSQL: answer `N` to `SSLRequest`, then report whether a startup
+/// packet (which leads to the password) arrived. MySQL: a protocol-10 greeting
+/// with no `SSL` capability, then report whether a handshake response
+/// arrived. One entry per connection, in order.
+fn tls_declining_server(mysql: bool) -> (u16, std::sync::mpsc::Receiver<&'static str>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            if mysql {
+                let mut body = vec![10u8];
+                body.extend_from_slice(b"8.4.0\0");
+                body.extend_from_slice(&1u32.to_le_bytes());
+                body.extend_from_slice(b"abcdefgh\0");
+                // PROTOCOL_41 | SECURE_CONNECTION | PLUGIN_AUTH, and no SSL.
+                let caps: u32 = 0x0200 | 0x8000 | 0x0008_0000;
+                body.extend_from_slice(&(caps as u16).to_le_bytes());
+                body.push(255);
+                body.extend_from_slice(&2u16.to_le_bytes());
+                body.extend_from_slice(&((caps >> 16) as u16).to_le_bytes());
+                body.push(21);
+                body.extend_from_slice(&[0; 10]);
+                body.extend_from_slice(b"ijklmnopqrst\0");
+                body.extend_from_slice(b"caching_sha2_password\0");
+                let mut packet = (body.len() as u32).to_le_bytes()[..3].to_vec();
+                packet.push(0);
+                packet.extend_from_slice(&body);
+                let _ = stream.write_all(&packet);
+            } else {
+                let mut request = [0u8; 8];
+                if stream.read_exact(&mut request).is_err() {
+                    let _ = tx.send("nothing");
+                    continue;
+                }
+                assert_eq!(request, [0, 0, 0, 8, 4, 210, 22, 47], "SSLRequest");
+                let _ = stream.write_all(b"N");
+            }
+            let mut next = [0u8; 4];
+            let went_on = stream.read_exact(&mut next).is_ok();
+            let _ = tx.send(if went_on { "plaintext" } else { "nothing" });
+        }
+    });
+    (port, rx)
+}
+
+/// TLS is required unless the connection says otherwise (D274, F24): a server
+/// that declines it is refused before anything is sent in the clear, `prefer`
+/// must be asked for by name, cannot be paired with a certificate option, and
+/// an sslmode the driver does not know is an error rather than a fallback.
+#[test]
+fn a_database_connection_requires_tls_unless_told_otherwise() {
+    for (mysql, scheme, driver) in [(false, "postgres", "postgres"), (true, "mysql", "mysql")] {
+        let (port, seen) = tls_declining_server(mysql);
+        let source = format!(
+            r#"
+            import {{ connect, {driver} }} from "runtime:db";
+            const base = "{scheme}://u:secret@127.0.0.1:{port}/x";
+            const attempt = async (url, options = {{}}) => {{
+              try {{ await connect(url, {{ driver: {driver}, connectTimeout: 5000, ...options }}); return "connected"; }}
+              catch (e) {{ return e instanceof TypeError ? "TypeError" : e.code; }}
+            }};
+            console.log([
+              await attempt(base),
+              await attempt(base + "?sslmode=verify-full"),
+              await attempt(base + "?sslmode=prefer"),
+              await attempt(base, {{ sslmode: "prefer", sslRootCert: "PEM" }}),
+              await attempt(base + "?sslmode=allow"),
+              await attempt(base, {{ sslmode: "bogus" }}),
+            ].join(","));
+            "#
+        );
+        let out = run(&format!("{scheme}-tls-default"), &source, &["--allow-net"]);
+        assert!(out.status.success(), "{scheme}: {}", stderr(&out));
+        let results: Vec<String> = stdout(&out).trim().split(',').map(String::from).collect();
+        assert_eq!(results[0], "ERR_DB_UNSUPPORTED", "{scheme} default");
+        assert_eq!(results[1], "ERR_DB_UNSUPPORTED", "{scheme} verify-full");
+        assert_ne!(results[2], "ERR_DB_UNSUPPORTED", "{scheme} prefer goes on");
+        assert_eq!(
+            &results[3..],
+            ["TypeError", "TypeError", "TypeError"],
+            "{scheme}"
+        );
+        let order: Vec<&str> = (0..3)
+            .map(|_| {
+                seen.recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(
+            order,
+            ["nothing", "nothing", "plaintext"],
+            "{scheme}: what reached the server"
+        );
+    }
+}

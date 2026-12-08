@@ -417,10 +417,8 @@ async function pgEnvironmentDefaults() {
     // `unmask` always: a plain string passes through unchanged, and a masked
     // one must not reach a startup packet as "[secret]".
     if (processEnv.PGPASSWORD) options.password = String(unmaskSecret(processEnv.PGPASSWORD));
-    const sslmode = processEnv.PGSSLMODE ? String(processEnv.PGSSLMODE) : "";
-    if (sslmode === "require" || sslmode === "prefer" || sslmode === "disable") {
-      options.sslmode = sslmode;
-    }
+    // Checked when the connection opens, as every other spelling is.
+    if (processEnv.PGSSLMODE) options.sslmode = String(processEnv.PGSSLMODE);
     if (processEnv.PGCONNECT_TIMEOUT) {
       const seconds = Number(processEnv.PGCONNECT_TIMEOUT);
       if (Number.isFinite(seconds) && seconds >= 0) options.connectTimeout = seconds * 1000;
@@ -459,9 +457,7 @@ function parsePgConnectionString(url, overrides = {}, environment = {}) {
   const rootCert = parsed.searchParams.get("sslrootcert");
   if (rootCert !== null && rootCert !== "") options.sslRootCert = rootCert;
   const sslmode = parsed.searchParams.get("sslmode");
-  if (sslmode === "require" || sslmode === "prefer" || sslmode === "disable") {
-    options.sslmode = sslmode;
-  }
+  if (sslmode !== null) options.sslmode = pgSslMode({ sslmode });
   const application = parsed.searchParams.get("application_name");
   if (application !== null) options.applicationName = application;
   return {
@@ -634,7 +630,7 @@ class PgConnection extends BaseConnection {
     const result = await ops.pg_connect(
       options.host ?? "localhost",
       options.port ?? 5432,
-      options.sslmode ?? "prefer",
+      pgSslMode(options),
       ca,
       params,
       // SASLprep's part that matters in practice: NFKC. The rest of it is left
@@ -1000,6 +996,44 @@ const postgres = defineDriver({
 });
 
 export { postgres };
+
+// TLS is required unless the connection says otherwise (D274). libpq's
+// `verify-ca` and `verify-full` mean `require` here, because TLS in this
+// runtime is always verified; `allow`, which tries plaintext first, is
+// refused. `prefer` falls back to plaintext — password included — when the
+// server declines, so it cannot be combined with a certificate that says the
+// server must be verified.
+function pgSslMode(options) {
+  return dbSslMode(options, {
+    disable: "disable",
+    prefer: "prefer",
+    require: "require",
+    "verify-ca": "require",
+    "verify-full": "require",
+  });
+}
+
+function dbSslMode(options, spellings) {
+  const given = options.sslmode;
+  if (given === undefined) return "require";
+  const mode = Object.hasOwn(spellings, String(given).toLowerCase())
+    ? spellings[String(given).toLowerCase()]
+    : undefined;
+  if (mode === undefined) {
+    throw new TypeError(
+      `sslmode ${JSON.stringify(String(given))} is not one of ${Object.keys(spellings).join(", ")}`,
+    );
+  }
+  if (
+    mode === "prefer" &&
+    (options.sslRootCert !== undefined || options.sslCert !== undefined || options.sslKey !== undefined)
+  ) {
+    throw new TypeError(
+      'sslmode "prefer" goes without TLS when the server declines it, which a certificate option says must not happen: use "require"',
+    );
+  }
+  return mode;
+}
 
 // `sslCert`/`sslKey` as the two trailing connect arguments (D201).
 function pgClientIdentity(options, encoder) {

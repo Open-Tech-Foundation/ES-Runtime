@@ -7,7 +7,7 @@ import { env } from "runtime:process";
 import { POINT, POINT_ID, body, checkRow } from "./http-shared.mjs";
 
 const PORT = Number(env.BENCH_PORT) || 3000;
-const db = await connect(env.PG_URL, { driver: postgres });
+const db = await connect(env.PG_URL, { driver: postgres, sslmode: "disable" });
 
 const first = await (await db.query(POINT, [POINT_ID])).first();
 checkRow(first);

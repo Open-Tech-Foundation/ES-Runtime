@@ -588,10 +588,8 @@ function parseMyConnectionString(url, overrides = {}, environment = {}) {
   if (database !== "") options.database = database;
   if (parsed.username !== "") options.user = decodeURIComponent(parsed.username);
   if (parsed.password !== "") options.password = decodeURIComponent(parsed.password);
-  const mode = (parsed.searchParams.get("ssl-mode") ?? parsed.searchParams.get("sslmode") ?? "").toLowerCase();
-  if (mode === "disabled" || mode === "disable") options.sslmode = "disable";
-  else if (mode === "preferred" || mode === "prefer") options.sslmode = "prefer";
-  else if (mode === "required" || mode === "require") options.sslmode = "require";
+  const mode = parsed.searchParams.get("ssl-mode") ?? parsed.searchParams.get("sslmode");
+  if (mode !== null) options.sslmode = mySslMode({ sslmode: mode });
   const connectSeconds =
     parsed.searchParams.get("connect-timeout") ?? parsed.searchParams.get("connect_timeout");
   if (connectSeconds !== null && connectSeconds !== "") {
@@ -724,7 +722,7 @@ class MySqlConnection extends BaseConnection {
     const result = await ops.my_connect(
       options.host ?? "localhost",
       options.port ?? 3306,
-      options.sslmode ?? "prefer",
+      mySslMode(options),
       ca,
       options.user ?? "root",
       options.password ?? "",
@@ -982,6 +980,24 @@ const mysql = defineDriver({
 export { mysql };
 
 // `sslCert`/`sslKey` as the two trailing connect arguments (D201).
+// TLS is required unless the connection says otherwise (D274). MySQL's
+// `VERIFY_CA` and `VERIFY_IDENTITY` mean `require` here, because TLS in this
+// runtime is always verified. `dbSslMode` is the PostgreSQL driver's.
+function mySslMode(options) {
+  return dbSslMode(options, {
+    disable: "disable",
+    disabled: "disable",
+    prefer: "prefer",
+    preferred: "prefer",
+    require: "require",
+    required: "require",
+    "verify-ca": "require",
+    verify_ca: "require",
+    "verify-full": "require",
+    verify_identity: "require",
+  });
+}
+
 function myClientIdentity(options, encoder) {
   if ((options.sslCert === undefined) !== (options.sslKey === undefined)) {
     throw new TypeError("a client certificate needs both sslCert and sslKey");

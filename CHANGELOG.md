@@ -103,6 +103,16 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **PostgreSQL and MySQL require TLS by default (D274, F24).** The default
+  `sslmode` was `prefer`, which went on in plaintext, password included, when
+  a server, or anyone between, declined TLS, even with `sslRootCert` set. The
+  default is now `require`: a server without TLS is refused before anything is
+  sent. `prefer` still works when asked for by name, but not together with
+  `sslRootCert`, `sslCert` or `sslKey`. `verify-ca`/`verify-full` (and MySQL's
+  `VERIFY_CA`/`VERIFY_IDENTITY`) mean `require`; any other value is a
+  `TypeError` instead of being ignored. **Breaking:** a local server without
+  TLS needs `?sslmode=disable` (MySQL: `?ssl-mode=DISABLED`).
+
 - **`serde_json` 1.0.157** fixes RUSTSEC-2026-0649 (a `RawValue` read from a
   map skipped validation), RUSTSEC-2026-0650 (parsing untrusted input could
   overflow the stack) and RUSTSEC-2026-0659. `cargo audit` and `cargo deny` now

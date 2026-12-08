@@ -379,8 +379,12 @@ declare module "runtime:db" {
     password?: string;
     database?: string;
     applicationName?: string;
-    /** `"prefer"` (default) asks for TLS; `"require"` insists; `"disable"` never asks. */
-    sslmode?: "require" | "prefer" | "disable";
+    /**
+     * `"require"` (default) insists on verified TLS; `"prefer"` goes without it,
+     * password included, when the server declines; `"disable"` never asks.
+     * libpq's `"verify-ca"` and `"verify-full"` mean `"require"`.
+     */
+    sslmode?: "require" | "prefer" | "disable" | "verify-ca" | "verify-full";
     /**
      * Milliseconds to wait for the connection **and its handshake**. Default
      * 10 000; `0` waits forever. The URL spells it `connect_timeout`, in
@@ -501,11 +505,12 @@ declare module "runtime:db" {
     password?: string;
     database?: string;
     /**
-     * `"prefer"` (default) uses TLS when offered; `"require"` insists;
-     * `"disable"` never asks. TLS is verified, so a stock server's self-signed
-     * certificate needs `sslRootCert` — or `"disable"`.
+     * `"require"` (default) insists on TLS; `"prefer"` goes without it when
+     * the server offers none; `"disable"` never asks. TLS is verified, so a
+     * stock server's self-signed certificate needs `sslRootCert` — or
+     * `"disable"`. MySQL's `ssl-mode` spellings are accepted too.
      */
-    sslmode?: "require" | "prefer" | "disable";
+    sslmode?: "require" | "prefer" | "disable" | "verify-ca" | "verify-full";
     /** A certificate authority (PEM) to trust besides the public roots. */
     sslRootCert?: string | Uint8Array;
     /** A client certificate chain (PEM) to present (DECISIONS D201). Needs `sslKey`. */

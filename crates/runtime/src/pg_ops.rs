@@ -80,8 +80,9 @@ pub(crate) fn install(
                     port: arg_u64(&args, 1) as u16,
                     sslmode: match arg_str(&args, 2).as_str() {
                         "disable" => SslMode::Disable,
-                        "require" => SslMode::Require,
-                        _ => SslMode::Prefer,
+                        "prefer" => SslMode::Prefer,
+                        // The default, and what anything else means (D274).
+                        _ => SslMode::Require,
                     },
                     ca: args
                         .get(3)

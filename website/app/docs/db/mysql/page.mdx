@@ -36,8 +36,10 @@ in whatever the URL leaves out.
 
 ## TLS
 
-TLS is verified. A stock MySQL or MariaDB server presents a certificate it
-signed itself, so connecting to one fails until you trust its authority:
+TLS is required by default and verified. A server that offers no TLS is refused
+before the password is sent, and a stock MySQL or MariaDB server presents a
+certificate it signed itself, so connecting to one fails until you trust its
+authority:
 
 ```js
 import { file } from "runtime:fs";

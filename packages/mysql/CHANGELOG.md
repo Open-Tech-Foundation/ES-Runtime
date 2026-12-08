@@ -11,6 +11,12 @@ pace of the MySQL protocol rather than the runtime's. See the root
 
 ## [Unreleased]
 
+### Changed
+
+- **TLS is required by default (esrun D274).** The README now documents
+  `require` as the default `sslmode`, the spellings accepted, and that `prefer`
+  cannot be combined with a certificate option.
+
 ## [0.2.1] - 2026-10-01
 
 _Dependency updates._

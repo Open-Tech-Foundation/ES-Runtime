@@ -9,7 +9,7 @@ import { driver as postgres } from "./.driver/index.js";
 import * as w from "./workload.mjs";
 
 const workload = args[0];
-const db = await connect(env.PG_URL, { driver: postgres });
+const db = await connect(env.PG_URL, { driver: postgres, sslmode: "disable" });
 
 if (workload === "setup") {
   await db.executeScript(w.SCHEMA);

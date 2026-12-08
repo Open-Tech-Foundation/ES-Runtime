@@ -51,14 +51,14 @@ mariadb://user:password@host/database
 | port | `3306` (or `MYSQL_TCP_PORT`) |
 | user | `root` |
 | password | none (or `MYSQL_PWD`) |
-| `ssl-mode` | `PREFERRED` |
+| `ssl-mode` | `REQUIRED` |
 
 Options passed to `connect()` override the URL, and the URL overrides the
 environment.
 
 | Option | Meaning |
 | --- | --- |
-| `sslmode` | `"prefer"`, `"require"` or `"disable"` — the URL's `ssl-mode` |
+| `sslmode` | `"require"`, `"prefer"` or `"disable"` — the URL's `ssl-mode`; `VERIFY_CA` and `VERIFY_IDENTITY` mean `"require"` |
 | `sslRootCert` | a certificate authority to trust, as PEM |
 | `connectTimeout` | ms to wait for the connection and its handshake (10 000) |
 | `statementTimeout` | ms per statement, enforced by the server |
@@ -71,7 +71,7 @@ environment.
 
 TLS here is verified, as it is everywhere in this runtime. A stock MySQL or
 MariaDB server offers TLS with a certificate it generated and signed itself,
-which nothing can verify — so against one, the default `ssl-mode=PREFERRED`
+which nothing can verify — so against one, the default `ssl-mode=REQUIRED`
 fails with an error that says so, rather than encrypting to a server it cannot
 identify. Either give the driver the authority that signed the server's
 certificate:

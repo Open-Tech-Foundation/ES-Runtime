@@ -5,7 +5,7 @@ import { env } from "runtime:process";
 import { QPS_QUERY, QPS_ROWS, QPS_TOTAL, QPS_WORKERS, expectedSum } from "./qps-shared.mjs";
 
 const WARMUP_S = Number(env.QPS_WARMUP ?? 3);
-const db = await connect(env.PG_URL, { driver: postgres, pool: { max: 100 } });
+const db = await connect(env.PG_URL, { driver: postgres, sslmode: "disable", pool: { max: 100 } });
 
 async function one() {
   // Rows is an async iterable, not an array: drain it to count and keep.
