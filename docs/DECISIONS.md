@@ -5397,3 +5397,54 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 **Rejected:** TLS 1.3-only clients — `fetch` to a server still on 1.2 would fail with nothing the program can do. The hybrid `SecP384r1MLKEM1024` for the profile — rustls 0.23.46 does not ship it; pure ML-KEM-1024 is what CNSA 2.0 names. An `--tls-groups`/`--tls-ciphers` pair of flags — a list of knobs to get wrong; the advisory asks for approved profiles.
 
 **Consequences:** most public servers do not offer ML-KEM-1024 alone, so `cnsa2` is for traffic between systems the operator configures, usually with `--tls-ca` naming a P-384 or RSA-3072 authority.
+
+### D272 — The jail is the only door: path components are typed, a sub-boundary is a jail, and WASI's filesystem moves to Rust · *Proposed (2026-12-08)* · *extends D180, amends D36*
+
+**Context:** D180 made one `Jail` decide *which* path may be reached. Four external reviews of 0.50.0 (`ef3c4682`) found three boundary breaks, and none is a wrong policy. Each is a path built or used somewhere the jail never sees it:
+
+- **An argument that becomes a component is checked by one arm and not the other.** `makeTempFile({ prefix: "../../x-" })` and `{ prefix: "/tmp/x-" }` create entries outside the jail, even under `--allow-write=./out`. `tree.rs` refuses a separator in a temp prefix at each of its two call sites; `anchor.rs::make_temp` hands the same `temp_name(prefix)` to `openat`/`mkdirat`, where `..` walks up and an absolute name ignores the directory descriptor. `Jail::temp_base` checks the directory and never sees the prefix. The validation belongs to the *value*, and it lives in its callers.
+- **A door holds an exemption instead of a jail.** `NodeModuleLoader` confines a module with `jail::confine` while resolving, then `load` reads it by path with `tokio::fs` — check, then use by name, the window `anchor.rs` was written to close. `scripts/fs-discipline.sh` lists the file as allowed ("confined with `jail::confine`"), so CI records the gap as a reason. Worker entry modules go through the same `load`.
+- **A second boundary is built in JavaScript, from strings.** D36 made a WASI file access pass three checks: the preopen, the capability, the root jail. Only the last two are in Rust. The preopen check is `#resolve` in `wasi.js`, which removes `..` lexically and returns `` `${entry.host}/${segments.join("/")}` ``; the host resolves symlinks afterwards, against the root jail only. A link in one preopen reads and writes a sibling preopen and anything else under the root (reproduced: three preopens, writes landed in all of them). `path_open` and `path_filestat_get` discard the guest's `SYMLINK_FOLLOW`, so `lstat` follows. The same JS also hand-writes WASI's structs, and `filestat` is 8 bytes off — `size` holds the mtime in nanoseconds, so `std::fs::read` in a guest fails with `ENOMEM`. Symlinks get file type 0 (unknown) because `filetypeOf` never consults `isSymlink`, and errnos are found by matching message text.
+
+The common cause: **code outside the jail builds or acts on a security-relevant path.** A review of the jail cannot catch it, because the jail is not where it happens.
+
+**Decision (proposed, awaiting maintainer sign-off):**
+
+- **A path component is a type.** `jail::Name` is one validated component: not empty, not `.` or `..`, no `/`, `\` or NUL. It is the only thing a jail operation that adds a component accepts — `temp_name(&Name)`, `make_temp(&Name, …)`, and every `Tree` and `Anchored` method that takes a name — so a string reaches an `*at` call only by surviving `Name::new`. Both arms of `anchor.rs` and `tree.rs` then share one check, and the compiler rejects a fourth caller that forgets it. `runtime:fs`'s `prefix` is parsed into a `Name` at the door and refused as `ERR_INVALID_PATH`, before anything is created.
+- **Module source is read through the jail.** `jail::read_confined(path, roots, shown)` resolves, confines to the roots the loader already uses (the project root and the packages it links, D234), pins the parent with the descriptor walk and opens the final name with `O_NOFOLLOW`, then reads from that descriptor. `NodeModuleLoader::load` and worker entry modules use it; it runs on the blocking pool. The read lists (`--allow-read`) still do not apply: imports are governed by the import policy, not by read grants (D21/D40), which is why this is a jail function over the loader's roots rather than `anchored(…, Access::Read)`. The `node_modules.rs` line leaves `fs-discipline.sh`. The line for `modules.rs` stays, with its reason narrowed: `FsModuleLoader` is the strict, documented-unconfined loader for embedders, and esrun does not install it.
+- **A sub-boundary is a jail.** `Jail::beneath(dir) -> Jail` returns a jail whose root is `dir`, which the parent must admit, with the parent's scope lists carried over, so a path must lie beneath `dir` *and* pass every check the parent makes. Its root is **pinned at construction**: the walk starts from a descriptor held since then, not from `openat(CWD, root)`, so replacing the directory afterwards changes nothing about where operations land. Symlinks inside it resolve as they do under any root — followed if the result stays beneath, `ERR_JAIL_ESCAPE` if not. That is Wasmtime's rule for preopens (cap-std), on our own walk.
+- **`SyncFileSystem` becomes directory-relative.** `open_root(path) -> SyncDir` pins a directory through `Jail::beneath`. The path methods take `(dir: SyncDir, rel: &str, follow: bool)`, plus `lstat` and `read_link`, on the cap-std shape. The provider, not its caller, enforces the boundary. Archive sources keep the root-relative `open`/`read`/`fstat`/`close` they use, expressed as the jail root's own `SyncDir`.
+- **WASI's descriptors, paths and structs move to Rust** (`crates/runtime/src/wasi/`):
+  - Rust owns the descriptor table: each preopen is a `SyncDir`, and each opened file records its rights (D251).
+  - Rust resolves paths (`dirflags & SYMLINK_FOLLOW` honoured, the final component not followed otherwise), and maps `ErrorCode` to errno by code, never by message.
+  - Rust encodes `filestat`, `fdstat`, `prestat` and `dirent` into bytes, with `filetype` 7 for a symlink.
+  - Each struct has a unit test that decodes it field by field at the preview-1 offsets.
+  - `path_readlink` is served through `Anchored::read_link`.
+  
+  `wasi.js` shrinks to the memory shim: it copies guest strings and iovecs out of the module's memory, calls the op, and copies the returned bytes back. It keeps what only JS can do — the console line writer, `proc_exit` unwinding, clocks, randomness and the constructor's `args`/`env`. JavaScript no longer builds a host path or a struct.
+- **One escape corpus, every door.** A single table of attacks, run against every door:
+  - the attacks: `..`, absolute paths, a link out of the root, a link between two sub-jails, a directory swapped for a link during the operation, a hostile prefix or name, a trailing separator;
+  - the doors: `SystemFileSystem`, `SystemSyncFileSystem` (root and `beneath`), the database VFS, `NodeModuleLoader`, `Tree`, and the durable-worker directory.
+  
+  It lives in `default-providers` as one test module, with an end-to-end WASI test that drives a `wasm32-wasip1` guest across three preopens. A new door is added to the table, not given its own tests.
+
+**Compared:** Node's `node:wasi` runs on uvwasi, native code, and its documentation states it "does not provide secure sandboxing" (D34). Wasmtime's WASI gives every preopen a cap-std `Dir`, and every operation is relative to it and stays beneath it, links included. This takes Wasmtime's model, built on the walk `anchor.rs` already has (D180), with the host's capabilities on top.
+
+**Rejected:**
+- **Fixing `#resolve` in JS** — for example by asking an op for the canonical path and comparing strings. That is check-then-use again, with the comparison in the language that got it wrong, and the preopen root itself would still be reopened by path on every call.
+- **Moving all of WASI into Rust, writing the module's memory in place.** The op would need to borrow the guest's `ArrayBuffer`, the `unsafe` borrow D228 rejected (re-entry, `SharedArrayBuffer` races). The copies that remain are small structs and the bytes a syscall moves anyway.
+- **`wasi-common` / `wasmtime-wasi`, or `cap-std`.** They are built for Wasmtime's own memory and store, they bring a dependency family (D7), and D180 already rejected cap-std for the same walk.
+- **Passing the preopen root as an extra string argument to today's path methods.** The provider would reopen the root by path on every call, and a preopen swapped for a link would move with it.
+- **Validating the temp prefix in `anchor.rs` too.** That fixes this caller and leaves the next one to remember.
+
+**Not here:** Windows. `beneath` resolves by path there, as the root jail does, and the window D180 names stays open until the `NtCreateFile` walk lands. `fd_pread`/`fd_pwrite`, `path_symlink`, `path_link`, sockets and `poll_oneoff` stay unserved. A guest-created link and a hard link are each their own decision (`anchor.rs` notes why hard links are not offered).
+
+**Consequences, in order, each a commit with its tests:**
+
+1. `Name`, and the temp prefix (review F12).
+2. `read_confined` for module loading and worker entries (F1).
+3. `Jail::beneath` with a pinned root, and the directory-relative `SyncFileSystem`.
+4. The WASI host in Rust (F20–F23).
+5. The escape corpus across every door.
+
+The site's WASI reference keeps its promises — preopens isolated from each other, "the only files the guest can reach" — and they become true. It gains `lstat`, `readlink` and the symlink file type. The provider crates change their `SyncFileSystem` signature (not published, D66).
