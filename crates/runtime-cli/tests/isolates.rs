@@ -744,6 +744,45 @@ fn memory_counts_array_buffers() {
     );
 }
 
+/// Review F26 (D273): wasm memory counts against an isolate's `memory`, made
+/// from JavaScript and touched, or grown from inside wasm by the
+/// `memory.grow` instruction; one that fits is left alone.
+#[test]
+fn memory_counts_wasm_memory() {
+    let out = run(
+        "wasm",
+        "",
+        r#"
+        import { Isolate } from "runtime:workers";
+        // `(memory 1)` and `f`: grow by 16 pages, forever.
+        const grow = [0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,5,3,1,0,1,7,5,1,1,102,0,0,
+                      10,14,1,12,0,3,64,65,16,64,0,26,12,0,11,11];
+        const cases = {
+          touch: "export const go = () => { const m = new WebAssembly.Memory({ initial: 16384, maximum: 16384 }); const v = new Uint8Array(m.buffer); for (let i = 0; i < v.length; i += 4096) v[i] = 1; return v.length >> 20; };",
+          grow: `export const go = () => new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([${grow}]))).exports.f();`,
+          fits: "export const go = () => { const m = new WebAssembly.Memory({ initial: 64 }); new Uint8Array(m.buffer).fill(1); return m.buffer.byteLength >> 20; };",
+        };
+        for (const [name, source] of Object.entries(cases)) {
+          const iso = new Isolate({ source }, { memory: 16 });
+          iso.onerror = (e) => e.preventDefault();
+          try { console.log(name, await (await iso.exports).go()); }
+          catch (e) { console.log(name, e.code ?? e.name); }
+          iso.terminate();
+        }
+        "#,
+        GRANT,
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        lines(&out),
+        [
+            "touch ERR_ISOLATE_MEMORY_LIMIT",
+            "grow ERR_ISOLATE_MEMORY_LIMIT",
+            "fits 4"
+        ]
+    );
+}
+
 // ---- Isolate.prepare (D227 phase 4) ------------------------------------------
 
 /// Prepared isolates are claimed by the `new Isolate()` calls that follow, and

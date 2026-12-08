@@ -95,6 +95,15 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **Wasm memory counts against a worker's or isolate's `memory` (D273).** A
+  `WebAssembly.Memory` was outside the ceiling: a worker given 16 MB touched
+  512 MiB of it, and an isolate — which holds no capability — 1 GiB. Wasm
+  memory is now held to `memory` together with the agent's `ArrayBuffer`s,
+  checked as each turn ends and every 2 ms during a longer one, so a guest
+  past its ceiling ends with `ERR_WORKER_OUT_OF_MEMORY` or
+  `ERR_ISOLATE_MEMORY_LIMIT` within a few milliseconds of crossing it
+  (measured at most 4 MiB past, `bench/probe-wasm-memory.sh`).
+
 - **One escape test table for every filesystem door (D272).** `..`, absolute
   paths, links out (final and on the way) and hostile temp prefixes now run
   against `runtime:fs`, a `Tree`, the synchronous door at the root and beneath a

@@ -42,6 +42,7 @@ pub mod error;
 pub mod inspector;
 mod json;
 mod module;
+mod offheap;
 pub mod op;
 mod serialize;
 pub mod shared;

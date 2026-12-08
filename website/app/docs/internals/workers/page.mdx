@@ -298,7 +298,8 @@ every ancestor without an `onerror`.
 
 Each worker's isolate carries its own heap ceiling: its parent's, or lower if
 the spawn named one. A ceiling the spawn named holds the worker's
-`ArrayBuffer`s too, which V8's heap ceiling never sees (D261). Reaching it ends
+`ArrayBuffer`s and its wasm memory too, which V8's heap ceiling never sees
+(D261, D273; see [wasm memory](#wasm-memory) below). Reaching it ends
 that worker and no other, with `e.error.code === "ERR_WORKER_OUT_OF_MEMORY"`
 and the limit in the message. Node is the only
 other runtime with a per-worker ceiling (`resourceLimits.maxOldGenerationSizeMb`);
@@ -396,6 +397,30 @@ an isolate may borrow against those frees, up to twice the ceiling; no single
 buffer may be larger than the ceiling. Making the sweep synchronous would close
 the gap too, but V8's switch for it applies to every isolate in the process, and
 it slowed the main program's churn of 64 KiB and 1 MiB buffers.
+
+<a id="wasm-memory"></a>**Wasm memory counts, and is checked rather than
+refused.** A `WebAssembly.Memory` is an `ArrayBuffer` to the program, but V8
+backs it from a page reservation of its own, which the counting allocator never
+sees and no hook lets an embedder refuse. V8 does count it: its external-memory
+counter rises by a wasm memory's size when it is made and whenever it grows,
+from JavaScript or from the `memory.grow` instruction. So an agent with
+`memory` — worker or isolate — is held to it for its buffers and its wasm memory
+together (with V8's estimate of its compiled wasm code), and the check runs on
+the agent's own thread: as each turn ends, and in an interrupt a watchdog asks
+for every 2 ms once a turn has run that long. A wasm loop reaches V8's interrupt
+check at every back edge, so a guest touching memory past its ceiling is ended
+within a few milliseconds of passing it, with the same error the heap ceiling
+gives.
+
+That makes the ceiling a bound rather than an exact refusal: a guest can touch
+what it faults in during those milliseconds. Touching 1 GiB of wasm memory
+under ceilings of 16, 64 and 256 MB, the process's peak resident memory went at
+most **4 MiB** past the ceiling over five runs each. A short turn is checked
+only as it ends and a waiting agent not at all, so 20 workers that tick
+constantly used about 1% more of a core with ceilings than without, inside the
+run-to-run noise. Both come from `bash bench/probe-wasm-memory.sh`. The
+rejected alternatives — V8's process-wide flags, rewriting a module's declared
+maximum, a counting page allocator — are in D273.
 
 **Prepared ahead of time.** `Isolate.prepare(n)` restores `n` isolates from the
 snapshot and leaves them on the pool threads, spread by how many each holds. A

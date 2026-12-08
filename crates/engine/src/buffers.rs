@@ -50,7 +50,7 @@ use std::time::{Duration, Instant};
 const RETRY_WINDOW: Duration = Duration::from_millis(500);
 
 /// What one isolate's buffers may hold, and what they hold now.
-struct BufferBudget {
+pub(crate) struct BufferBudget {
     limit: usize,
     used: AtomicUsize,
     /// When the last refusal was, as nanoseconds since `epoch`; 0 for never.
@@ -59,6 +59,16 @@ struct BufferBudget {
 }
 
 impl BufferBudget {
+    /// The ceiling, in bytes.
+    pub(crate) fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// What the agent's buffers hold now, in bytes.
+    pub(crate) fn used(&self) -> usize {
+        self.used.load(Ordering::SeqCst)
+    }
+
     /// Reserves `len` bytes within the ceiling — or, as V8's retry after a
     /// collection, within twice it, borrowing against frees not yet returned.
     fn reserve(&self, len: usize) -> bool {
@@ -96,11 +106,15 @@ fn nanos(d: Duration) -> u64 {
     u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)
 }
 
-/// With a buffer ceiling, `params` with a counting allocator installed;
-/// otherwise `params` unchanged.
-pub(crate) fn install(limit: Option<usize>, params: v8::CreateParams) -> v8::CreateParams {
+/// With a buffer ceiling, `params` with a counting allocator installed, and
+/// the budget it counts against — which wasm memory is checked against too
+/// (`offheap.rs`, D273); otherwise `params` unchanged.
+pub(crate) fn install(
+    limit: Option<usize>,
+    params: v8::CreateParams,
+) -> (v8::CreateParams, Option<Arc<BufferBudget>>) {
     let Some(limit) = limit else {
-        return params;
+        return (params, None);
     };
     let budget = Arc::new(BufferBudget {
         limit,
@@ -110,8 +124,11 @@ pub(crate) fn install(limit: Option<usize>, params: v8::CreateParams) -> v8::Cre
     });
     // SAFETY: the allocator owns the reference `into_raw` gives it and gives it
     // back in `drop`, which V8 calls once the allocator is released.
-    let allocator = unsafe { v8::new_rust_allocator(Arc::into_raw(budget), &VTABLE) };
-    params.array_buffer_allocator(allocator.make_shared())
+    let allocator = unsafe { v8::new_rust_allocator(Arc::into_raw(budget.clone()), &VTABLE) };
+    (
+        params.array_buffer_allocator(allocator.make_shared()),
+        Some(budget),
+    )
 }
 
 static VTABLE: v8::RustAllocatorVtable<BufferBudget> = v8::RustAllocatorVtable {

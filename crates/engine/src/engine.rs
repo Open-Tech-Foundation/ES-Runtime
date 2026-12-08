@@ -723,6 +723,8 @@ pub struct V8Engine {
     /// (its address was handed to V8). `None` for snapshot-builder engines,
     /// which install no heap guard. Dropped after `isolate` (field order).
     _heap_guard: Option<Box<HeapGuard>>,
+    /// Holds wasm memory to the buffer ceiling (D273); `None` without one.
+    offheap: Option<Arc<crate::offheap::Guard>>,
     /// The GC callbacks' state, whose address they were registered with. Held
     /// here as well as by the recorder so it outlives the isolate whatever
     /// order the slots are released in. Dropped after `isolate` (field order).
@@ -730,6 +732,14 @@ pub struct V8Engine {
 }
 
 impl V8Engine {
+    /// The agent's code is about to run: the wasm-memory watchdog watches it
+    /// until its turn ends (D273).
+    fn running(&self) {
+        if let Some(guard) = &self.offheap {
+            guard.running();
+        }
+    }
+
     /// Creates an engine with a fresh, empty context.
     ///
     /// `limits` are validated up front ([`Limits::validate`]); the heap ceiling
@@ -741,9 +751,9 @@ impl V8Engine {
         crate::ensure_v8_initialized();
 
         let (params, ceiling) = sized_params(&limits, v8::CreateParams::default());
-        let params = crate::buffers::install(limits.buffer_limit_bytes, params);
+        let (params, budget) = crate::buffers::install(limits.buffer_limit_bytes, params);
         let isolate = v8::Isolate::new(params);
-        Self::wire(isolate, false, limits, Some(ceiling))
+        Self::wire(isolate, false, limits, Some(ceiling), budget)
     }
 
     /// Restores an engine from a startup snapshot built by
@@ -795,9 +805,9 @@ impl V8Engine {
                 .external_references(crate::op::external_references())
                 .snapshot_blob(snapshot.into()),
         );
-        let params = crate::buffers::install(limits.buffer_limit_bytes, params);
+        let (params, budget) = crate::buffers::install(limits.buffer_limit_bytes, params);
         let isolate = v8::Isolate::new(params);
-        Self::wire(isolate, ops_baked, limits, Some(ceiling))
+        Self::wire(isolate, ops_baked, limits, Some(ceiling), budget)
     }
 
     /// Builds a V8 startup-snapshot blob with the prelude and op shells baked in
@@ -828,7 +838,7 @@ impl V8Engine {
         // serialized and each restored isolate sets its own in `restore`.
         // No guard and never blocking: a snapshot builder runs only the prelude,
         // and its isolate exists to be serialized rather than to run guest code.
-        let mut engine = Self::wire(creator, false, limits.with_can_block(false), None)?;
+        let mut engine = Self::wire(creator, false, limits.with_can_block(false), None, None)?;
         configure(&mut engine)?;
         engine.into_snapshot_blob()
     }
@@ -867,6 +877,7 @@ impl V8Engine {
         ops_baked: bool,
         limits: Limits,
         heap_limit: Option<usize>,
+        buffer_budget: Option<Arc<crate::buffers::BufferBudget>>,
     ) -> Result<Self> {
         // Entered by its construction, and innermost: the stack starts here.
         let turn = crate::turn::Turn::entered(&isolate);
@@ -933,6 +944,20 @@ impl V8Engine {
             let data = (&*guard as *const HeapGuard) as *mut c_void;
             isolate.add_near_heap_limit_callback(near_heap_limit, data);
             guard
+        });
+
+        // Wasm memory against the same ceiling as the buffers (D273): checked
+        // here at the end of each turn, and by the watchdog's interrupt while
+        // the agent runs.
+        let offheap = buffer_budget.map(|budget| {
+            crate::offheap::Guard::new(
+                budget,
+                heap_tripped.clone(),
+                InterruptHandle {
+                    isolate: interrupt.clone(),
+                    requested: terminate_requested.clone(),
+                },
+            )
         });
 
         // Count collections and how long each stopped the isolate. Unconditional
@@ -1017,6 +1042,7 @@ impl V8Engine {
             wasm_imports_fn,
             wasm_exports_fn,
             _heap_guard,
+            offheap,
             _gc_state: gc_state,
         })
     }
@@ -1033,6 +1059,7 @@ impl V8Engine {
 
 impl Engine for V8Engine {
     fn eval(&mut self, source: &str) -> Result<Value> {
+        self.running();
         // What an evaluation produced, computed inside the scope and acted on
         // after it is dropped (so the isolate is free for `cancel_terminate`).
         enum Outcome {
@@ -1104,6 +1131,7 @@ impl Engine for V8Engine {
     }
 
     fn eval_internal(&mut self, source: &str) -> Result<()> {
+        self.running();
         enum Outcome {
             Ok,
             Compile(String),
@@ -1273,6 +1301,11 @@ impl Engine for V8Engine {
 
     fn run_microtasks(&mut self) {
         self.isolate.perform_microtask_checkpoint();
+        // The end of a turn: what it left allocated outside the heap is held
+        // to the ceiling now, not at the watchdog's next interrupt (D273).
+        if let Some(guard) = &self.offheap {
+            guard.check(&mut self.isolate);
+        }
     }
 
     fn enable_async_context(&mut self) {
@@ -1318,11 +1351,18 @@ impl Engine for V8Engine {
     }
 
     fn begin_tick(&mut self) -> u64 {
+        self.running();
         self.recorder.borrow_mut().begin_tick()
     }
 
     fn end_tick(&mut self) {
         self.recorder.borrow_mut().end_tick();
+        // The turn is over: held to the ceiling as it ends, then not watched
+        // until the agent runs again (D273).
+        if let Some(guard) = &self.offheap {
+            guard.check(&mut self.isolate);
+            guard.idle();
+        }
     }
 
     fn deliver_diagnostics(&mut self) {
@@ -1539,6 +1579,7 @@ impl Engine for V8Engine {
     }
 
     fn evaluate_module(&mut self, id: ModuleId) -> Result<()> {
+        self.running();
         let started = crate::module::evaluate(
             &mut self.isolate,
             &self.context,
@@ -1567,6 +1608,7 @@ impl Engine for V8Engine {
     }
 
     fn link_dynamic_import(&mut self, reqid: u64, module: ModuleId) -> Result<()> {
+        self.running();
         crate::module::link_dynamic(
             &mut self.isolate,
             &self.context,

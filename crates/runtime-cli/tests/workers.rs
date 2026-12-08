@@ -614,6 +614,44 @@ fn a_worker_s_memory_ceiling_holds_its_array_buffers() {
     );
 }
 
+/// Review F26 (D273): a `WebAssembly.Memory` is an `ArrayBuffer` to the
+/// program, and `memory` holds it with the rest. 512 MiB touched under a
+/// 16 MB ceiling ends the worker; a wasm memory inside the ceiling runs.
+#[test]
+fn a_worker_s_memory_ceiling_holds_its_wasm_memory() {
+    let out = run(
+        "wasm-hog",
+        r#"
+        self.onmessage = (e) => {
+          const pages = e.data;
+          const m = new WebAssembly.Memory({ initial: pages, maximum: pages });
+          const v = new Uint8Array(m.buffer);
+          for (let i = 0; i < v.length; i += 4096) v[i] = 1;
+          postMessage("touched " + (m.buffer.byteLength >> 20) + " MiB");
+        };
+        "#,
+        r#"
+        for (const [memory, pages] of [[64, 256], [16, 8192]]) {
+          const w = new Worker(new URL("WORKER_URL", import.meta.url), { memory });
+          await new Promise((done) => {
+            w.onmessage = (e) => { console.log(e.data); w.terminate(); done(); };
+            w.onerror = (e) => { console.log(e.error.code, e.message); e.preventDefault(); done(); };
+            w.postMessage(pages);
+          });
+        }
+        "#,
+        &["--allow-workers", "--allow-imports"],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(
+        stdout(&out).lines().collect::<Vec<_>>(),
+        [
+            "touched 16 MiB",
+            "ERR_WORKER_OUT_OF_MEMORY worker terminated: it reached its 16MB memory limit"
+        ]
+    );
+}
+
 #[test]
 fn a_worker_is_held_to_the_memory_it_was_given() {
     // Node is the only peer with a per-worker memory ceiling at all

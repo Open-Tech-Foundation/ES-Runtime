@@ -166,8 +166,9 @@ new Worker(url, { memory: 128 });   // megabytes
 
 Omitted, it takes the ceiling of the agent that started it (`--max-heap=<mb>`,
 by default sized from the container's memory limit, else host memory). Named, it
-may only **lower** that, and it holds the worker's `ArrayBuffer`s and typed
-arrays as well as its heap. Reaching it ends that worker and no other:
+may only **lower** that, and it holds the worker's `ArrayBuffer`s, typed
+arrays and wasm memory as well as its heap. Reaching it ends that worker and no
+other:
 
 ```js
 w.onerror = (e) => {
