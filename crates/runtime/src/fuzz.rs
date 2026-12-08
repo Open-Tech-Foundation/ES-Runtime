@@ -107,6 +107,7 @@ pub fn archive(bytes: &[u8]) {
     let limits = crate::archive::Limits {
         max_entries: 256,
         max_bytes: 1 << 20,
+        bytes_set: true,
     };
     let _ = crate::archive::list(bytes, &limits);
     if let Ok((format, entries)) = crate::archive::read_all(bytes, &limits) {
