@@ -95,6 +95,13 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **HTTP/2 routes on `:authority`, never on a `Host` that disagrees (review
+  F25).** A request carrying both took its URL from `Host`, so a client could
+  show the handler a different host than the one a proxy routed on. Now
+  `:authority` wins whenever it is present (RFC 9113 §8.3.1), a `Host` naming
+  another host makes the request a `400`, and `Host` is read only without
+  `:authority`.
+
 - **A password hash cannot abort the process (review F13).** An scrypt cost
   of 40 — from `hash`'s options, or from a stored string handed to
   `password.verify` — made the crate allocate 2^50 bytes and abort. Every hash

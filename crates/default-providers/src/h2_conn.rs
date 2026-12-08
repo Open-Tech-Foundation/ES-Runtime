@@ -254,8 +254,8 @@ async fn write_out<S: AsyncWrite + Unpin>(
 }
 
 /// The URL the guest sees: the listener's scheme, the authority the request
-/// named — `Host` if it sent one, else `:authority`, validated as on HTTP/1.1
-/// — or the bound address, and the path.
+/// named — `:authority`, else `Host` (see [`named_authority`]), validated as
+/// on HTTP/1.1 — or the bound address, and the path.
 fn request_url(origin: &str, named: Option<&[u8]>, path: Option<&[u8]>) -> Option<String> {
     let (scheme, fallback) = origin.split_once("://").unwrap_or(("http", origin));
     let host = match named.filter(|a| !a.is_empty()) {
@@ -274,6 +274,25 @@ fn request_url(origin: &str, named: Option<&[u8]>, path: Option<&[u8]>) -> Optio
         return None;
     }
     served_url(format!("{scheme}://{host}{path}"))
+}
+
+/// The authority an HTTP/2 request names. `:authority` when it is present —
+/// RFC 9113 §8.3.1: a recipient "MUST NOT use the Host header field to
+/// determine the target URI if :authority is present" — and `Host` only
+/// without one. Both present and naming different hosts is `Err`: the
+/// request is malformed (§8.3.1 again), and serving it would show the guest a
+/// host other than the one an intermediary routed it on (review F25). Compared
+/// as authorities are, ignoring ASCII case.
+fn named_authority<'a>(
+    authority: Option<&'a [u8]>,
+    host: Option<&'a [u8]>,
+) -> Result<Option<&'a [u8]>, ()> {
+    let authority = authority.filter(|a| !a.is_empty());
+    match (authority, host) {
+        (Some(a), Some(h)) if !a.eq_ignore_ascii_case(h) => Err(()),
+        (Some(a), _) => Ok(Some(a)),
+        (None, h) => Ok(h),
+    }
 }
 
 /// The answer's head as HTTP/2 sends it: lowercase names, without the fields
@@ -416,7 +435,12 @@ impl Driver {
             .iter()
             .find(|(n, _)| n == b"host")
             .map(|(_, v)| v.as_slice());
-        let named = host.or(pseudo.authority.as_deref());
+        let Ok(named) = named_authority(pseudo.authority.as_deref(), host) else {
+            // Two different hosts for one request: whichever the guest saw,
+            // a proxy in front may have routed on the other (review F25).
+            self.refuse(stream, b"400", end_stream);
+            return;
+        };
         let Some(url) = request_url(&ctx.origin, named, pseudo.path.as_deref()) else {
             // An authority that is not one never reaches the guest: there is
             // no URL both faithful to it and safe to route on.
@@ -835,6 +859,34 @@ mod tests {
 /// the guest lets go.
 #[cfg(test)]
 mod driver_tests {
+
+    /// Review F25: `:authority` names the target whenever it is present; a
+    /// `Host` that names a different host makes the request malformed; `Host`
+    /// alone is used only without `:authority`.
+    #[test]
+    fn authority_wins_over_host_and_a_mismatch_is_refused() {
+        let a: &[u8] = b"127.0.0.1:4779";
+        assert_eq!(super::named_authority(Some(a), None), Ok(Some(a)));
+        assert_eq!(super::named_authority(Some(a), Some(a)), Ok(Some(a)));
+        assert_eq!(
+            super::named_authority(Some(b"Example.COM"), Some(b"example.com")),
+            Ok(Some(&b"Example.COM"[..]))
+        );
+        assert_eq!(
+            super::named_authority(Some(a), Some(b"evil.example")),
+            Err(())
+        );
+        assert_eq!(
+            super::named_authority(None, Some(b"only-host.example")),
+            Ok(Some(&b"only-host.example"[..]))
+        );
+        assert_eq!(
+            super::named_authority(Some(b""), Some(b"h.example")),
+            Ok(Some(&b"h.example"[..]))
+        );
+        assert_eq!(super::named_authority(None, None), Ok(None));
+    }
+
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -959,6 +1011,33 @@ mod driver_tests {
         peer.exchange().await;
         let (request, _answer, _delivered, _upgrade) = rx.recv().await.unwrap();
         assert_eq!(request.url, "http://example.test/admin?b=1");
+    }
+
+    /// Review F25, over a connection: a `Host` naming another host than
+    /// `:authority` is answered 400 and never reaches the guest; one that
+    /// agrees is served at `:authority`.
+    #[tokio::test]
+    async fn a_host_that_disagrees_with_the_authority_is_refused() {
+        let (mut peer, mut rx, _drain) = start(Config::default(), Config::default());
+        let mut fields = get(b"/x");
+        fields.push((b"host", b"evil.example"));
+        let stream = peer.client.open_stream(fields, true).unwrap();
+        let events = peer.exchange().await;
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Headers { stream: s, pseudo, .. }
+            if *s == stream && pseudo.status == Some(400))),
+            "{events:?}"
+        );
+        assert!(rx.try_recv().is_err(), "the guest saw the request");
+
+        let mut fields = get(b"/y");
+        fields.push((b"host", b"EXAMPLE.test"));
+        peer.client.open_stream(fields, true).unwrap();
+        peer.exchange().await;
+        let (request, _answer, _delivered, _upgrade) = rx.recv().await.unwrap();
+        assert_eq!(request.url, "http://example.test/y");
     }
 
     #[tokio::test]
