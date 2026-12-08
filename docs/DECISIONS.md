@@ -5398,7 +5398,7 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 
 **Consequences:** most public servers do not offer ML-KEM-1024 alone, so `cnsa2` is for traffic between systems the operator configures, usually with `--tls-ca` naming a P-384 or RSA-3072 authority.
 
-### D272 — The jail is the only door: path components are typed, a sub-boundary is a jail, and WASI's filesystem moves to Rust · *Proposed (2026-12-08)* · *extends D180, amends D36*
+### D272 — The jail is the only door: path components are typed, a sub-boundary is a jail, and WASI's filesystem moves to Rust · *Accepted (2026-12-08)* · *extends D180, amends D36*
 
 **Context:** D180 made one `Jail` decide *which* path may be reached. Four external reviews of 0.50.0 (`ef3c4682`) found three boundary breaks, and none is a wrong policy. Each is a path built or used somewhere the jail never sees it:
 
@@ -5408,7 +5408,7 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 
 The common cause: **code outside the jail builds or acts on a security-relevant path.** A review of the jail cannot catch it, because the jail is not where it happens.
 
-**Decision (proposed, awaiting maintainer sign-off):**
+**Decision (maintainer, 2026-12-08):**
 
 - **A path component is a type.** `jail::Name` is one validated component: not empty, not `.` or `..`, no `/`, `\` or NUL. It is the only thing a jail operation that adds a component accepts — `temp_name(&Name)`, `make_temp(&Name, …)`, and every `Tree` and `Anchored` method that takes a name — so a string reaches an `*at` call only by surviving `Name::new`. Both arms of `anchor.rs` and `tree.rs` then share one check, and the compiler rejects a fourth caller that forgets it. `runtime:fs`'s `prefix` is parsed into a `Name` at the door and refused as `ERR_INVALID_PATH`, before anything is created.
 - **Module source is read through the jail.** `jail::read_confined(path, roots, shown)` resolves, confines to the roots the loader already uses (the project root and the packages it links, D234), pins the parent with the descriptor walk and opens the final name with `O_NOFOLLOW`, then reads from that descriptor. `NodeModuleLoader::load` and worker entry modules use it; it runs on the blocking pool. The read lists (`--allow-read`) still do not apply: imports are governed by the import policy, not by read grants (D21/D40), which is why this is a jail function over the loader's roots rather than `anchored(…, Access::Read)`. The `node_modules.rs` line leaves `fs-discipline.sh`. The line for `modules.rs` stays, with its reason narrowed: `FsModuleLoader` is the strict, documented-unconfined loader for embedders, and esrun does not install it.

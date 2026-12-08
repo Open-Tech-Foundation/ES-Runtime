@@ -106,7 +106,9 @@ is `""`.
 `makeTempDir` / `makeTempFile` default to the **base directory**, not the OS
 temp directory — that is outside the root jail. Pass `dir` to place them
 elsewhere inside it. Names are unpredictable, and nothing is cleaned up
-automatically.
+automatically. `prefix` is the start of one name: a `/`, `\` or NUL in it
+(and `:` on Windows) is `ERR_INVALID_PATH`. Put the entry somewhere else with
+`dir`.
 
 ```js
 const dir = await makeTempDir({ prefix: "build-" });

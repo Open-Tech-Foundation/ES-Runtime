@@ -160,6 +160,12 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **A temp-name prefix cannot leave its directory (D272).** `makeTempFile`
+  and `makeTempDir` passed `prefix` to the directory they create in
+  unchecked, so `{ prefix: "../x-" }` or an absolute prefix created an empty
+  entry outside the root jail, even under a scoped `--allow-write`. A `/`,
+  `\` or NUL in the prefix (and `:` on Windows) is now `ERR_INVALID_PATH`.
+
 - **An embedded-database row too large to return is an error.** A value of
   2 GiB or a row past it wrapped its length, and more than 32767 columns its
   count, so the rest of the batch was read as something else. Such a row now

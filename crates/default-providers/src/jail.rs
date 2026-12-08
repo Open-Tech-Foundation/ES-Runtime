@@ -27,6 +27,7 @@ use crate::path_allowlist::{Access, PathAllowlist};
 use crate::refusal::Refusal;
 
 mod anchor;
+mod name;
 mod tree;
 
 pub(crate) use anchor::{Anchored, OpenMode};

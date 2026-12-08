@@ -1360,6 +1360,55 @@ mod tests {
         assert_ne!(dir, again);
     }
 
+    /// The prefix becomes part of a name created inside a pinned directory, so
+    /// a separator in it would walk out of that directory, past the jail
+    /// (review F12, D272). Refused before anything is created, under the whole
+    /// jail and under the narrowest write grant alike.
+    #[tokio::test]
+    async fn a_temp_prefix_cannot_walk_out_of_its_directory() {
+        let (root, fs) = jail("temp-prefix");
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        let scoped =
+            SystemFileSystem::with_jail(Arc::new(Jail::new(&root, &root).with_write_allowlist(
+                crate::path_allowlist::PathAllowlist::parse(["out"], &root).unwrap(),
+            )));
+        let outside = std::env::temp_dir();
+        let marker = format!("esrun-escape-{}-", std::process::id());
+        let prefixes = [
+            format!("../{marker}"),
+            format!("../../../../../../{}/{marker}", outside.display()),
+            format!("{}/{marker}", outside.display()),
+            format!("sub/{marker}"),
+            format!("..\\{marker}"),
+            format!("{marker}\0"),
+        ];
+        for (fs, dir) in [(&fs, ""), (&fs, "out"), (&scoped, "out")] {
+            for prefix in &prefixes {
+                for directory in [true, false] {
+                    let made = if directory {
+                        fs.make_temp_dir(dir.into(), prefix.clone()).await
+                    } else {
+                        fs.make_temp_file(dir.into(), prefix.clone()).await
+                    };
+                    let error = made.expect_err(prefix);
+                    assert_eq!(
+                        error.code(),
+                        Some(ErrorCode::InvalidPath),
+                        "{prefix:?}: {error}"
+                    );
+                }
+            }
+        }
+        let escaped: Vec<_> = std::fs::read_dir(&outside)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(&marker))
+            .collect();
+        assert!(escaped.is_empty(), "created outside the jail: {escaped:?}");
+        assert_eq!(std::fs::read_dir(root.join("out")).unwrap().count(), 0);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     #[tokio::test]
     async fn real_path_resolves_dot_segments() {
         let (root, fs) = jail("realpath");

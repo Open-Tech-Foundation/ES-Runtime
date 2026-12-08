@@ -745,7 +745,7 @@ impl Anchored {
         use rustix::io::Errno;
         let dir = self.open_listing()?;
         for _ in 0..64 {
-            let name = super::tree::temp_name(prefix)?;
+            let name = super::name::Name::temp(prefix, &self.shown)?;
             let made = if directory {
                 mkdirat(&dir, name.as_str(), Mode::from(0o700))
             } else {
@@ -762,7 +762,7 @@ impl Anchored {
                 .map(drop)
             };
             match made {
-                Ok(()) => return Ok(self.path.join(name)),
+                Ok(()) => return Ok(self.path.join(&name)),
                 Err(Errno::EXIST) => continue,
                 Err(e) => return Err(failed(&self.shown, e.into())),
             }
@@ -1063,7 +1063,9 @@ impl Anchored {
     /// An exclusively created temp entry in the directory at the name.
     pub fn make_temp(&self, prefix: &str, directory: bool) -> Result<PathBuf, ProviderError> {
         for _ in 0..64 {
-            let path = self.target().join(super::tree::temp_name(prefix)?);
+            let path = self
+                .target()
+                .join(super::name::Name::temp(prefix, &self.shown)?);
             let made = if directory {
                 std::fs::create_dir(&path)
             } else {

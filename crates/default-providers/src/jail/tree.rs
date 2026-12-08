@@ -22,6 +22,7 @@ use es_runtime_common::ErrorCode;
 use es_runtime_providers::{BoxFuture, ProviderError, Tree};
 
 use super::Anchored;
+use super::name::Name;
 
 /// The pinned directory. Cheap to clone into a blocking task.
 pub(crate) struct PinnedTree {
@@ -106,10 +107,10 @@ impl Tree for PinnedTree {
     }
 }
 
-/// The components of a path relative to the pinned directory. Refuses what
-/// could name anything but a descendant: empty, absolute, `.`, `..`, an empty
-/// component, a backslash (a separator on Windows), and NUL.
-fn components<'p>(shown: &str, path: &'p str) -> Result<Vec<&'p str>, ProviderError> {
+/// The components of a path relative to the pinned directory, each a [`Name`]
+/// (D272): empty, absolute, `.`, `..`, an empty component, a backslash (a
+/// separator on Windows) and NUL are refused before anything is opened.
+fn components(shown: &str, path: &str) -> Result<Vec<Name>, ProviderError> {
     let invalid = |why: &str| ProviderError::Coded {
         code: ErrorCode::InvalidPath,
         message: format!("{shown}: {path:?} {why}"),
@@ -120,17 +121,9 @@ fn components<'p>(shown: &str, path: &'p str) -> Result<Vec<&'p str>, ProviderEr
     if path.starts_with('/') {
         return Err(invalid("is absolute; a tree takes paths relative to it"));
     }
-    if path.contains('\\') || path.contains('\0') {
-        return Err(invalid("contains a backslash or NUL"));
-    }
-    let parts: Vec<&str> = path.split('/').collect();
-    if parts
-        .iter()
-        .any(|part| part.is_empty() || *part == "." || *part == "..")
-    {
-        return Err(invalid("has an empty, . or .. component"));
-    }
-    Ok(parts)
+    path.split('/')
+        .map(|part| Name::new(part).map_err(|why| Name::refused(shown, path, why)))
+        .collect()
 }
 
 /// A link found where the tree needed a directory or a file.
@@ -144,14 +137,6 @@ fn link_refused(shown: &str, path: &str) -> ProviderError {
     }
 }
 
-/// An unpredictable directory name: `prefix` and 16 hex digits.
-pub(super) fn temp_name(prefix: &str) -> Result<String, ProviderError> {
-    let mut bytes = [0_u8; 8];
-    getrandom::fill(&mut bytes).map_err(|e| ProviderError::Entropy(e.to_string()))?;
-    let suffix: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    Ok(format!("{prefix}{suffix}"))
-}
-
 #[cfg(unix)]
 impl Inner {
     /// Opens (creating with `create`) each directory in `parts`, beneath the
@@ -159,7 +144,7 @@ impl Inner {
     fn dirs(
         &self,
         path: &str,
-        parts: &[&str],
+        parts: &[Name],
         create: bool,
     ) -> Result<std::os::fd::OwnedFd, ProviderError> {
         use rustix::fs::{Mode, OFlags, mkdirat, openat};
@@ -174,18 +159,18 @@ impl Inner {
         .map_err(|e| self.errno(path, e))?;
         for part in parts {
             if create {
-                match mkdirat(&dir, *part, Mode::from(0o777)) {
+                match mkdirat(&dir, part.as_str(), Mode::from(0o777)) {
                     Ok(()) | Err(Errno::EXIST) => {}
                     Err(e) => return Err(self.errno(path, e)),
                 }
             }
             dir = openat(
                 &dir,
-                *part,
+                part.as_str(),
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             )
-            .map_err(|e| self.refusal(&dir, part, path, e))?;
+            .map_err(|e| self.refusal(&dir, part.as_str(), path, e))?;
         }
         Ok(dir)
     }
@@ -205,7 +190,7 @@ impl Inner {
         )
         .map_err(|e| self.errno(path, e))?;
         for (index, part) in parts.iter().enumerate() {
-            let kind = match statat(&dir, *part, AtFlags::SYMLINK_NOFOLLOW) {
+            let kind = match statat(&dir, part.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(stat) => FileType::from_raw_mode(stat.st_mode),
                 Err(Errno::NOENT) => return Ok(()),
                 Err(e) => return Err(self.errno(path, e)),
@@ -218,11 +203,11 @@ impl Inner {
             }
             dir = openat(
                 &dir,
-                *part,
+                part.as_str(),
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             )
-            .map_err(|e| self.refusal(&dir, part, path, e))?;
+            .map_err(|e| self.refusal(&dir, part.as_str(), path, e))?;
         }
         Ok(())
     }
@@ -240,8 +225,8 @@ impl Inner {
         } else {
             OFlags::TRUNC
         };
-        let fd = openat(&dir, *name, flags, Mode::from(0o666))
-            .map_err(|e| self.refusal(&dir, name, path, e))?;
+        let fd = openat(&dir, name.as_str(), flags, Mode::from(0o666))
+            .map_err(|e| self.refusal(&dir, name.as_str(), path, e))?;
         std::fs::File::from(fd)
             .write_all(data)
             .map_err(|e| self.io(path, e))
@@ -256,7 +241,7 @@ impl Inner {
         let to_dir = self.dirs(to, to_parents, true)?;
         // `renameat` acts on names: a link at `from` is moved as a link, and
         // one at `to` is replaced rather than written through.
-        rustix::fs::renameat(&from_dir, *from_name, &to_dir, *to_name)
+        rustix::fs::renameat(&from_dir, from_name.as_str(), &to_dir, to_name.as_str())
             .map_err(|e| self.errno(to, e))
     }
 
@@ -266,21 +251,21 @@ impl Inner {
         let parts = components(&self.shown, path)?;
         let (name, parents) = parts.split_last().expect("components is never empty");
         let dir = self.dirs(path, parents, false)?;
-        let stat =
-            statat(&dir, *name, AtFlags::SYMLINK_NOFOLLOW).map_err(|e| self.errno(path, e))?;
+        let stat = statat(&dir, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(|e| self.errno(path, e))?;
         if FileType::from_raw_mode(stat.st_mode) == FileType::Directory {
             let child = openat(
                 &dir,
-                *name,
+                name.as_str(),
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             )
-            .map_err(|e| self.refusal(&dir, name, path, e))?;
+            .map_err(|e| self.refusal(&dir, name.as_str(), path, e))?;
             super::anchor::empty(&child, &self.shown, 0)?;
             drop(child);
-            unlinkat(&dir, *name, AtFlags::REMOVEDIR).map_err(|e| self.errno(path, e))
+            unlinkat(&dir, name.as_str(), AtFlags::REMOVEDIR).map_err(|e| self.errno(path, e))
         } else {
-            unlinkat(&dir, *name, AtFlags::empty()).map_err(|e| self.errno(path, e))
+            unlinkat(&dir, name.as_str(), AtFlags::empty()).map_err(|e| self.errno(path, e))
         }
     }
 
@@ -288,21 +273,12 @@ impl Inner {
         use rustix::fs::{Mode, mkdirat};
         use rustix::io::Errno;
 
-        if prefix.contains('/') || prefix.contains('\\') || prefix.contains('\0') {
-            return Err(ProviderError::Coded {
-                code: ErrorCode::InvalidPath,
-                message: format!(
-                    "{}: a temp directory prefix cannot contain a separator",
-                    self.shown
-                ),
-            });
-        }
         for _ in 0..16 {
-            let name = temp_name(prefix)?;
+            let name = Name::temp(prefix, &self.shown)?;
             match mkdirat(&self.dir, name.as_str(), Mode::from(0o700)) {
-                Ok(()) => return Ok(name),
+                Ok(()) => return Ok(name.to_string()),
                 Err(Errno::EXIST) => continue,
-                Err(e) => return Err(self.errno(&name, e)),
+                Err(e) => return Err(self.errno(name.as_str(), e)),
             }
         }
         Err(ProviderError::Other(format!(
@@ -360,7 +336,7 @@ impl Inner {
     fn dirs(
         &self,
         path: &str,
-        parts: &[&str],
+        parts: &[Name],
         create: bool,
     ) -> Result<std::path::PathBuf, ProviderError> {
         let mut at = self.dir.clone();
@@ -440,21 +416,12 @@ impl Inner {
     }
 
     fn make_temp_dir(&self, prefix: &str) -> Result<String, ProviderError> {
-        if prefix.contains('/') || prefix.contains('\\') || prefix.contains('\0') {
-            return Err(ProviderError::Coded {
-                code: ErrorCode::InvalidPath,
-                message: format!(
-                    "{}: a temp directory prefix cannot contain a separator",
-                    self.shown
-                ),
-            });
-        }
         for _ in 0..16 {
-            let name = temp_name(prefix)?;
+            let name = Name::temp(prefix, &self.shown)?;
             match std::fs::create_dir(self.dir.join(&name)) {
-                Ok(()) => return Ok(name),
+                Ok(()) => return Ok(name.to_string()),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(self.io(&name, e)),
+                Err(e) => return Err(self.io(name.as_str(), e)),
             }
         }
         Err(ProviderError::Other(format!(
@@ -577,10 +544,24 @@ mod tests {
     fn paths_that_could_leave_the_directory_are_invalid() {
         let root = scratch("paths");
         let t = tree(&root, "out");
-        for path in ["", "/etc/x", "../x", "a/../../x", "./x", "a//b", "a\\b"] {
+        for path in [
+            "",
+            "/etc/x",
+            "../x",
+            "a/../../x",
+            "./x",
+            "a//b",
+            "a\\b",
+            "a\0b",
+        ] {
             let error = block(t.write(path.into(), b"no".to_vec(), false)).expect_err(path);
             assert_eq!(error.code(), Some(ErrorCode::InvalidPath), "{path:?}");
         }
+        for prefix in ["../x-", "/tmp/x-", "a/b-", "a\\b-", "x\0"] {
+            let error = block(t.make_temp_dir(prefix.into())).expect_err(prefix);
+            assert_eq!(error.code(), Some(ErrorCode::InvalidPath), "{prefix:?}");
+        }
+        assert_eq!(std::fs::read_dir(root.join("out")).unwrap().count(), 0);
         std::fs::remove_dir_all(&root).ok();
     }
 }

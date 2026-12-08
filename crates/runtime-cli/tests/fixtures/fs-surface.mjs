@@ -25,6 +25,15 @@ console.log(`TEMPDIR unique:${dir !== other}`);
 const tmpFile = await makeTempFile({ dir, prefix: "f-" });
 console.log(`TEMPFILE inside:${tmpFile.startsWith(dir)}`);
 
+// The prefix is part of one name: a separator in it would walk out of the
+// directory, past the jail (D272).
+for (const prefix of ["../escape-", "/tmp/escape-", "sub/escape-"]) {
+  for (const make of [makeTempFile, makeTempDir]) {
+    const code = await make({ dir, prefix }).then(() => "made", (e) => e.code);
+    console.log(`TEMP prefix:${prefix} ${make.name}:${code}`);
+  }
+}
+
 await write(`${dir}/src.txt`, "hello world");
 const copied = await copy(`${dir}/src.txt`, `${dir}/dst.txt`);
 console.log(`COPY bytes:${copied} same:${(await file(`${dir}/dst.txt`).text()) === "hello world"}`);

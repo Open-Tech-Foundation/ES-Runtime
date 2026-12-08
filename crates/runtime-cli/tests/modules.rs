@@ -2320,6 +2320,12 @@ fn the_added_fs_surface_works_against_a_real_disk() {
     assert!(stdout.contains("TEMPDIR named:true"), "{stdout}");
     assert!(stdout.contains("TEMPDIR unique:true"), "{stdout}");
     assert!(stdout.contains("TEMPFILE inside:true"), "{stdout}");
+    for prefix in ["../escape-", "/tmp/escape-", "sub/escape-"] {
+        for make in ["makeTempFile", "makeTempDir"] {
+            let line = format!("TEMP prefix:{prefix} {make}:ERR_INVALID_PATH");
+            assert!(stdout.contains(&line), "{line}\n{stdout}");
+        }
+    }
     assert!(stdout.contains("COPY bytes:11 same:true"), "{stdout}");
     assert!(stdout.contains("TRUNCATE text:hello"), "{stdout}");
     assert!(stdout.contains("REALPATH clean:true"), "{stdout}");
