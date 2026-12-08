@@ -5448,3 +5448,20 @@ The common cause: **code outside the jail builds or acts on a security-relevant 
 5. The escape corpus across every door.
 
 The site's WASI reference keeps its promises — preopens isolated from each other, "the only files the guest can reach" — and they become true. It gains `lstat`, `readlink` and the symlink file type. The provider crates change their `SyncFileSystem` signature (not published, D66).
+
+### D273 — Wasm memory counts against an agent's `memory` ceiling · *Proposed (2026-12-08)* · *amends D227*
+
+**Context:** review F26 (0.50.0). A worker under `memory: 16` allocated and touched a 512 MiB `WebAssembly.Memory`; an isolate under `memory: 16` touched 1 GiB. `memory` is documented as holding the agent's heap and its `ArrayBuffer`s, and a wasm memory's `buffer` is an `ArrayBuffer` — but V8 backs it from its own page reservation, not from the `ArrayBuffer::Allocator` D227 installed, so `BufferBudget` never sees it. Code with no capability at all can therefore take the process's memory, which is the failure the per-agent ceiling exists to prevent. Measured on the current build (`v8` 152.2): V8's own external-memory counter, the value `Isolate::AdjustAmountOfExternalAllocatedMemory(0)` returns, rises by a wasm memory's committed size on creation and on every `grow` — from JavaScript or from the `memory.grow` instruction alike, because both go through `WasmMemoryObject::Grow`. `HeapStatistics::external_memory()` does not: it is the `ArrayBuffer` and external-string bytes only. The difference between the two is the wasm memory (and V8's estimate of compiled wasm code), on the agent's own isolate.
+
+**Decision (proposed):**
+- **What is counted.** An agent with `memory` holds `ArrayBuffer`s *and* wasm memory to it together: the bytes `BufferBudget` holds, plus V8's external counter less the `ArrayBuffer` bytes it already includes. The heap stays held to `memory` separately, as D227 has it.
+- **Where it is checked.** On the agent's own thread, the only place its isolate can be read: (1) by an interrupt that the watchdog requests every 10 ms while the agent's code runs, as `cpuTime` (D227 phase 3) is checked — V8 runs it at the next interrupt point, which a wasm loop reaches at every back edge; and (2) at the end of every turn. One request is outstanding per agent at a time, so an idle agent does not accumulate them.
+- **Over the ceiling, the agent ends:** `ERR_WORKER_OUT_OF_MEMORY` for a worker, `ERR_ISOLATE_MEMORY_LIMIT` for an isolate — the errors reaching the heap ceiling already gives. Terminated, not refused: a wasm allocation has no failure V8 lets the embedder inject, and the guest cannot be trusted to handle a `grow` that returns `-1` after its memory was already committed.
+- **The bound, stated.** A ceiling checked every 10 ms is not exact: a guest can touch what it can fault in within one interval past it before it ends. A reservation that is never touched costs address space, not memory. The internals page states the bound and the committed probe that measures it (`bench/`), rather than the docs claiming an exact ceiling.
+- **The main agent is unchanged.** `--max-heap` promises a heap ceiling and nothing about buffers; it keeps that promise.
+
+**Rejected:**
+- **`--wasm-max-mem-pages`** and **`--enforce-global-heap-limit`:** both process-wide; the first caps each memory, not an agent's total, and the second ties off-heap memory to 8× the heap ceiling.
+- **Clamping the declared maximum** by rewriting a module's memory section and wrapping `WebAssembly.Memory`: bounds each memory, not their sum; a compiled module can move between agents with different ceilings; and it rewrites the program the user gave us.
+- **A counting page allocator,** as `BufferBudget` counts buffers: V8 takes wasm pages from the platform's page allocator, one per process, which the `v8` crate does not let an embedder replace.
+- **Checking only in JavaScript** (`new WebAssembly.Memory`, `grow()`): misses module-defined memories and the `memory.grow` instruction, which never re-enter JavaScript.
