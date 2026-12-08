@@ -95,6 +95,13 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **A password hash cannot abort the process (review F13).** An scrypt cost
+  of 40 — from `hash`'s options, or from a stored string handed to
+  `password.verify` — made the crate allocate 2^50 bytes and abort. Every hash
+  is now held to 1 GiB of memory, and a stored hash to bounded time (argon2
+  `t` and `p`, scrypt `p`, bcrypt cost ≤ 18), each a `RangeError` before
+  anything is allocated.
+
 - **Wasm memory counts against a worker's or isolate's `memory` (D273).** A
   `WebAssembly.Memory` was outside the ceiling: a worker given 16 MB touched
   512 MiB of it, and an isolate — which holds no capability — 1 GiB. Wasm

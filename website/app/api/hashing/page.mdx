@@ -131,6 +131,14 @@ Defaults follow the OWASP Password Storage Cheat Sheet.
 The stored string carries the algorithm, parameters and salt, and verification
 reads them from it — so raising the cost never invalidates existing hashes.
 
+**Limits.** No hash may use more than **1 GiB** — argon2's `memoryCost`,
+scrypt's `128 × blockSize × 2^cost` — and scrypt's `blockSize` is at most 32;
+past either, `hash` and `verify` throw a `RangeError` before anything is
+allocated. A **stored** hash is also held to the time it may take, since
+whoever wrote the string chose it: argon2 `t` ≤ 16 and `p` ≤ 16, scrypt
+`p` ≤ 16, bcrypt cost ≤ 18. The time a caller asks for in `hash`'s options is
+theirs; `--timeout` or a signal stops it.
+
 ```js
 if (await password.verify(input, user.hash)) {
   if (password.needsRehash(user.hash)) user.hash = await password.hash(input);

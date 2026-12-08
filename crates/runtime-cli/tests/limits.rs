@@ -192,6 +192,45 @@ fn a_timeout_stops_a_slow_password_hash_promptly() {
     );
 }
 
+/// Review F13: a stored hash whose parameters would allocate terabytes
+/// aborted the process from `password.verify`. Each is now a `RangeError` the
+/// program can catch, from a stored string and from `hash`'s options. A stored
+/// hash's time cost is held too; a caller's own is theirs to spend (D256).
+#[test]
+fn a_password_hash_past_the_ceiling_is_an_error_not_an_abort() {
+    let out = esrun(
+        &[],
+        r#"import { password } from 'runtime:hashing';
+        const tail = '$5wvvp+UOQJkP7dXxJLkz+w$+8UIUhX1g+JmqTCD1/pWqeOlA64/PoxW3bHG88q89U0';
+        const tries = {
+          verifyScrypt: () => password.verify('x', '$scrypt$ln=40,r=8,p=1' + tail),
+          verifyArgon2: () => password.verify('x', '$argon2id$v=19$m=1099511627776,t=2,p=1' + tail),
+          hashScrypt: () => password.hash('x', { algorithm: 'scrypt', cost: 40 }),
+          hashArgon2: () => password.hash('x', { memoryCost: 2 ** 21 }),
+          verifyArgon2Time: () => password.verify('x', '$argon2id$v=19$m=19456,t=2147483648,p=1' + tail),
+          verifyBcrypt: () => password.verify('x', '$2b$30$abcdefghijklmnopqrstuuJ8Bm3XyoqWrmHNHdGhq9pt7FC9xXWkO'),
+        };
+        for (const [name, run] of Object.entries(tries)) {
+          try { await run(); console.log(name, 'ran'); }
+          catch (e) { console.log(name, e.name); }
+        }"#,
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            "verifyScrypt RangeError",
+            "verifyArgon2 RangeError",
+            "hashScrypt RangeError",
+            "hashArgon2 RangeError",
+            "verifyArgon2Time RangeError",
+            "verifyBcrypt RangeError"
+        ]
+    );
+}
+
 /// Past the inline bound a symmetric operation runs on the pool (D241); what it
 /// computes must not change with where it ran. Checked against
 /// `runtime:hashing`'s synchronous `hash()`, a separate code path, on either

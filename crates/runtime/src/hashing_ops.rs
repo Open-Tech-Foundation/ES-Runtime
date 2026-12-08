@@ -400,12 +400,132 @@ fn u32_field(fields: &[(String, Value)], name: &str, fallback: u32) -> u32 {
         .unwrap_or(fallback)
 }
 
+/// The most a password hash may ask for (review F13).
+///
+/// **Memory, always.** No timeout takes back an allocation, and scrypt's crate
+/// aborted the process allocating 2^50 bytes — so `hash`'s options and a
+/// stored string alike are held to [`MEMORY_BYTES`](ceiling::MEMORY_BYTES)
+/// before anything is allocated.
+///
+/// **Time, only in `verify`.** Time a caller asks for is theirs to spend, and a
+/// timeout or signal stops it (D256). A stored hash's cost was chosen by
+/// whoever wrote the string — an imported user, a tenant's record — so
+/// `verify` holds it to these bounds too. Each is several times what the
+/// strongest published guidance asks for.
+mod ceiling {
+    /// Memory any one hash may use: argon2's `m`, scrypt's `128·r·N`.
+    pub const MEMORY_BYTES: u64 = 1 << 30;
+    /// argon2 passes.
+    pub const ARGON2_TIME: u32 = 16;
+    /// argon2 lanes and scrypt's `p`.
+    pub const PARALLELISM: u32 = 16;
+    /// bcrypt's log2 rounds, in a stored hash: 2^18 expansions, tens of seconds.
+    pub const BCRYPT_COST: u32 = 18;
+    /// scrypt's block size `r`.
+    pub const SCRYPT_BLOCK_SIZE: u32 = 32;
+}
+
+fn over(what: &str, value: u64, most: u64) -> OpError {
+    OpError::new(
+        ExceptionClass::RangeError,
+        format!("{what} {value} is over the most a password hash may ask for ({most})"),
+    )
+}
+
+/// Who chose the parameters: the caller, through `hash`'s options, or the
+/// author of a stored string `verify` was handed.
+#[derive(Clone, Copy, PartialEq)]
+enum Chosen {
+    ByCaller,
+    InStoredHash,
+}
+
+/// Holds argon2's parameters to [`ceiling`].
+fn argon2_within(memory_kib: u64, time: u64, lanes: u64, chosen: Chosen) -> Result<(), OpError> {
+    let memory_most = ceiling::MEMORY_BYTES / 1024;
+    if memory_kib > memory_most {
+        return Err(over("argon2 memoryCost (KiB)", memory_kib, memory_most));
+    }
+    if chosen == Chosen::ByCaller {
+        return Ok(());
+    }
+    if time > u64::from(ceiling::ARGON2_TIME) {
+        return Err(over("argon2 timeCost", time, ceiling::ARGON2_TIME.into()));
+    }
+    if lanes > u64::from(ceiling::PARALLELISM) {
+        return Err(over(
+            "argon2 parallelism",
+            lanes,
+            ceiling::PARALLELISM.into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Holds scrypt's parameters to [`ceiling`]: its memory is `128·r·2^ln`, and
+/// `p` multiplies its time.
+fn scrypt_within(log_n: u64, r: u64, p: u64, chosen: Chosen) -> Result<(), OpError> {
+    if r > u64::from(ceiling::SCRYPT_BLOCK_SIZE) {
+        return Err(over(
+            "scrypt blockSize",
+            r,
+            ceiling::SCRYPT_BLOCK_SIZE.into(),
+        ));
+    }
+    if chosen == Chosen::InStoredHash && p > u64::from(ceiling::PARALLELISM) {
+        return Err(over("scrypt parallelism", p, ceiling::PARALLELISM.into()));
+    }
+    let memory = 1u128
+        .checked_shl(u32::try_from(log_n).unwrap_or(u32::MAX))
+        .map_or(u128::MAX, |n| {
+            n.saturating_mul(128).saturating_mul(u128::from(r))
+        });
+    if memory > u128::from(ceiling::MEMORY_BYTES) {
+        return Err(OpError::new(
+            ExceptionClass::RangeError,
+            format!(
+                "scrypt cost {log_n} with blockSize {r} needs more memory than a password hash may use ({} MiB)",
+                ceiling::MEMORY_BYTES >> 20
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn bcrypt_within(cost: u64) -> Result<(), OpError> {
+    if cost > u64::from(ceiling::BCRYPT_COST) {
+        return Err(over("bcrypt cost", cost, ceiling::BCRYPT_COST.into()));
+    }
+    Ok(())
+}
+
+/// bcrypt's cost from a `$2b$NN$…` string; `None` when it is not one.
+fn bcrypt_cost(stored: &str) -> Option<u64> {
+    stored.split('$').nth(2)?.parse().ok()
+}
+
 fn password_hash(
     algorithm: &str,
     password: &[u8],
     salt: &[u8],
     params: PwParams,
 ) -> Result<String, OpError> {
+    // Memory only: the time asked for is the caller's to spend (D256).
+    match algorithm {
+        "argon2id" | "argon2i" | "argon2d" => argon2_within(
+            params.memory.into(),
+            params.time.into(),
+            params.parallelism.into(),
+            Chosen::ByCaller,
+        )?,
+        "scrypt" => scrypt_within(
+            params.cost.into(),
+            params.block_size.into(),
+            params.parallelism.into(),
+            Chosen::ByCaller,
+        )?,
+        _ => {}
+    }
     match algorithm {
         "argon2id" | "argon2i" | "argon2d" => {
             use argon2::{Algorithm, Argon2, Params, PasswordHasher, Version};
@@ -472,6 +592,10 @@ fn password_hash(
 fn password_verify(password: &[u8], stored: &str) -> Result<bool, OpError> {
     // A `$2a$`/`$2b$`/`$2y$` prefix is bcrypt's own format, not PHC.
     if stored.starts_with("$2") {
+        // A cost the crate refuses anyway (over 31) is its error to give.
+        if let Some(cost) = bcrypt_cost(stored) {
+            bcrypt_within(cost)?;
+        }
         // The truncating form, deliberately: a stored hash may have been
         // written by an implementation that truncated (they nearly all do), so
         // verification has to compute what *that* implementation computed.
@@ -483,6 +607,22 @@ fn password_verify(password: &[u8], stored: &str) -> Result<bool, OpError> {
     let parsed = PasswordHash::new(stored)
         .map_err(|e| type_error(format!("unreadable password hash: {e}")))?;
     let algorithm = parsed.algorithm.as_str();
+    // The parameters as the string states them, held before anything is
+    // allocated for them. A missing one is the crate's to refuse.
+    let param = |name: &str| -> u64 {
+        parsed
+            .params
+            .get_str(name)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    };
+    match algorithm {
+        "argon2id" | "argon2i" | "argon2d" => {
+            argon2_within(param("m"), param("t"), param("p"), Chosen::InStoredHash)?;
+        }
+        "scrypt" => scrypt_within(param("ln"), param("r"), param("p"), Chosen::InStoredHash)?,
+        _ => {}
+    }
     let verified = match algorithm {
         "argon2id" | "argon2i" | "argon2d" => argon2::Argon2::default()
             .verify_password(password, &parsed)
@@ -863,6 +1003,76 @@ mod tests {
         .unwrap();
         assert!(weak.contains("m=32,t=1,p=1"), "{weak}");
         assert!(password_verify(b"pw", &weak).unwrap());
+    }
+
+    /// Review F13: parameters that would allocate terabytes or loop for hours
+    /// are refused before the crate sees them — from `hash`'s options, and from
+    /// a stored string handed to `verify`, which the program may not have
+    /// written. The scrypt one aborted the process.
+    #[test]
+    fn hash_parameters_past_the_ceiling_are_refused_not_run() {
+        fn range<T>(result: Result<T, OpError>) {
+            let Err(error) = result else {
+                panic!("accepted");
+            };
+            assert!(
+                error.to_string().contains("a password hash may"),
+                "not refused by the ceiling: {error}"
+            );
+        }
+        // scrypt: 128·r·2^ln, held to 1 GiB.
+        let stored = Chosen::InStoredHash;
+        assert!(scrypt_within(20, 8, 1, stored).is_ok(), "exactly 1 GiB");
+        for (ln, r, p) in [(21, 8, 1), (40, 8, 1), (63, 8, 1), (17, 33, 1), (17, 8, 17)] {
+            range(scrypt_within(ln, r, p, stored));
+        }
+        let salt = "5wvvp+UOQJkP7dXxJLkz+w";
+        let digest = "+8UIUhX1g+JmqTCD1/pWqeOlA64/PoxW3bHG88q89U0";
+        range(password_verify(
+            b"x",
+            &format!("$scrypt$ln=40,r=8,p=1${salt}${digest}"),
+        ));
+        // argon2: m, t and p, from a stored string.
+        range(password_verify(
+            b"x",
+            &format!("$argon2id$v=19$m=1073741824,t=2,p=1${salt}${digest}"),
+        ));
+        range(password_verify(
+            b"x",
+            &format!("$argon2id$v=19$m=19456,t=2147483648,p=1${salt}${digest}"),
+        ));
+        range(password_verify(
+            b"x",
+            &format!("$argon2id$v=19$m=19456,t=2,p=64${salt}${digest}"),
+        ));
+        // bcrypt: past 18 from the string; the crate's own limit (31) beyond.
+        range(password_verify(
+            b"x",
+            "$2b$31$abcdefghijklmnopqrstuuJ8Bm3XyoqWrmHNHdGhq9pt7FC9xXWkO",
+        ));
+        // And from `hash`'s options: memory is held; time is the caller's to
+        // spend, and a timeout stops it (D256).
+        let options = |memory, time, parallelism, cost, block_size| PwParams {
+            memory,
+            time,
+            parallelism,
+            cost,
+            block_size,
+        };
+        range(password_hash(
+            "scrypt",
+            b"x",
+            &[1; 16],
+            options(0, 0, 1, 40, 8),
+        ));
+        range(password_hash(
+            "argon2id",
+            b"x",
+            &[1; 16],
+            options(1 << 21, 2, 1, 0, 0),
+        ));
+        assert!(argon2_within(19456, 1 << 31, 1, Chosen::ByCaller).is_ok());
+        assert!(scrypt_within(17, 8, 64, Chosen::ByCaller).is_ok());
     }
 
     #[test]
