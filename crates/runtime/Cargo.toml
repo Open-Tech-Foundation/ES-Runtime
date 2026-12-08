@@ -47,14 +47,13 @@ ml-dsa.workspace = true
 md-5.workspace = true
 ripemd.workspace = true
 blake3.workspace = true
-twox-hash.workspace = true
-crc32fast.workspace = true
-crc32c.workspace = true
 argon2.workspace = true
 bcrypt.workspace = true
 scrypt.workspace = true
 subtle.workspace = true
 base64.workspace = true
+# CompressionStream, runtime:archive and the checksums of runtime:hashing.
+otf-compress.workspace = true
 flate2 = "1.1"
 # runtime:archive (DECISIONS D174): tar/tar.gz in and out, zip in and out.
 tar.workspace = true

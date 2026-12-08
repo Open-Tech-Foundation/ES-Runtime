@@ -488,9 +488,9 @@ dependencies = [
 
 [[package]]
 name = "brotli-decompressor"
-version = "6.3.1"
+version = "6.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75c74c9c51b9140663e196b5fb88bc94c334d7a497c8311cb759d8557874747f"
+checksum = "968e28b51837a735d00f25c8d10cca6ab376cec4813a65bb8eab1bbce97502c2"
 dependencies = [
  "alloc-no-stdlib",
  "alloc-stdlib",
@@ -1306,8 +1306,6 @@ dependencies = [
  "blake3",
  "brotli",
  "cbc",
- "crc32c",
- "crc32fast",
  "ctr",
  "ed25519-dalek",
  "encoding_rs",
@@ -1325,6 +1323,7 @@ dependencies = [
  "md-5",
  "ml-dsa",
  "ml-kem",
+ "otf-compress",
  "otf-pdf",
  "otf-pixels",
  "p256",
@@ -1348,7 +1347,6 @@ dependencies = [
  "thiserror",
  "toml",
  "tracing",
- "twox-hash",
  "url",
  "urlpattern",
  "x25519-dalek",
@@ -2993,6 +2991,16 @@ name = "opaque-debug"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
+
+[[package]]
+name = "otf-compress"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4fd6ebd219587a8678e7c9bc25e2bba2c26162bdb92cbdd0e853129c9bacd965"
+dependencies = [
+ "brotli",
+ "brotli-decompressor",
+]
 
 [[package]]
 name = "otf-pdf"

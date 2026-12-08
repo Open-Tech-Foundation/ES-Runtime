@@ -229,13 +229,13 @@ ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc"] }
 md-5 = "0.11.0"
 ripemd = "0.2.0"
 blake3 = "1.8.9"
-# The non-cryptographic set. `twox-hash`, `crc32fast` and `crc32c` were already
-# in the tree transitively; naming them here makes the dependency deliberate
-# rather than inherited. `random` is off: it pulls `rand` only to seed a
-# HashMap hasher, which is not how this runtime gets randomness (D9).
-twox-hash = { version = "2.1.5", default-features = false, features = ["std", "alloc", "xxhash64", "xxhash3_64"] }
+# Our own compression and the non-cryptographic checksums (CRC-32, CRC-32C,
+# xxHash) of runtime:hashing (Open-Tech-Foundation/Compress): safe Rust,
+# `unsafe` forbidden. Brotli encoding wraps the Dropbox crate, behind
+# `brotli-encode`.
+otf-compress = { version = "0.3.0", features = ["brotli-encode", "std"] }
+# esdev's upgrade checks; goes when esdev moves to otf-compress.
 crc32fast = "1.5.6"
-crc32c = "0.6.9"
 # Password hashing. `getrandom` is off on all three: a salt is drawn by the JS
 # side from `crypto.getRandomValues`, so it comes from the Entropy provider like
 # every other random byte here, and the ops stay pure computation (D57).

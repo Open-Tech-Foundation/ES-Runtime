@@ -50,7 +50,6 @@ use es_runtime_common::ExceptionClass;
 use es_runtime_engine::{Engine, OpDecl, OpError, Value};
 use hmac::{Hmac, Mac};
 use sha2::Digest as _;
-use std::hash::Hasher as _;
 use subtle::ConstantTimeEq as _;
 
 /// Every algorithm `hash()` and `new Hasher()` accept — the cryptographic ones
@@ -142,10 +141,10 @@ impl Alg {
             // Big-endian, so the hex form reads as the number the algorithm
             // names — `xxhash64` of "" is `ef46db3751d8e999`, as its own test
             // vectors write it, not the byte-swapped mirror.
-            Alg::XxHash64 => twox_hash::XxHash64::oneshot(0, data).to_be_bytes().to_vec(),
-            Alg::XxHash3 => twox_hash::XxHash3_64::oneshot(data).to_be_bytes().to_vec(),
-            Alg::Crc32 => crc32fast::hash(data).to_be_bytes().to_vec(),
-            Alg::Crc32c => crc32c::crc32c(data).to_be_bytes().to_vec(),
+            Alg::XxHash64 => otf_compress::Xxh64::of(data, 0).to_be_bytes().to_vec(),
+            Alg::XxHash3 => otf_compress::Xxh3::of(data, 0).to_be_bytes().to_vec(),
+            Alg::Crc32 => otf_compress::Crc32::of(data).to_be_bytes().to_vec(),
+            Alg::Crc32c => otf_compress::Crc32c::of(data).to_be_bytes().to_vec(),
         }
     }
 }
@@ -167,10 +166,10 @@ enum State {
     Blake3(Box<blake3::Hasher>),
     Md5(md5::Md5),
     Ripemd160(ripemd::Ripemd160),
-    XxHash64(twox_hash::XxHash64),
-    XxHash3(Box<twox_hash::XxHash3_64>),
-    Crc32(crc32fast::Hasher),
-    Crc32c(u32),
+    XxHash64(Box<otf_compress::Xxh64>),
+    XxHash3(Box<otf_compress::Xxh3>),
+    Crc32(otf_compress::Crc32),
+    Crc32c(otf_compress::Crc32c),
 }
 
 impl State {
@@ -187,10 +186,10 @@ impl State {
             Alg::Blake3 => State::Blake3(Box::default()),
             Alg::Md5 => State::Md5(md5::Md5::new()),
             Alg::Ripemd160 => State::Ripemd160(ripemd::Ripemd160::new()),
-            Alg::XxHash64 => State::XxHash64(twox_hash::XxHash64::with_seed(0)),
-            Alg::XxHash3 => State::XxHash3(Box::new(twox_hash::XxHash3_64::new())),
-            Alg::Crc32 => State::Crc32(crc32fast::Hasher::new()),
-            Alg::Crc32c => State::Crc32c(0),
+            Alg::XxHash64 => State::XxHash64(Box::new(otf_compress::Xxh64::new(0))),
+            Alg::XxHash3 => State::XxHash3(Box::new(otf_compress::Xxh3::new(0))),
+            Alg::Crc32 => State::Crc32(otf_compress::Crc32::new()),
+            Alg::Crc32c => State::Crc32c(otf_compress::Crc32c::new()),
         }
     }
 
@@ -209,10 +208,10 @@ impl State {
             }
             State::Md5(h) => h.update(data),
             State::Ripemd160(h) => h.update(data),
-            State::XxHash64(h) => h.write(data),
-            State::XxHash3(h) => h.write(data),
+            State::XxHash64(h) => h.update(data),
+            State::XxHash3(h) => h.update(data),
             State::Crc32(h) => h.update(data),
-            State::Crc32c(crc) => *crc = crc32c::crc32c_append(*crc, data),
+            State::Crc32c(h) => h.update(data),
         }
     }
 
@@ -231,8 +230,8 @@ impl State {
             State::Ripemd160(h) => h.finalize().to_vec(),
             State::XxHash64(h) => h.finish().to_be_bytes().to_vec(),
             State::XxHash3(h) => h.finish().to_be_bytes().to_vec(),
-            State::Crc32(h) => h.finalize().to_be_bytes().to_vec(),
-            State::Crc32c(crc) => crc.to_be_bytes().to_vec(),
+            State::Crc32(h) => h.finish().to_be_bytes().to_vec(),
+            State::Crc32c(h) => h.finish().to_be_bytes().to_vec(),
         }
     }
 }
@@ -927,6 +926,70 @@ mod tests {
             hex(&hmac_sign(Alg::Md5, key, data).unwrap()),
             "750c783e6ab0b503eaa86e310a5db738"
         );
+    }
+
+    /// The checksums past the short vectors: lengths that reach XXH3's
+    /// long-input path (over 240 bytes) and the CRCs' bulk loops, one-shot
+    /// and streamed in uneven pieces. The expected values were computed with
+    /// `crc32fast`, `crc32c` and `twox-hash`, which these replaced.
+    #[test]
+    fn checksums_match_the_reference_crates_on_long_input() {
+        let vectors = [
+            (
+                16,
+                "526fdea4",
+                "15083c00",
+                "b1a375c6bd6ba7af",
+                "222e9aead6bddd51",
+            ),
+            (
+                241,
+                "1efefde8",
+                "cb6709c4",
+                "a6401b72569001b5",
+                "bc424a2c480dd281",
+            ),
+            (
+                1000,
+                "5b8f28ce",
+                "58d0b1e7",
+                "b260521730b6d8d9",
+                "a067b58e6ea5d2f2",
+            ),
+            (
+                4096,
+                "7ebc569c",
+                "9dc6c5b3",
+                "04bfc7ca6498362a",
+                "84d9e7ce664c8217",
+            ),
+            (
+                100_003,
+                "732376ce",
+                "89ba2ae8",
+                "3b98e4b47391ed90",
+                "25ba638a3c66d20f",
+            ),
+        ];
+        for (n, crc32, crc32c, xxh64, xxh3) in vectors {
+            let data: Vec<u8> = (0..n as u32)
+                .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+                .collect();
+            for (name, want) in [
+                ("crc32", crc32),
+                ("crc32c", crc32c),
+                ("xxhash64", xxh64),
+                ("xxhash3", xxh3),
+            ] {
+                let alg = Alg::parse(name).unwrap();
+                assert_eq!(hex(&alg.oneshot(&data)), want, "{name} of {n} bytes");
+                let mut state = State::new(alg);
+                for piece in data.chunks(97) {
+                    state.update(piece);
+                }
+                assert_eq!(hex(&state.finish()), want, "{name} of {n} bytes, streamed");
+            }
+        }
     }
 
     #[test]

@@ -31,6 +31,14 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Changed
 
+- **`runtime:hashing`'s checksums come from our own `otf-compress`.** CRC-32,
+  CRC-32C, xxHash64 and XXH3 now come from `otf-compress`, the organization's
+  safe-Rust compression crate, instead of `crc32fast`, `crc32c` and
+  `twox-hash`. The digests are unchanged: long inputs are checked against the
+  old crates' values, one-shot and streamed. They are slower for now (CRC-32
+  about 3 GB/s against 19, XXH3 about 9 against 20), which is follow-up work in
+  `otf-compress`.
+
 - **WASI's descriptors and filesystem calls run in Rust (D272).** `wasi.js`
   only copies bytes in and out of the module's memory. A `path_*` call on a
   descriptor that is not a directory now answers `EBADF` rather than
