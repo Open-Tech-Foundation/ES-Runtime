@@ -249,6 +249,7 @@
           `not ${JSON.stringify(value)}`,
       );
     }
+    __ops.worker_check_memory(mb, "worker");
     return mb;
   }
 

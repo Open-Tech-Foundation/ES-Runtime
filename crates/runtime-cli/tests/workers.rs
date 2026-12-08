@@ -696,19 +696,36 @@ fn a_worker_cannot_be_given_more_memory_than_its_parent_has() {
         "greedy",
         r#"postMessage("should never run");"#,
         r#"
-        const w = new Worker(new URL("WORKER_URL", import.meta.url), { memory: 4096 });
-        w.onerror = (e) => { console.log("refused:", e.message); e.preventDefault(); };
+        // Refused by the constructor, where the mistake is, as `Isolate`'s is
+        // (F32) — not later through `onerror`.
+        import { Isolate } from "runtime:workers";
+        for (const make of [
+          () => new Worker(new URL("WORKER_URL", import.meta.url), { memory: 4096 }),
+          () => new Isolate({ source: "" }, { memory: 4096 }),
+        ]) {
+          try { make(); console.log("constructed"); }
+          catch (e) { console.log("refused:", e.name, e.message); }
+        }
+        new Isolate({ source: "" }, { memory: 256 }).terminate();
+        console.log("at the ceiling: constructed");
         "#,
         &["--max-heap=256"],
     );
     assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let text = stdout(&out);
+    for agent in ["a worker", "an isolate"] {
+        assert!(
+            text.contains(&format!(
+                "refused: TypeError {agent} cannot be given more memory than the agent starting it: \
+                 asked for 4096MB, this agent's own limit is 256MB"
+            )),
+            "stdout: {text}"
+        );
+    }
+    assert!(!text.contains("\nconstructed"), "stdout: {text}");
     assert!(
-        stdout(&out).contains(
-            "a worker cannot be given more memory than the agent starting it: \
-             asked for 4096MB, this agent's own limit is 256MB"
-        ),
-        "stdout: {}",
-        stdout(&out)
+        text.contains("at the ceiling: constructed"),
+        "stdout: {text}"
     );
 }
 

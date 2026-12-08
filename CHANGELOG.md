@@ -224,6 +224,10 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **`new Worker()` and `new Isolate()` throw when `memory` is over the
+  parent's ceiling (F32).** The `TypeError` arrived later through `onerror`,
+  so a `try` around the constructor never saw it.
+
 - **A rolled-back `state.transaction` no longer leaves its writes resident
   (F29).** `get` read the value the failed transaction had set, and since that
   write was no longer pending it was never written again, so the process and a

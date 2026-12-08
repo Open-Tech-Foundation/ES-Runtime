@@ -260,6 +260,7 @@ wasi_fd_prestat_get               # the guest name's length, as above
 wasi_fd_seek                      # positions a descriptor the agent owns; reads nothing (D251)
 wasi_fd_tell                      # reports that position (D251)
 worker_base
+worker_check_memory               # compares a number with this agent's own ceiling; starts nothing (F32)
 worker_post
 worker_queued
 worker_recv

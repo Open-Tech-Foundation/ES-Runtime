@@ -102,6 +102,7 @@ function isolateMemory(value) {
         "an isolate needs that much to start",
     );
   }
+  __ops.worker_check_memory(mb, "isolate");
   return mb;
 }
 

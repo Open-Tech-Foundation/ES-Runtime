@@ -120,6 +120,21 @@ fn install_base(engine: &mut dyn Engine, entry: crate::EntrySlot) -> Result<()> 
     engine.register_op(OpDecl::sync("worker_base", move |_args| {
         Ok(Value::String(entry.borrow().clone().unwrap_or_default()))
     }))?;
+    // Args: [megabytes, "worker" | "isolate"]. The `memory` a `Worker` or an
+    // `Isolate` asks for, checked against this agent's own ceiling while the
+    // constructor runs, so a request that can never be granted throws there
+    // rather than arriving later through `onerror` (F32). The spawn checks it
+    // again; this only moves the answer to where the mistake is.
+    let parent_limits = engine.limits();
+    engine.register_op(OpDecl::sync("worker_check_memory", move |args| {
+        let memory_mb = arg_u64(&args, 0);
+        let agent = match args.get(1).and_then(Value::as_str) {
+            Some("isolate") => "an isolate",
+            _ => "a worker",
+        };
+        worker_limits(parent_limits, memory_mb, agent)?;
+        Ok(Value::Undefined)
+    }))?;
     Ok(())
 }
 
