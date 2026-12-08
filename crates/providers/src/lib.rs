@@ -1087,9 +1087,10 @@ pub struct SyncOpenOptions {
     pub truncate: bool,
     /// Append rather than overwrite.
     pub append: bool,
-    /// Open a *directory* handle, usable only as an anchor for path resolution.
-    /// WASI needs these for its `path_*` calls, which are all relative to a
-    /// directory fd.
+    /// Open a *directory* handle: a boundary the `*_at` methods resolve
+    /// beneath (DECISIONS D272). Paths under it may not leave it — through
+    /// `..` or through a link — and the directory is held open, so replacing
+    /// it afterwards does not move it.
     pub directory: bool,
 }
 
@@ -1128,23 +1129,48 @@ pub trait SyncFileSystem: Send + Sync {
     /// Metadata for an open handle.
     fn fstat(&self, fd: SyncFd) -> Result<FileStat, ProviderError>;
 
-    /// Metadata for `path` (follows symlinks).
-    fn stat(&self, path: &str) -> Result<FileStat, ProviderError>;
+    /// Opens `path` beneath the directory handle `dir`, which it may not
+    /// leave (D272). A link at any component is followed only while it stays
+    /// beneath `dir`. With `options.directory`, the result is a directory
+    /// handle of its own, rooted at that directory.
+    fn open_at(
+        &self,
+        dir: SyncFd,
+        path: &str,
+        options: SyncOpenOptions,
+    ) -> Result<SyncFd, ProviderError>;
 
-    /// Lists the entries of the directory at `path` (no `.`/`..`).
-    fn read_dir(&self, path: &str) -> Result<Vec<DirEntry>, ProviderError>;
+    /// Metadata for `path` beneath `dir`. With `follow`, a link at the final
+    /// component is resolved (beneath `dir`); without it, the link itself is
+    /// described, with `is_symlink` set.
+    fn stat_at(&self, dir: SyncFd, path: &str, follow: bool) -> Result<FileStat, ProviderError>;
 
-    /// Creates the directory at `path` (parents must exist).
-    fn mkdir(&self, path: &str) -> Result<(), ProviderError>;
+    /// Lists the entries of the directory at `path` beneath `dir` (`.` for
+    /// `dir` itself), without `.`/`..`, each with its own type — a link is
+    /// reported as a link.
+    fn read_dir_at(&self, dir: SyncFd, path: &str) -> Result<Vec<DirEntry>, ProviderError>;
 
-    /// Removes the file at `path`.
-    fn remove_file(&self, path: &str) -> Result<(), ProviderError>;
+    /// The target the link at `path` beneath `dir` holds, as stored.
+    fn read_link_at(&self, dir: SyncFd, path: &str) -> Result<String, ProviderError>;
 
-    /// Removes the (empty) directory at `path`.
-    fn remove_dir(&self, path: &str) -> Result<(), ProviderError>;
+    /// Creates the directory at `path` beneath `dir` (parents must exist).
+    fn mkdir_at(&self, dir: SyncFd, path: &str) -> Result<(), ProviderError>;
 
-    /// Renames/moves `from` to `to` (both jailed).
-    fn rename(&self, from: &str, to: &str) -> Result<(), ProviderError>;
+    /// Removes the file (or link) at `path` beneath `dir`.
+    fn remove_file_at(&self, dir: SyncFd, path: &str) -> Result<(), ProviderError>;
+
+    /// Removes the (empty) directory at `path` beneath `dir`.
+    fn remove_dir_at(&self, dir: SyncFd, path: &str) -> Result<(), ProviderError>;
+
+    /// Renames `from` beneath `from_dir` to `to` beneath `to_dir`. A link is
+    /// moved as the link it is.
+    fn rename_at(
+        &self,
+        from_dir: SyncFd,
+        from: &str,
+        to_dir: SyncFd,
+        to: &str,
+    ) -> Result<(), ProviderError>;
 }
 
 /// Metadata about a socket, from [`NetProvider::connect`]/`accept`/`listen`.

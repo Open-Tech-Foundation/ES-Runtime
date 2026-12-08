@@ -71,11 +71,11 @@ mod scram;
 #[doc(hidden)]
 pub mod script_fuzz;
 pub mod serialization_ops;
-mod sync_fs_ops;
 mod system_ops;
 mod timer;
 mod url_ops;
 mod urlpattern_ops;
+mod wasi;
 mod worker_ops;
 mod ws_ops;
 mod xml;

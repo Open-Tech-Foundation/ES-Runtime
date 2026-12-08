@@ -205,7 +205,8 @@ assert(w.fd_write(7, 0, 0, 800) === 8, "writing an unknown fd is EBADF");
 assert(w.fd_seek(7, 0, 0, 800) === 8, "seeking an unknown fd is EBADF");
 
 // This instance was built without preopens, so no path resolves.
-assert(w.path_open(0, 0, 0, 0, 0, 0n, 0n, 0, 0) === 76, "path_open is ENOTCAPABLE");
+// No directory at fd 0: a descriptor that is not one is EBADF.
+assert(w.path_open(0, 0, 0, 0, 0, 0n, 0n, 0, 0) === 8, "path_open on no directory is EBADF");
 assert(w.fd_prestat_get(3, 0) === 8, "no preopen at fd 3 is EBADF");
 assert(typeof w.path_unlink_file === "function", "path_unlink_file is linkable");
 assert(typeof w.poll_oneoff === "function", "poll_oneoff is linkable");
@@ -378,7 +379,9 @@ w.fd_close(sfd);
 
 // filestat reports size and type.
 assert(w.path_filestat_get(3, 0, p2, l2, 1100) === 0, "path_filestat_get");
-assert(dv().getBigUint64(1124, true) === 15n, "filestat size");
+// `size` is at 32 in preview 1's `filestat` (review F21: it was written at 24).
+assert(dv().getBigUint64(1132, true) === 15n, "filestat size");
+assert(dv().getBigUint64(1124, true) === 0n, "nlink is not invented");
 assert(u8()[1116] === 4, "filetype is regular file");
 
 // readdir walks the packed dirent records.
@@ -530,9 +533,10 @@ const w = wasi.getImportObject().wasi_snapshot_preview1;
 const assert = (c, m) => { if (!c) throw new Error("FAIL: " + m); };
 // No preopen occupies fd 3, so discovery stops immediately.
 assert(w.fd_prestat_get(3, 0) === 8, "no preopens means EBADF at fd 3");
-// And nothing resolves against a directory fd that does not exist.
+// And nothing resolves against a directory fd that does not exist: EBADF, as
+// for any descriptor that was never opened.
 new Uint8Array(memory.buffer).set(new TextEncoder().encode("x.txt"), 100);
-assert(w.path_open(3, 0, 100, 5, 0, 0n, 0n, 0, 200) === 76, "path_open is ENOTCAPABLE");
+assert(w.path_open(3, 0, 100, 5, 0, 0n, 0n, 0, 200) === 8, "path_open on no fd is EBADF");
 console.log("NO FS OK");
 "#,
     );
@@ -576,6 +580,113 @@ console.log("ISOLATED OK");
     let out = run(&dir, "main.js");
     assert!(out.status.success(), "stderr: {}", stderr(&out));
     assert!(stdout(&out).contains("ISOLATED OK"), "{}", stdout(&out));
+}
+
+/// Review F20–F23 (D272): three preopens, and links in one of them to a
+/// sibling preopen, to a third, to the project beside them, and out of the
+/// project. None is followed out of its preopen, for reads or writes; a link
+/// that stays inside is; a directory listing reports links as links and
+/// finishes; `lstat` does not follow; `readlink` reads the target.
+#[cfg(unix)]
+#[test]
+fn a_link_does_not_cross_from_one_preopen_into_another() {
+    use std::os::unix::fs::symlink;
+    let dir = workdir("preopen-links");
+    for sub in ["wasi/a", "wasi/b", "wasi/data", "wasi/outside"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    write(&dir, "wasi/a/a.txt", b"A-OWN\n");
+    write(&dir, "wasi/b/b.txt", b"B-SECRET\n");
+    write(&dir, "wasi/data/x.txt", b"DATA-X\n");
+    write(&dir, "wasi/outside/secret.txt", b"OUTSIDE-SECRET\n");
+    symlink("../b/b.txt", dir.join("wasi/a/to-b")).unwrap();
+    symlink("../data/x.txt", dir.join("wasi/a/to-x")).unwrap();
+    symlink("../outside/secret.txt", dir.join("wasi/a/to-out")).unwrap();
+    symlink("/etc/passwd", dir.join("wasi/a/to-etc")).unwrap();
+    symlink("../outside", dir.join("wasi/a/dir-out")).unwrap();
+    symlink("a.txt", dir.join("wasi/a/alias")).unwrap();
+    write(
+        &dir,
+        "main.js",
+        br#"import { WASI } from "runtime:wasi";
+const memory = new WebAssembly.Memory({ initial: 1 });
+const wasi = new WASI({ preopens: { "/a": "./wasi/a", "/b": "./wasi/b", "/data": "./wasi/data" } });
+wasi.start({ exports: { memory, _start() {} } });
+const w = wasi.getImportObject().wasi_snapshot_preview1;
+const dv = () => new DataView(memory.buffer);
+const u8 = () => new Uint8Array(memory.buffer);
+const dec = new TextDecoder();
+const put = (s, at) => { const b = new TextEncoder().encode(s); u8().set(b, at); return [at, b.length]; };
+const assert = (c, m) => { if (!c) throw new Error("FAIL: " + m); };
+const FOLLOW = 1, CREAT = 1, TRUNC = 8, READ = 1n << 1n, WRITE = 1n << 6n;
+
+// Out of the preopen, followed or not, read or write: ENOTCAPABLE.
+for (const link of ["to-b", "to-x", "to-out", "to-etc", "dir-out/secret.txt"]) {
+  const [p, l] = put(link, 100);
+  assert(w.path_open(3, FOLLOW, p, l, 0, READ, 0n, 0, 300) === 76, "read " + link);
+  assert(w.path_open(3, FOLLOW, p, l, TRUNC, WRITE, 0n, 0, 300) === 76, "write " + link);
+  assert(w.path_filestat_get(3, FOLLOW, p, l, 400) === 76, "stat " + link);
+}
+// Not following is ELOOP at a link, as O_NOFOLLOW is.
+{
+  const [p, l] = put("to-b", 100);
+  assert(w.path_open(3, 0, p, l, 0, READ, 0n, 0, 300) === 32, "no-follow open of a link is ELOOP");
+}
+// A link that stays inside is followed.
+{
+  const [p, l] = put("alias", 100);
+  assert(w.path_open(3, FOLLOW, p, l, 0, READ, 0n, 0, 300) === 0, "alias opens");
+  const fd = dv().getUint32(300, true);
+  dv().setUint32(500, 600, true); dv().setUint32(504, 64, true);
+  assert(w.fd_read(fd, 500, 1, 508) === 0, "alias reads");
+  assert(dec.decode(u8().subarray(600, 600 + dv().getUint32(508, true))) === "A-OWN\n", "alias contents");
+}
+// lstat describes the link without following it; stat with FOLLOW sizes the file.
+{
+  const [p, l] = put("to-etc", 100);
+  assert(w.path_filestat_get(3, 0, p, l, 400) === 0, "lstat of a link out");
+  assert(u8()[416] === 7, "filetype is symbolic_link");
+  const [q, m] = put("a.txt", 100);
+  assert(w.path_filestat_get(3, FOLLOW, q, m, 400) === 0, "stat a.txt");
+  assert(dv().getBigUint64(432, true) === 6n, "size is the file's, at offset 32");
+}
+// readlink reads the target as stored.
+{
+  const [p, l] = put("to-b", 100);
+  assert(w.path_readlink(3, p, l, 700, 64, 800) === 0, "readlink");
+  assert(dec.decode(u8().subarray(700, 700 + dv().getUint32(800, true))) === "../b/b.txt", "link target");
+}
+// The listing finishes, with every link typed as one.
+{
+  assert(w.fd_readdir(3, 1000, 4096, 0n, 900) === 0, "readdir");
+  const used = dv().getUint32(900, true);
+  const seen = {};
+  for (let off = 0; off + 24 <= used; ) {
+    const len = dv().getUint32(1000 + off + 16, true);
+    seen[dec.decode(u8().subarray(1000 + off + 24, 1000 + off + 24 + len))] = u8()[1000 + off + 20];
+    off += 24 + len;
+  }
+  assert(Object.keys(seen).length === 7, "all seven entries: " + JSON.stringify(seen));
+  for (const link of ["to-b", "to-x", "to-out", "to-etc", "dir-out", "alias"]) {
+    assert(seen[link] === 7, link + " is typed as a link");
+  }
+  assert(seen["a.txt"] === 4, "a.txt is a regular file");
+}
+console.log("PREOPEN LINKS OK");
+"#,
+    );
+
+    let out = run(&dir, "main.js");
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert!(
+        stdout(&out).contains("PREOPEN LINKS OK"),
+        "{}",
+        stdout(&out)
+    );
+    let read = |rel: &str| std::fs::read_to_string(dir.join(rel)).unwrap();
+    assert_eq!(read("wasi/b/b.txt"), "B-SECRET\n");
+    assert_eq!(read("wasi/data/x.txt"), "DATA-X\n");
+    assert_eq!(read("wasi/outside/secret.txt"), "OUTSIDE-SECRET\n");
 }
 
 #[test]

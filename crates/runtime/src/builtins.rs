@@ -79,7 +79,7 @@ pub(crate) fn install(
     crate::fs_ops::install(engine, providers.file_system())?;
     // Synchronous filesystem ops for `runtime:wasi` (WASI's syscalls cannot
     // await); same FileRead / FileWrite gates as the async ops above.
-    crate::sync_fs_ops::install(engine, providers.sync_file_system(), &inventory)?;
+    crate::wasi::install(engine, providers.sync_file_system(), &inventory)?;
     // runtime:net ops: connect (Net), listen (NetListen); read/write/accept by id.
     crate::net_ops::install(
         engine,

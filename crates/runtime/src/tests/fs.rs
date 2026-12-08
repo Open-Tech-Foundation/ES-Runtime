@@ -62,9 +62,20 @@ impl es_runtime_providers::SyncFileSystem for RecordingSyncFs {
             mtime_ms: None,
         })
     }
-    fn stat(
+    fn open_at(
         &self,
+        _dir: u32,
+        path: &str,
+        _options: es_runtime_providers::SyncOpenOptions,
+    ) -> std::result::Result<u32, es_runtime_providers::ProviderError> {
+        self.calls.lock().unwrap().push(format!("open_at {path}"));
+        Ok(2)
+    }
+    fn stat_at(
+        &self,
+        _dir: u32,
         _path: &str,
+        _follow: bool,
     ) -> std::result::Result<es_runtime_providers::FileStat, es_runtime_providers::ProviderError>
     {
         Ok(es_runtime_providers::FileStat {
@@ -75,32 +86,48 @@ impl es_runtime_providers::SyncFileSystem for RecordingSyncFs {
             mtime_ms: None,
         })
     }
-    fn read_dir(
+    fn read_dir_at(
         &self,
+        _dir: u32,
         _path: &str,
     ) -> std::result::Result<Vec<es_runtime_providers::DirEntry>, es_runtime_providers::ProviderError>
     {
         Ok(Vec::new())
     }
-    fn mkdir(&self, path: &str) -> std::result::Result<(), es_runtime_providers::ProviderError> {
+    fn read_link_at(
+        &self,
+        _dir: u32,
+        _path: &str,
+    ) -> std::result::Result<String, es_runtime_providers::ProviderError> {
+        Ok(String::new())
+    }
+    fn mkdir_at(
+        &self,
+        _dir: u32,
+        path: &str,
+    ) -> std::result::Result<(), es_runtime_providers::ProviderError> {
         self.calls.lock().unwrap().push(format!("mkdir {path}"));
         Ok(())
     }
-    fn remove_file(
+    fn remove_file_at(
         &self,
+        _dir: u32,
         _path: &str,
     ) -> std::result::Result<(), es_runtime_providers::ProviderError> {
         Ok(())
     }
-    fn remove_dir(
+    fn remove_dir_at(
         &self,
+        _dir: u32,
         _path: &str,
     ) -> std::result::Result<(), es_runtime_providers::ProviderError> {
         Ok(())
     }
-    fn rename(
+    fn rename_at(
         &self,
+        _from_dir: u32,
         _from: &str,
+        _to_dir: u32,
         _to: &str,
     ) -> std::result::Result<(), es_runtime_providers::ProviderError> {
         Ok(())
@@ -216,86 +243,109 @@ fn the_new_fs_ops_are_gated_by_what_they_do() {
     }
 }
 
-/// The synchronous filesystem is behind the same gates as the async one:
-/// without `FileWrite`, a mutating op is denied before the provider is
-/// consulted at all.
+/// A WASI instance with one preopen, `/d` → `/p`, and a path as the guest
+/// would pass it: bytes copied out of its memory.
+const WASI_SETUP: &str = "globalThis.ctx = __ops.wasi_create([['/d', '/p']]);
+     globalThis.path = (s) => new TextEncoder().encode(s);";
+
+/// WASI's file calls are behind the same gates as `runtime:fs`: without
+/// `FileWrite`, a mutating op is denied before the provider is consulted at
+/// all (D272 moved them from `sync_fs_*` into the WASI host).
 #[test]
-fn sync_fs_ops_are_capability_gated() {
+fn wasi_ops_are_capability_gated() {
     let _g = v8_guard();
     let fs = Arc::new(RecordingSyncFs::default());
     let mut rt = runtime_with_sync_fs(fs.clone());
     rt.expose_ops_for_testing();
+    rt.eval(WASI_SETUP).unwrap();
+    let open_read = "__ops.wasi_path_open_read(ctx, 3, 0, path('x'), 0, 1n << 1n, 0n, 0)";
+    let open_write = "__ops.wasi_path_open_write(ctx, 3, 0, path('x'), 1, 1n << 6n, 0n, 0)";
+    let mkdir = "__ops.wasi_path_create_directory(ctx, 3, path('d'))";
 
     // Deny-by-default: nothing granted, so even a read is refused.
     rt.set_capabilities(CapabilitySet::none());
     assert!(
-        rt.eval("__ops.sync_fs_open('/x', { read: true })").is_err(),
+        rt.eval(open_read).is_err(),
         "a read open must need FileRead"
     );
 
     // FileRead alone permits reading but not mutating.
     rt.set_capabilities(CapabilitySet::none().with(Capability::FileRead));
-    rt.eval("__ops.sync_fs_open('/x', { read: true })")
-        .expect("read open is permitted by FileRead");
-    assert!(
-        rt.eval("__ops.sync_fs_mkdir('/d')").is_err(),
-        "mkdir must need FileWrite"
+    let opened = rt.eval(&format!("JSON.stringify({open_read})")).unwrap();
+    assert_eq!(
+        opened,
+        Value::String("[0,4]".into()),
+        "errno 0, the first fd after the preopen"
     );
+    assert!(rt.eval(mkdir).is_err(), "mkdir must need FileWrite");
     assert!(
-        rt.eval("__ops.sync_fs_open_write('/x', { write: true })")
-            .is_err(),
+        rt.eval(open_write).is_err(),
         "a write open must need FileWrite"
     );
 
-    // The provider saw only the permitted call — the denials never reached it.
+    // The provider saw only the permitted call — pinning the preopen, then the
+    // open beneath it. The denials never reached it.
     let calls = fs.calls.lock().unwrap().clone();
-    assert_eq!(calls, vec!["open /x".to_string()], "calls: {calls:?}");
+    assert_eq!(calls, ["open /p", "open_at x"], "calls: {calls:?}");
 
-    // Granting FileWrite opens the mutating paths.
     rt.set_capabilities(
         CapabilitySet::none()
             .with(Capability::FileRead)
             .with(Capability::FileWrite),
     );
-    rt.eval("__ops.sync_fs_mkdir('/d')")
-        .expect("mkdir is permitted by FileWrite");
+    assert_eq!(
+        rt.eval(mkdir).unwrap(),
+        Value::Number(0.0),
+        "mkdir is permitted by FileWrite"
+    );
 }
 
-/// The read-only open op refuses a mutating mode outright, so the
-/// `FileWrite` gate on `sync_fs_open_write` cannot be sidestepped by asking
-/// the `FileRead`-gated op to create a file.
+/// The read-gated open refuses an open that writes, creates or truncates, so
+/// the `FileWrite` gate on `wasi_path_open_write` cannot be sidestepped —
+/// and the write-gated one does not read with a write grant alone.
 #[test]
-fn the_read_open_op_refuses_a_mutating_mode() {
+fn each_open_op_refuses_the_others_work() {
     let _g = v8_guard();
     let fs = Arc::new(RecordingSyncFs::default());
     let mut rt = runtime_with_sync_fs(fs.clone());
     rt.expose_ops_for_testing();
-    rt.set_capabilities(CapabilitySet::none().with(Capability::FileRead));
-
-    for mode in [
-        "{ write: true }",
-        "{ create: true }",
-        "{ truncate: true }",
-        "{ createNew: true }",
+    rt.eval(WASI_SETUP).unwrap();
+    rt.set_capabilities(
+        CapabilitySet::none()
+            .with(Capability::FileRead)
+            .with(Capability::FileWrite),
+    );
+    for (oflags, rights) in [
+        ("0", "1n << 6n"),
+        ("1", "0n"),
+        ("8", "1n << 1n"),
+        ("0", "1n << 8n"),
     ] {
-        let err = rt
-            .eval(&format!("__ops.sync_fs_open('/x', {mode})"))
-            .unwrap_err();
-        assert!(
-            format!("{err}").contains("sync_fs_open_write"),
-            "mode {mode} should be redirected, got: {err}"
+        let answer = rt
+            .eval(&format!(
+                "__ops.wasi_path_open_read(ctx, 3, 0, path('x'), {oflags}, {rights}, 0n, 0)[0]"
+            ))
+            .unwrap();
+        assert_eq!(
+            answer,
+            Value::Number(76.0),
+            "oflags {oflags} rights {rights}"
         );
     }
+    let answer = rt
+        .eval("__ops.wasi_path_open_write(ctx, 3, 0, path('x'), 0, 1n << 1n, 0n, 0)[0]")
+        .unwrap();
+    assert_eq!(answer, Value::Number(76.0), "a read through the write gate");
     assert!(
         fs.calls.lock().unwrap().is_empty(),
-        "no mutating open should have reached the provider"
+        "no refused open should have reached the provider"
     );
 }
 
-/// With no synchronous filesystem installed, the ops fail cleanly rather
-/// than panicking — which is what makes WASI report `ENOTCAPABLE`.
+/// With no synchronous filesystem installed, every file call is
+/// `ENOTCAPABLE` rather than a panic or a throw.
 #[test]
-fn sync_fs_ops_without_a_provider_fail_cleanly() {
+fn wasi_ops_without_a_provider_are_not_capable() {
     let _g = v8_guard();
     let mut rt = runtime();
     rt.expose_ops_for_testing();
@@ -304,11 +354,13 @@ fn sync_fs_ops_without_a_provider_fail_cleanly() {
             .with(Capability::FileRead)
             .with(Capability::FileWrite),
     );
-    let err = rt
-        .eval("__ops.sync_fs_open('/x', { read: true })")
-        .unwrap_err();
-    assert!(
-        format!("{err}").contains("no synchronous filesystem"),
-        "got: {err}"
-    );
+    rt.eval(WASI_SETUP).unwrap();
+    let answer = rt
+        .eval("__ops.wasi_path_open_read(ctx, 3, 0, path('x'), 0, 1n << 1n, 0n, 0)[0]")
+        .unwrap();
+    assert_eq!(answer, Value::Number(76.0));
+    let answer = rt
+        .eval("__ops.wasi_path_create_directory(ctx, 3, path('d'))")
+        .unwrap();
+    assert_eq!(answer, Value::Number(76.0));
 }

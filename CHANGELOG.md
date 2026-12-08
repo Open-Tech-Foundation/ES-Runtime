@@ -13,6 +13,9 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Added
 
+- **WASI `path_readlink` (D272).** Returns a link's target, truncated to the
+  guest's buffer as `readlink(2)` does.
+
 - **Post-quantum WebCrypto (D270).** `crypto.subtle` implements ML-KEM-512,
   ML-KEM-768 and ML-KEM-1024 (`encapsulateBits`, `encapsulateKey`,
   `decapsulateBits`, `decapsulateKey`) and ML-DSA-44, ML-DSA-65 and ML-DSA-87
@@ -27,6 +30,14 @@ namespace) is unstable and may change between minor releases until the API freez
   fallback.
 
 ### Changed
+
+- **WASI's descriptors and filesystem calls run in Rust (D272).** `wasi.js`
+  only copies bytes in and out of the module's memory. A `path_*` call on a
+  descriptor that is not a directory now answers `EBADF` rather than
+  `ENOTCAPABLE`. Embedders: `SyncFileSystem`'s path methods are now
+  directory-relative (`open_at`, `stat_at`, `read_dir_at`, `read_link_at`,
+  `mkdir_at`, `remove_file_at`, `remove_dir_at`, `rename_at`), and a
+  `directory` open returns a handle the `*_at` calls cannot leave.
 
 - **TLS servers accept TLS 1.3 only (D271).** `serve`, WebSocket and
   `runtime:net` servers refuse a TLS 1.2 handshake. Clients still fall back
@@ -159,6 +170,23 @@ namespace) is unstable and may change between minor releases until the API freez
   canonical is still used without being parsed.
 
 ### Fixed
+
+- **A WASI preopen is a boundary (D272).** A guest's path was checked for
+  `..` as a string and then resolved by the host against the project root
+  only, so a symbolic link in one preopen read and wrote another preopen and
+  anything else in the project. Each preopen is now a jail of its own, held
+  open: a link that leaves it is `ENOTCAPABLE`, for reads and writes.
+
+- **WASI `filestat` reports a file's size (D272).** The struct was written 8
+  bytes off, so `size` held the modification time in nanoseconds and a guest's
+  `read_to_string` failed with `ENOMEM`. `nlink` and the three timestamps are
+  at their offsets too.
+
+- **WASI sees symbolic links (D272).** Directory entries typed every link as
+  "unknown", so a guest stat'd it, followed a link out of the jail and lost the
+  rest of the listing. Links are now typed as links; `path_filestat_get` without
+  `SYMLINK_FOLLOW` describes the link itself, and `path_open` without it refuses
+  a link with `ELOOP`.
 
 - **A module is read from where it was resolved (D272).** Resolution
   confined a module to the project root and its linked packages, then the

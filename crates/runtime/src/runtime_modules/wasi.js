@@ -16,15 +16,17 @@
 // ## Filesystem
 //
 // A guest sees only what `preopens` maps in — WASI's own model, and the reason
-// its file calls are all relative to a directory fd. Reaching a file therefore
-// passes *three* checks: the preopen must map it, the host op must hold the
-// `FileRead`/`FileWrite` capability, and the provider's root jail must contain
-// the resolved path (DECISIONS D25). With no preopens (or no synchronous
-// filesystem installed) every file call reports `ENOTCAPABLE`.
+// its file calls are all relative to a directory fd. Reaching a file passes
+// three checks: the preopen must contain it, the host op must hold the
+// `FileRead`/`FileWrite` capability, and the root jail must contain it
+// (DECISIONS D25). All three are enforced in Rust (D272): each preopen is a
+// directory the provider pins as a jail of its own, so a path — `..` and links
+// included — resolves beneath it or not at all. The descriptor table, the
+// rights and the structs live there too.
 //
-// The syscalls are synchronous — a guest calls `fd_read` and expects bytes back
-// with no chance to yield — so they go through the blocking `sync_fs_*` ops
-// rather than the async `runtime:fs` ones.
+// What stays here is the module's memory: an op cannot borrow it (D228), so
+// this copies a path or an iovec out, calls the op, and copies the answer back.
+// Nothing here builds a host path or lays out a struct.
 //
 // Every preview-1 import is defined regardless of what is available: a missing
 // import is a `LinkError` at instantiation, which would fail a program that
@@ -32,92 +34,32 @@
 
 const ERRNO = {
   SUCCESS: 0,
-  BADF: 8,
-  EXIST: 20,
   FAULT: 21,
   INVAL: 28,
-  IO: 29,
-  ISDIR: 31,
-  NOENT: 44,
   NOSYS: 52,
-  NOTDIR: 54,
-  NOTEMPTY: 55,
   NOTCAPABLE: 76,
-  PERM: 63,
-  SPIPE: 70,
 };
 
 /// WASI clock ids.
 const CLOCK_REALTIME = 0;
 const CLOCK_MONOTONIC = 1;
 
-const FILETYPE_UNKNOWN = 0;
-const FILETYPE_DIRECTORY = 3;
-const FILETYPE_REGULAR_FILE = 4;
-const FILETYPE_CHARACTER_DEVICE = 2;
-
-/// `fd_fdstat_get` writes 24 bytes; stdio is a character device.
-const FDSTAT_SIZE = 24;
-
-/// `filestat` is 64 bytes: dev(8) ino(8) filetype(1)+pad(7) nlink(8) size(8)
-/// atim(8) mtim(8) ctim(8).
-const FILESTAT_SIZE = 64;
-
-/// `path_open` oflags.
+/// `path_open` flags and rights that make an open a write, and so pick the
+/// `FileWrite`-gated op. The op applies the same rule and refuses the other's
+/// work, so a mismatch here fails closed.
 const OFLAGS_CREAT = 1 << 0;
 const OFLAGS_DIRECTORY = 1 << 1;
-const OFLAGS_EXCL = 1 << 2;
 const OFLAGS_TRUNC = 1 << 3;
-
-/// `fdflags`.
-const FDFLAGS_APPEND = 1 << 0;
-
-/// Rights, WASI's 64-bit mask of what a descriptor may do (D251). A descriptor
-/// may do what it was opened with — `fs_rights_base` at `path_open` — and the
-/// host's permissions bound that from outside; neither stands in for the other,
-/// which is how Node's WASI reads them too.
-const RIGHT_FD_READ = 1n << 1n;
-const RIGHT_FD_SEEK = 1n << 2n;
-const RIGHT_FD_TELL = 1n << 5n;
 const RIGHT_FD_WRITE = 1n << 6n;
 const RIGHT_FD_ALLOCATE = 1n << 8n;
-/// Every right preview 1 defines (bits 0–28): what a preopen directory reports,
-/// and so what a guest's libc may ask for beneath it.
-const RIGHTS_ALL = (1n << 29n) - 1n;
 
-/// Whether `entry` was opened with `right`.
-const holds = (entry, right) => (entry.rights & right) !== 0n;
-
-/// The first fd handed to a preopen. 0/1/2 are stdio, so preopens start at 3 —
-/// which is the convention every WASI program's libc assumes.
-const FIRST_PREOPEN_FD = 3;
-
-/// Maps a host error to the closest WASI errno. The host reports a message and
-/// an error code, not an errno, so this is a best-effort classification; the
-/// fallback is `EIO`, which callers treat as a generic failure.
-function errnoFor(e) {
-  const text = `${(e && e.message) || e}`.toLowerCase();
-  if (e && e.code === "ERR_JAIL_ESCAPE") return ERRNO.NOTCAPABLE;
-  if (e && e.code === "ERR_CAPABILITY_DENIED") return ERRNO.NOTCAPABLE;
-  // A descriptor this agent may not name is a bad descriptor, which is what
-  // every WASI caller already handles. Matched by code rather than by message
-  // text, so the mapping does not depend on prose.
-  if (e && e.code === "ERR_FOREIGN_HANDLE") return ERRNO.BADF;
-  if (e && e.code === "ERR_NOT_FOUND") return ERRNO.NOENT;
-  if (text.includes("not found") || text.includes("no such file")) return ERRNO.NOENT;
-  if (text.includes("already exists")) return ERRNO.EXIST;
-  if (text.includes("not a directory")) return ERRNO.NOTDIR;
-  if (text.includes("is a directory")) return ERRNO.ISDIR;
-  if (text.includes("not empty")) return ERRNO.NOTEMPTY;
-  if (text.includes("permission") || text.includes("capability")) return ERRNO.NOTCAPABLE;
-  return ERRNO.IO;
-}
-
-function filetypeOf(stat) {
-  if (stat.isDir) return FILETYPE_DIRECTORY;
-  if (stat.isFile) return FILETYPE_REGULAR_FILE;
-  return FILETYPE_UNKNOWN;
-}
+/// A 64-bit argument as the BigInt an op takes. A guest passes `i64`s as
+/// BigInts already; anything else a caller hands in is read as zero rather
+/// than thrown on, so a bad argument is an errno like any other.
+const big = (v) => {
+  if (typeof v === "bigint") return v;
+  return Number.isSafeInteger(v) ? BigInt(v) : 0n;
+};
 
 /// Thrown by `proc_exit` and unwound to `start`/`initialize`, which report the
 /// code. A WASI `_start` returning normally is exit status 0, and calling
@@ -174,10 +116,10 @@ export class WASI {
   #memory = null;
   #stdout;
   #stderr;
-  /// fd → descriptor. Populated with the preopens at construction; `path_open`
-  /// adds to it. Stdio (0/1/2) is handled separately and never appears here.
-  #fds = new Map();
-  #nextFd = FIRST_PREOPEN_FD;
+  /// The host's descriptor table for this instance (D272). Preopens take fds
+  /// 3 upward, in insertion order, which is what a guest's libc walks at
+  /// startup via `fd_prestat_get` until it gets `EBADF`.
+  #ctx;
 
   /**
    * @param {object} [options]
@@ -205,49 +147,36 @@ export class WASI {
     this.#stdout = new LineWriter((line) => console.log(line));
     this.#stderr = new LineWriter((line) => console.error(line));
 
-    // Preopens occupy the lowest fds in insertion order, which is what a guest's
-    // libc walks at startup via fd_prestat_get until it gets EBADF.
-    for (const [guestPath, hostPath] of Object.entries(preopens)) {
-      this.#fds.set(this.#nextFd++, {
-        kind: "dir",
-        preopen: guestPath,
-        host: String(hostPath),
-        // A preopened directory has no host handle: it is only ever an anchor
-        // for resolving paths, so nothing needs opening until a file is.
-        handle: null,
-        // Every right, so a guest's libc may ask beneath it for whatever its
-        // own open asks; the host's permissions bound the result (D251).
-        rights: RIGHTS_ALL,
-      });
+    this.#ctx = __ops.wasi_create(
+      Object.entries(preopens ?? {}).map(([guest, host]) => [String(guest), String(host)]),
+    );
+  }
+
+  /// Calls a filesystem op for this instance. A throw is the op's capability
+  /// gate refusing, which WASI calls `ENOTCAPABLE`; every other failure comes
+  /// back as an errno.
+  #op(name, ...args) {
+    try {
+      return __ops[name](this.#ctx, ...args);
+    } catch {
+      return ERRNO.NOTCAPABLE;
     }
   }
 
-  /// Resolves a guest path against the directory `fd`, returning the host path.
-  ///
-  /// Rejects anything that would climb out of the directory it is anchored to.
-  /// The provider's root jail is the real boundary — this only ensures a guest
-  /// cannot address outside its own preopen, so two preopens stay separate.
-  #resolve(fd, path) {
-    const entry = this.#fds.get(fd);
-    if (!entry || entry.kind !== "dir") return null;
+  /// The same, for an op that answers `[errno, result]`.
+  #op2(name, ...args) {
+    const answer = this.#op(name, ...args);
+    return Array.isArray(answer) ? answer : [answer, null];
+  }
 
-    const segments = [];
-    for (const segment of String(path).split("/")) {
-      // WASI separates with `/` alone. A `\` is a separator to Windows, so
-      // `..\..\x` would climb past the check below there; it and NUL are
-      // refused on every host, so a guest behaves the same on each.
-      if (segment.includes("\\") || segment.includes("\0")) return null;
-      if (segment === "" || segment === ".") continue;
-      if (segment === "..") {
-        // Refuse to climb above the anchor rather than silently clamping, so a
-        // traversal attempt is an error the guest sees.
-        if (segments.length === 0) return null;
-        segments.pop();
-        continue;
-      }
-      segments.push(segment);
-    }
-    return segments.length === 0 ? entry.host : `${entry.host}/${segments.join("/")}`;
+  /// Copies `(ptr, len)` out of memory: what a path op is given.
+  #copy(ptr, len) {
+    return this.#bytes().slice(ptr, ptr + len);
+  }
+
+  /// Copies `bytes` into memory at `ptr`.
+  #put(bytes, ptr) {
+    this.#bytes().set(bytes, ptr);
   }
 
   /// Reads a guest string from `(ptr, len)`.
@@ -354,72 +283,6 @@ export class WASI {
     return ERRNO.SUCCESS;
   }
 
-  /// Runs a path-taking mutation resolved against a directory fd, mapping any
-  /// host failure to an errno. Shared by mkdir/unlink/rmdir.
-  #pathOp(dirFd, pathPtr, pathLen, run) {
-    const host = this.#resolve(dirFd, this.#string(pathPtr, pathLen));
-    if (host === null) return ERRNO.NOTCAPABLE;
-    try {
-      run(host);
-      return ERRNO.SUCCESS;
-    } catch (e) {
-      return errnoFor(e);
-    }
-  }
-
-  /// Writes WASI's 64-byte `filestat`. Only the fields a host stat can honestly
-  /// fill are set; `dev`/`ino`/`nlink` stay zero rather than being invented.
-  #writeFilestat(ptr, stat) {
-    const view = this.#view();
-    for (let i = 0; i < FILESTAT_SIZE; i++) view.setUint8(ptr + i, 0);
-    view.setUint8(ptr + 16, filetypeOf(stat));
-    view.setBigUint64(ptr + 24, BigInt(stat.size), true);
-    // WASI timestamps are nanoseconds; the host reports milliseconds.
-    const ns = BigInt(Math.round((stat.mtimeMs ?? 0) * 1e6));
-    view.setBigUint64(ptr + 32, ns, true); // atim (best available)
-    view.setBigUint64(ptr + 40, ns, true); // mtim
-    view.setBigUint64(ptr + 48, ns, true); // ctim
-    return ERRNO.SUCCESS;
-  }
-
-  /// Writes directory entries in WASI's packed `dirent` layout, resuming from
-  /// `cookie`. Each record is a 24-byte header — next-cookie(8), inode(8),
-  /// name length(4), filetype(1)+pad(3) — followed by the raw name.
-  ///
-  /// A record that does not fit is truncated rather than dropped: WASI signals
-  /// "more to come" by filling the buffer exactly, and the guest retries with a
-  /// larger one.
-  #writeDirents(hostPath, bufPtr, bufLen, cookie, bufusedPtr) {
-    const entries = __ops.sync_fs_readdir(hostPath);
-    const memory = this.#bytes();
-    const view = this.#view();
-    let offset = 0;
-
-    for (let i = Number(cookie); i < entries.length; i++) {
-      const entry = entries[i];
-      const name = encoder.encode(entry.name);
-      const record = 24 + name.length;
-      const room = bufLen - offset;
-      if (room <= 0) break;
-
-      const header = new DataView(new ArrayBuffer(24));
-      header.setBigUint64(0, BigInt(i + 1), true); // d_next
-      header.setBigUint64(8, 0n, true); // d_ino: not exposed by the host
-      header.setUint32(16, name.length, true);
-      header.setUint8(20, filetypeOf(entry));
-
-      const bytes = new Uint8Array(record);
-      bytes.set(new Uint8Array(header.buffer), 0);
-      bytes.set(name, 24);
-      memory.set(bytes.subarray(0, Math.min(record, room)), bufPtr + offset);
-      offset += Math.min(record, room);
-      if (record > room) break;
-    }
-
-    view.setUint32(bufusedPtr, offset, true);
-    return ERRNO.SUCCESS;
-  }
-
   #writeStringListSizes(list, countPtr, sizePtr) {
     const view = this.#view();
     view.setUint32(countPtr, list.length, true);
@@ -482,24 +345,18 @@ export class WASI {
       proc_raise: () => ERRNO.NOSYS,
       sched_yield: () => ERRNO.SUCCESS,
 
-      // --- stdio ---
+      // --- stdio, and files through the host ---
       fd_write: (fd, iovsPtr, iovsLen, nwrittenPtr) => {
         const bytes = this.#gather(iovsPtr, iovsLen);
+        let written = bytes.length;
         if (fd === 1) this.#stdout.write(bytes);
         else if (fd === 2) this.#stderr.write(bytes);
         else {
-          const entry = this.#fds.get(fd);
-          if (!entry || entry.kind !== "file") return ERRNO.BADF;
-          if (!holds(entry, RIGHT_FD_WRITE)) return ERRNO.NOTCAPABLE;
-          try {
-            const written = __ops.sync_fs_write(entry.handle, bytes);
-            this.#view().setUint32(nwrittenPtr, written, true);
-            return ERRNO.SUCCESS;
-          } catch (e) {
-            return errnoFor(e);
-          }
+          const [errno, n] = this.#op2("wasi_fd_write", fd, bytes);
+          if (errno !== ERRNO.SUCCESS) return errno;
+          written = n;
         }
-        this.#view().setUint32(nwrittenPtr, bytes.length, true);
+        this.#view().setUint32(nwrittenPtr, written, true);
         return ERRNO.SUCCESS;
       },
       fd_read: (fd, iovsPtr, iovsLen, nreadPtr) => {
@@ -509,258 +366,138 @@ export class WASI {
           this.#view().setUint32(nreadPtr, 0, true);
           return ERRNO.SUCCESS;
         }
-        const entry = this.#fds.get(fd);
-        if (!entry || entry.kind !== "file") return ERRNO.BADF;
-        if (!holds(entry, RIGHT_FD_READ)) return ERRNO.NOTCAPABLE;
-        try {
-          // Fill each iovec in turn, stopping at end of file.
+        // Fill each iovec in turn, stopping at end of file.
+        let total = 0;
+        for (let i = 0; i < iovsLen; i++) {
           const view = this.#view();
-          let total = 0;
-          for (let i = 0; i < iovsLen; i++) {
-            const base = iovsPtr + i * 8;
-            const ptr = view.getUint32(base, true);
-            const len = view.getUint32(base + 4, true);
-            if (len === 0) continue;
-            // An iovec past the end of memory is the guest's fault, refused
-            // before the host allocates anything for it.
-            if (ptr + len > this.#bytes().length) return ERRNO.FAULT;
-            const chunk = __ops.sync_fs_read(entry.handle, len);
-            if (chunk.length === 0) break;
-            this.#bytes().set(chunk, ptr);
-            total += chunk.length;
-            if (chunk.length < len) break; // short read: end of file
-          }
-          this.#view().setUint32(nreadPtr, total, true);
-          return ERRNO.SUCCESS;
-        } catch (e) {
-          return errnoFor(e);
+          const ptr = view.getUint32(iovsPtr + i * 8, true);
+          const len = view.getUint32(iovsPtr + i * 8 + 4, true);
+          if (len === 0) continue;
+          // An iovec past the end of memory is the guest's fault, refused
+          // before the host allocates anything for it.
+          if (ptr + len > this.#bytes().length) return ERRNO.FAULT;
+          const [errno, chunk] = this.#op2("wasi_fd_read", fd, len);
+          if (errno !== ERRNO.SUCCESS) return errno;
+          if (chunk.length === 0) break;
+          this.#put(chunk, ptr);
+          total += chunk.length;
+          if (chunk.length < len) break; // short read: end of file
         }
+        this.#view().setUint32(nreadPtr, total, true);
+        return ERRNO.SUCCESS;
       },
       fd_fdstat_get: (fd, statPtr) => {
-        const view = this.#view();
-        // Zero the struct first; only the filetype is worth advertising.
-        for (let i = 0; i < FDSTAT_SIZE; i++) view.setUint8(statPtr + i, 0);
-        if (fd <= 2) {
-          view.setUint8(statPtr, FILETYPE_CHARACTER_DEVICE);
-          view.setBigUint64(statPtr + 8, fd === 0 ? RIGHT_FD_READ : RIGHT_FD_WRITE, true);
-          return ERRNO.SUCCESS;
-        }
-        const entry = this.#fds.get(fd);
-        if (!entry) return ERRNO.BADF;
-        // What the descriptor may do, as a guest's libc reads it to decide what
-        // to ask for when it opens beneath a directory (D251).
-        view.setBigUint64(statPtr + 8, entry.rights, true);
-        view.setBigUint64(statPtr + 16, entry.kind === "dir" ? RIGHTS_ALL : 0n, true);
-        if (entry.kind === "dir") {
-          view.setUint8(statPtr, FILETYPE_DIRECTORY);
-          return ERRNO.SUCCESS;
-        }
-        try {
-          view.setUint8(statPtr, filetypeOf(__ops.sync_fs_fstat(entry.handle)));
-          return ERRNO.SUCCESS;
-        } catch (e) {
-          return errnoFor(e);
-        }
+        const [errno, bytes] = this.#op2("wasi_fd_fdstat_get", fd);
+        if (errno === ERRNO.SUCCESS) this.#put(bytes, statPtr);
+        return errno;
       },
-      fd_close: (fd) => {
-        if (fd <= 2) return ERRNO.SUCCESS;
-        const entry = this.#fds.get(fd);
-        if (!entry) return ERRNO.BADF;
-        this.#fds.delete(fd);
-        if (entry.handle === null) return ERRNO.SUCCESS;
-        try {
-          __ops.sync_fs_close(entry.handle);
-          return ERRNO.SUCCESS;
-        } catch (e) {
-          return errnoFor(e);
-        }
-      },
-      // stdio is a pipe: seeking it is invalid, which is what ESPIPE says.
+      fd_close: (fd) => this.#op("wasi_fd_close", fd),
       fd_seek: (fd, offset, whence, newOffsetPtr) => {
-        if (fd <= 2) return ERRNO.SPIPE;
-        const entry = this.#fds.get(fd);
-        if (!entry || entry.kind !== "file") return ERRNO.BADF;
-        // WASI's whence: 0 set, 1 cur, 2 end. Anything else is EINVAL.
-        if (whence !== 0 && whence !== 1 && whence !== 2) return ERRNO.INVAL;
-        // A seek needs `fd_seek`; reading the position without moving it —
-        // zero from the current one — is a tell, and `fd_tell` is enough.
-        const tellOnly = whence === 1 && BigInt(offset) === 0n;
-        if (!holds(entry, RIGHT_FD_SEEK) && !(tellOnly && holds(entry, RIGHT_FD_TELL))) {
-          return ERRNO.NOTCAPABLE;
-        }
-        try {
-          // A 64-bit `filedelta` arrives as a BigInt and crosses as one: a
-          // Number is exact only to 2^53 (D251).
-          const pos = __ops.sync_fs_seek(entry.handle, BigInt(offset), whence);
-          this.#view().setBigUint64(newOffsetPtr, pos, true);
-          return ERRNO.SUCCESS;
-        } catch (e) {
-          return errnoFor(e);
-        }
+        // A 64-bit `filedelta` crosses as a BigInt: a Number is exact only to
+        // 2^53 (D251).
+        const [errno, pos] = this.#op2("wasi_fd_seek", fd, big(offset), whence);
+        if (errno === ERRNO.SUCCESS) this.#view().setBigUint64(newOffsetPtr, pos, true);
+        return errno;
       },
       fd_tell: (fd, offsetPtr) => {
-        if (fd <= 2) return ERRNO.SPIPE;
-        const entry = this.#fds.get(fd);
-        if (!entry || entry.kind !== "file") return ERRNO.BADF;
-        if (!holds(entry, RIGHT_FD_TELL)) return ERRNO.NOTCAPABLE;
-        try {
-          // Whence 1 (current) with a zero offset reports the position.
-          const pos = __ops.sync_fs_seek(entry.handle, 0n, 1);
-          this.#view().setBigUint64(offsetPtr, pos, true);
-          return ERRNO.SUCCESS;
-        } catch (e) {
-          return errnoFor(e);
-        }
+        const [errno, pos] = this.#op2("wasi_fd_tell", fd);
+        if (errno === ERRNO.SUCCESS) this.#view().setBigUint64(offsetPtr, pos, true);
+        return errno;
       },
       fd_fdstat_set_flags: () => ERRNO.SUCCESS,
       fd_sync: () => ERRNO.SUCCESS,
       fd_datasync: () => ERRNO.SUCCESS,
 
-      // --- filesystem: served from the preopens, through the sync ops ---
+      // --- filesystem: the preopens, resolved and enforced by the host ---
       fd_prestat_get: (fd, prestatPtr) => {
-        const entry = this.#fds.get(fd);
-        // A guest walks fds upward until this reports EBADF, which is how it
-        // discovers where its preopens stop.
-        if (!entry || entry.kind !== "dir" || entry.preopen === undefined) {
-          return ERRNO.BADF;
-        }
-        const view = this.#view();
-        view.setUint8(prestatPtr, 0); // preopentype: dir
-        view.setUint32(
-          prestatPtr + 4,
-          encoder.encode(entry.preopen).length,
-          true,
-        );
-        return ERRNO.SUCCESS;
+        const [errno, bytes] = this.#op2("wasi_fd_prestat_get", fd);
+        if (errno === ERRNO.SUCCESS) this.#put(bytes, prestatPtr);
+        return errno;
       },
       fd_prestat_dir_name: (fd, pathPtr, pathLen) => {
-        const entry = this.#fds.get(fd);
-        if (!entry || entry.preopen === undefined) return ERRNO.BADF;
-        const name = encoder.encode(entry.preopen);
+        const [errno, name] = this.#op2("wasi_fd_prestat_dir_name", fd);
+        if (errno !== ERRNO.SUCCESS) return errno;
         if (name.length > pathLen) return ERRNO.INVAL;
-        this.#bytes().set(name, pathPtr);
+        this.#put(name, pathPtr);
         return ERRNO.SUCCESS;
       },
-
       path_open: (
         dirFd,
-        _dirFlags,
+        dirFlags,
         pathPtr,
         pathLen,
         oflags,
         rightsBase,
-        _rightsInheriting,
+        rightsInheriting,
         fdflags,
         openedFdPtr,
       ) => {
-        const host = this.#resolve(dirFd, this.#string(pathPtr, pathLen));
-        if (host === null) return ERRNO.NOTCAPABLE;
-
-        const rights = BigInt(rightsBase) & RIGHTS_ALL;
-        const wantsWrite =
-          (rights & (RIGHT_FD_WRITE | RIGHT_FD_ALLOCATE)) !== 0n ||
-          (oflags & (OFLAGS_CREAT | OFLAGS_TRUNC)) !== 0;
-        const directory = (oflags & OFLAGS_DIRECTORY) !== 0;
-        const options = {
-          // The host file is opened for what the rights ask (D251): a
-          // write-only descriptor is not readable underneath. One asking for
-          // neither still needs a handle, so it is a read-only one.
-          read: (rights & RIGHT_FD_READ) !== 0n || !wantsWrite,
-          write: wantsWrite,
-          create: (oflags & OFLAGS_CREAT) !== 0,
-          createNew: (oflags & OFLAGS_EXCL) !== 0,
-          truncate: (oflags & OFLAGS_TRUNC) !== 0,
-          append: (fdflags & FDFLAGS_APPEND) !== 0,
-          directory,
-        };
-
-        try {
-          if (directory) {
-            // A directory fd is an anchor, not a stream: record the path and
-            // check it really is a directory, without holding a host handle.
-            const stat = __ops.sync_fs_stat(host);
-            if (!stat.isDir) return ERRNO.NOTDIR;
-            const fd = this.#nextFd++;
-            this.#fds.set(fd, { kind: "dir", host, handle: null, rights: RIGHTS_ALL });
-            this.#view().setUint32(openedFdPtr, fd, true);
-            return ERRNO.SUCCESS;
-          }
-          // A read-only open must not demand FileWrite, so the two are separate
-          // ops carrying separate capabilities.
-          const handle = wantsWrite
-            ? __ops.sync_fs_open_write(host, options)
-            : __ops.sync_fs_open(host, options);
-          const fd = this.#nextFd++;
-          this.#fds.set(fd, { kind: "file", host, handle, rights });
-          this.#view().setUint32(openedFdPtr, fd, true);
-          return ERRNO.SUCCESS;
-        } catch (e) {
-          return errnoFor(e);
-        }
+        const rights = big(rightsBase);
+        const writes =
+          (oflags & OFLAGS_DIRECTORY) === 0 &&
+          ((rights & (RIGHT_FD_WRITE | RIGHT_FD_ALLOCATE)) !== 0n ||
+            (oflags & (OFLAGS_CREAT | OFLAGS_TRUNC)) !== 0);
+        const [errno, fd] = this.#op2(
+          writes ? "wasi_path_open_write" : "wasi_path_open_read",
+          dirFd,
+          dirFlags,
+          this.#copy(pathPtr, pathLen),
+          oflags,
+          rights,
+          big(rightsInheriting),
+          fdflags,
+        );
+        if (errno === ERRNO.SUCCESS) this.#view().setUint32(openedFdPtr, fd, true);
+        return errno;
       },
-
       fd_filestat_get: (fd, bufPtr) => {
-        const entry = this.#fds.get(fd);
-        if (!entry) return ERRNO.BADF;
-        try {
-          const stat =
-            entry.handle === null
-              ? __ops.sync_fs_stat(entry.host)
-              : __ops.sync_fs_fstat(entry.handle);
-          this.#writeFilestat(bufPtr, stat);
-          return ERRNO.SUCCESS;
-        } catch (e) {
-          return errnoFor(e);
-        }
+        const [errno, bytes] = this.#op2("wasi_fd_filestat_get", fd);
+        if (errno === ERRNO.SUCCESS) this.#put(bytes, bufPtr);
+        return errno;
       },
-      path_filestat_get: (dirFd, _flags, pathPtr, pathLen, bufPtr) => {
-        const host = this.#resolve(dirFd, this.#string(pathPtr, pathLen));
-        if (host === null) return ERRNO.NOTCAPABLE;
-        try {
-          this.#writeFilestat(bufPtr, __ops.sync_fs_stat(host));
-          return ERRNO.SUCCESS;
-        } catch (e) {
-          return errnoFor(e);
-        }
+      path_filestat_get: (dirFd, flags, pathPtr, pathLen, bufPtr) => {
+        const [errno, bytes] = this.#op2(
+          "wasi_path_filestat_get",
+          dirFd,
+          flags,
+          this.#copy(pathPtr, pathLen),
+        );
+        if (errno === ERRNO.SUCCESS) this.#put(bytes, bufPtr);
+        return errno;
       },
-
       fd_readdir: (fd, bufPtr, bufLen, cookie, bufusedPtr) => {
-        const entry = this.#fds.get(fd);
-        if (!entry || entry.kind !== "dir") return ERRNO.BADF;
-        try {
-          return this.#writeDirents(
-            entry.host,
-            bufPtr,
-            bufLen,
-            BigInt(cookie),
-            bufusedPtr,
-          );
-        } catch (e) {
-          return errnoFor(e);
-        }
+        const [errno, bytes] = this.#op2("wasi_fd_readdir", fd, bufLen, big(cookie));
+        if (errno !== ERRNO.SUCCESS) return errno;
+        this.#put(bytes, bufPtr);
+        this.#view().setUint32(bufusedPtr, bytes.length, true);
+        return ERRNO.SUCCESS;
       },
-
+      path_readlink: (dirFd, pathPtr, pathLen, bufPtr, bufLen, bufusedPtr) => {
+        const [errno, bytes] = this.#op2(
+          "wasi_path_readlink",
+          dirFd,
+          this.#copy(pathPtr, pathLen),
+          bufLen,
+        );
+        if (errno !== ERRNO.SUCCESS) return errno;
+        this.#put(bytes, bufPtr);
+        this.#view().setUint32(bufusedPtr, bytes.length, true);
+        return ERRNO.SUCCESS;
+      },
       path_create_directory: (dirFd, pathPtr, pathLen) =>
-        this.#pathOp(dirFd, pathPtr, pathLen, (host) => __ops.sync_fs_mkdir(host)),
+        this.#op("wasi_path_create_directory", dirFd, this.#copy(pathPtr, pathLen)),
       path_unlink_file: (dirFd, pathPtr, pathLen) =>
-        this.#pathOp(dirFd, pathPtr, pathLen, (host) =>
-          __ops.sync_fs_remove_file(host),
-        ),
+        this.#op("wasi_path_unlink_file", dirFd, this.#copy(pathPtr, pathLen)),
       path_remove_directory: (dirFd, pathPtr, pathLen) =>
-        this.#pathOp(dirFd, pathPtr, pathLen, (host) =>
-          __ops.sync_fs_remove_dir(host),
+        this.#op("wasi_path_remove_directory", dirFd, this.#copy(pathPtr, pathLen)),
+      path_rename: (fromFd, fromPtr, fromLen, toFd, toPtr, toLen) =>
+        this.#op(
+          "wasi_path_rename",
+          fromFd,
+          this.#copy(fromPtr, fromLen),
+          toFd,
+          this.#copy(toPtr, toLen),
         ),
-      path_rename: (fromFd, fromPtr, fromLen, toFd, toPtr, toLen) => {
-        const from = this.#resolve(fromFd, this.#string(fromPtr, fromLen));
-        const to = this.#resolve(toFd, this.#string(toPtr, toLen));
-        if (from === null || to === null) return ERRNO.NOTCAPABLE;
-        try {
-          __ops.sync_fs_rename(from, to);
-          return ERRNO.SUCCESS;
-        } catch (e) {
-          return errnoFor(e);
-        }
-      },
 
       // Not implemented: no host primitive behind them yet.
       fd_advise: () => ERRNO.SUCCESS, // advisory only; ignoring it is conforming
@@ -773,7 +510,6 @@ export class WASI {
       fd_fdstat_set_rights: notCapable,
       path_filestat_set_times: notCapable,
       path_link: notCapable,
-      path_readlink: notCapable,
       path_symlink: notCapable,
 
       // --- polling and sockets ---

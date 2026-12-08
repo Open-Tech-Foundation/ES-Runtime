@@ -93,14 +93,19 @@ independent checks:
 
 | Check | Enforced by | Failure |
 | --- | --- | --- |
-| The preopen maps the path, and it does not climb out of it | `runtime:wasi` | `ENOTCAPABLE` |
+| The path resolves beneath its preopen — through `..` or a symbolic link alike | the provider | `ENOTCAPABLE` |
 | The descriptor was opened with the right — `fd_read`, `fd_write`, `fd_seek`, `fd_tell` in `path_open`'s `fs_rights_base` — as in Node's WASI | `runtime:wasi` | `ENOTCAPABLE` |
 | `FileRead` / `FileWrite` is granted — to read or write contents; positioning a descriptor (`fd_seek`, `fd_tell`) needs neither | the host op | `ENOTCAPABLE` |
 | The resolved path is inside the [root jail](/docs/internals/filesystem) | the provider | `ENOTCAPABLE` |
 
-Preopens are isolated from each other: `../` out of `/a` cannot reach `/b`, even
-though both are granted. Preopens occupy the lowest fds from `3` upward in
-insertion order, which is what a guest's libc walks at startup.
+Preopens are isolated from each other: neither `../` nor a link out of `/a`
+reaches `/b`, even though both are granted. A link that stays inside its preopen
+is followed; one that leaves it is `ENOTCAPABLE`. Without `SYMLINK_FOLLOW`, a
+link at the final component is not followed: `path_open` answers `ELOOP` and
+`path_filestat_get` describes the link itself. A directory opened with
+`path_open` is a boundary of its own, in the same way. Preopens occupy the
+lowest fds from `3` upward in insertion order, which is what a guest's libc
+walks at startup.
 
 <Callout type="warning" title="A WASI guest is not a way around --allow-read">
   `runtime:wasi` and [`runtime:fs`](/api/fs) are two doors onto one filesystem,
@@ -112,12 +117,12 @@ insertion order, which is what a guest's libc walks at startup.
 
 `path_open`, `fd_read`, `fd_write`, `fd_seek`, `fd_tell`, `fd_close`,
 `fd_fdstat_get`, `fd_filestat_get`, `path_filestat_get`, `fd_readdir`,
-`fd_prestat_get`, `fd_prestat_dir_name`, `path_create_directory`,
+`fd_prestat_get`, `fd_prestat_dir_name`, `path_readlink`, `path_create_directory`,
 `path_unlink_file`, `path_remove_directory`, `path_rename`, plus `args_*`,
 `environ_*`, `clock_*`, `random_get`, `proc_exit` and `sched_yield`.
 
 **Reporting `ENOTCAPABLE`:** `fd_pread` / `fd_pwrite`, `fd_allocate`,
-`fd_renumber`, `path_link`, `path_symlink`, `path_readlink`, the
+`fd_renumber`, `path_link`, `path_symlink`, the
 `*_set_times` / `set_size` calls, and the sockets.
 
 **Reporting `ENOSYS`:** `poll_oneoff`.

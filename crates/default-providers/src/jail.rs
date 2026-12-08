@@ -63,6 +63,11 @@ pub struct Jail {
     /// The same for writes. Separate, because `--allow-read=/etc/certs` must
     /// not make `/etc/certs` writable: the two flags are two grants.
     write_roots: Vec<PathBuf>,
+    /// The root held open, for a jail [`beneath`](Self::beneath) another
+    /// (D272). `None` for the jail built from configuration, whose root is
+    /// opened by path: the operator named it, and nothing the guest does
+    /// moves it.
+    pin: Option<Arc<anchor::Pin>>,
 }
 
 impl Jail {
@@ -86,6 +91,7 @@ impl Jail {
             root,
             allow_read: None,
             allow_write: None,
+            pin: None,
         }
     }
 
@@ -220,7 +226,101 @@ impl Jail {
         } else {
             (self.jailed(dir, access)?, self.spelled(dir))
         };
-        anchor::anchor(&real, self.roots(access), &shown)
+        self.walk(&real, access, &shown)
+    }
+
+    /// Pins `real` — already admitted for `access` — by the descriptor walk,
+    /// starting from this jail's pinned root when it has one.
+    fn walk(&self, real: &Path, access: Access, shown: &str) -> Result<Anchored, ProviderError> {
+        anchor::anchor(real, self.roots(access), self.pin.as_deref(), shown)
+    }
+
+    /// Metadata of this jail's root: from the pinned descriptor when there is
+    /// one, so it describes the directory the jail acts in even after the
+    /// path to it changed.
+    pub(crate) fn stat_root(&self) -> Result<es_runtime_providers::FileStat, ProviderError> {
+        #[cfg(unix)]
+        if let Some(pin) = &self.pin {
+            return anchor::stat_fd(&pin.fd, ".");
+        }
+        std::fs::metadata(&self.root)
+            .map(|meta| crate::system_fs::file_stat(&meta))
+            .map_err(|e| ProviderError::from_io(".", &e))
+    }
+
+    /// A jail whose root is the directory `p`, inside this one (D272).
+    ///
+    /// A WASI preopen is a boundary of its own — a guest given `/a` and `/b`
+    /// must not reach one from the other — and a boundary is a jail, not a
+    /// string prefix checked somewhere else. The directory must be one this
+    /// jail's roots hold for reading or writing; the new jail admits an access
+    /// only if this one's roots held the directory for it, and carries this
+    /// jail's scope lists, so a path beneath it passes every check this jail would
+    /// make *and* stays beneath `p`. Links resolve as under any root: followed
+    /// while they stay beneath, refused as an escape when they leave.
+    ///
+    /// The root is opened now and held (on Unix): later walks start from that
+    /// descriptor, so renaming `p` away or replacing it with a link does not
+    /// move the jail. Windows resolves by path, the window D180 names.
+    pub(crate) fn beneath(&self, p: &str) -> Result<Jail, ProviderError> {
+        let raw = reject_empty(p)?;
+        let abs = if raw.is_absolute() {
+            raw.to_path_buf()
+        } else {
+            self.base.join(raw)
+        };
+        let shown = self.spelled(p);
+        // Admitted by the roots, not by the scope lists: the lists judge each
+        // path beneath, as they do in this jail. A preopen of `.` under
+        // `--allow-read=data` reads `data` and nothing else, as `runtime:fs`
+        // does with the same grant.
+        let readable = confine(&abs, self.roots(Access::Read)).ok();
+        let writable = confine(&abs, self.roots(Access::Write)).ok();
+        let (real, access) = match (&readable, &writable) {
+            (Some(real), _) => (real.clone(), Access::Read),
+            (None, Some(real)) => (real.clone(), Access::Write),
+            (None, None) => {
+                // Named as a read would have been refused, which is the error
+                // the program would get from reading the directory itself.
+                return Err(self
+                    .jailed_as(p, p, Access::Read)
+                    .err()
+                    .unwrap_or_else(|| Refusal::Escape { granted: false }.named(&shown)));
+            }
+        };
+        let anchored = self.walk(&real, access, &shown)?;
+        #[cfg(unix)]
+        let pin = anchor::Pin {
+            path: real.clone(),
+            fd: anchored.open_dir()?,
+        };
+        #[cfg(not(unix))]
+        let pin = {
+            if !anchored.is_dir()? {
+                return Err(ProviderError::Coded {
+                    code: ErrorCode::NotDirectory,
+                    message: format!("{shown} is not a directory"),
+                });
+            }
+            anchor::Pin { path: real.clone() }
+        };
+        let only = |admitted: bool| {
+            if admitted {
+                vec![real.clone()]
+            } else {
+                Vec::new()
+            }
+        };
+        Ok(Jail {
+            base: real.clone(),
+            base_canonical: true,
+            read_roots: only(readable.is_some()),
+            write_roots: only(writable.is_some()),
+            root: real,
+            allow_read: self.allow_read.clone(),
+            allow_write: self.allow_write.clone(),
+            pin: Some(Arc::new(pin)),
+        })
     }
 
     /// The three refusals every resolution passes, in order — the jail, the
@@ -318,7 +418,7 @@ impl Jail {
             return Ok(anchored);
         }
         let real = self.jailed_as(p, shown, access)?;
-        anchor::anchor(&real, self.roots(access), &self.spelled(shown))
+        self.walk(&real, access, &self.spelled(shown))
     }
 
     /// A plain path, pinned without being canonicalized (DECISIONS D229) — or
@@ -359,7 +459,13 @@ impl Jail {
             .find(|root| abs.starts_with(root) && abs != **root)?;
         let abs = reject_root_mutation(abs, roots, access).ok()?;
         let abs = self.scoped(abs, access).ok()?;
-        anchor::anchor_plain(&abs, root, &self.spelled(shown), follow_final)
+        anchor::anchor_plain(
+            &abs,
+            root,
+            self.pin.as_deref(),
+            &self.spelled(shown),
+            follow_final,
+        )
     }
 
     /// Windows has no `*at` family to walk with; every path resolves in full.
@@ -391,7 +497,7 @@ impl Jail {
             return Ok(anchored);
         }
         let real = self.jailed_nofollow_as(p, shown, access)?;
-        anchor::anchor(&real, self.roots(access), &self.spelled(shown))
+        self.walk(&real, access, &self.spelled(shown))
     }
 
     /// Pins the directory `p` for writing beneath it (D180). Admitted like any
@@ -420,7 +526,7 @@ impl Jail {
         }
         .and_then(|real| self.scoped(real, access))
         .map_err(|refused| refused.named(&self.spelled(p)))?;
-        let anchored = anchor::anchor(&real, self.roots(access), &self.spelled(p))?;
+        let anchored = self.walk(&real, access, &self.spelled(p))?;
         PinnedTree::pin(&anchored)
     }
 
@@ -582,7 +688,7 @@ pub(crate) fn read_confined(
 ) -> Result<Vec<u8>, ProviderError> {
     use std::io::Read;
     let real = confine(p, roots).map_err(|refused| refused.named(shown))?;
-    let anchored = anchor::anchor(&real, roots, shown)?;
+    let anchored = anchor::anchor(&real, roots, None, shown)?;
     let mut bytes = Vec::new();
     anchored
         .open()?
@@ -760,6 +866,7 @@ mod plain_tests {
             let full = anchor::anchor(
                 &jail.jailed(p, Access::Read).unwrap(),
                 jail.roots(Access::Read),
+                None,
                 p,
             )
             .unwrap();
@@ -913,5 +1020,172 @@ mod root_from_base_tests {
             Jail::new(std::env::temp_dir(), &root).root_from_base(),
             None
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+mod beneath_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::os::unix::fs::symlink;
+
+    /// A project with two sibling directories `a/` and `b/`, a file `x.txt`
+    /// beside them, and an `outside/` next to the project.
+    fn scene(name: &str) -> (PathBuf, PathBuf) {
+        let base =
+            std::env::temp_dir().join(format!("esrun-beneath-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("project");
+        for dir in ["a/sub", "b"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::create_dir_all(base.join("outside")).unwrap();
+        std::fs::write(root.join("a/a.txt"), "A").unwrap();
+        std::fs::write(root.join("b/b.txt"), "B").unwrap();
+        std::fs::write(root.join("x.txt"), "X").unwrap();
+        std::fs::write(base.join("outside/secret.txt"), "S").unwrap();
+        (base, crate::path::canonicalize(&root).unwrap())
+    }
+
+    fn read(jail: &Jail, p: &str) -> Result<String, ProviderError> {
+        let mut text = String::new();
+        jail.anchored(p, Access::Read)?
+            .open()?
+            .read_to_string(&mut text)
+            .unwrap();
+        Ok(text)
+    }
+
+    fn write(jail: &Jail, p: &str, text: &str) -> Result<(), ProviderError> {
+        jail.anchored(p, Access::Write)?
+            .create(false)?
+            .write_all(text.as_bytes())
+            .unwrap();
+        Ok(())
+    }
+
+    /// The review's F20 scene: links in one preopen to a sibling, to the
+    /// project beside it and to outside the project. Each is a path beneath
+    /// `a` as written and somewhere else as resolved, and the sub-jail judges
+    /// the resolved one — reads and writes alike.
+    #[test]
+    fn a_link_out_of_the_directory_is_refused_for_reads_and_writes() {
+        let (base, root) = scene("links");
+        symlink("../b/b.txt", root.join("a/to-b")).unwrap();
+        symlink("../x.txt", root.join("a/to-x")).unwrap();
+        symlink(base.join("outside/secret.txt"), root.join("a/to-out")).unwrap();
+        symlink("../b", root.join("a/dir-b")).unwrap();
+        let a = Jail::new(&root, &root).beneath("a").unwrap();
+
+        for p in [
+            "to-b",
+            "to-x",
+            "to-out",
+            "dir-b/b.txt",
+            "../b/b.txt",
+            "/etc/passwd",
+        ] {
+            let error = read(&a, p).expect_err(p);
+            assert_eq!(error.code(), Some(ErrorCode::JailEscape), "{p}: {error}");
+            let error = write(&a, p, "CLOBBER").expect_err(p);
+            assert_eq!(error.code(), Some(ErrorCode::JailEscape), "{p}: {error}");
+        }
+        assert_eq!(std::fs::read_to_string(root.join("b/b.txt")).unwrap(), "B");
+        assert_eq!(std::fs::read_to_string(root.join("x.txt")).unwrap(), "X");
+        let secret = std::fs::read_to_string(base.join("outside/secret.txt")).unwrap();
+        assert_eq!(secret, "S");
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn a_link_that_stays_beneath_is_followed() {
+        let (base, root) = scene("inside");
+        symlink("a.txt", root.join("a/alias")).unwrap();
+        symlink("../a.txt", root.join("a/sub/up")).unwrap();
+        let a = Jail::new(&root, &root).beneath("a").unwrap();
+        assert_eq!(read(&a, "alias").unwrap(), "A");
+        assert_eq!(read(&a, "sub/up").unwrap(), "A");
+        assert_eq!(read(&a, "sub/../a.txt").unwrap(), "A");
+        // Not followed when asked not to: the link itself, reported as one.
+        let link = a
+            .anchored_nofollow("alias", Access::Read)
+            .unwrap()
+            .lstat()
+            .unwrap();
+        assert!(link.is_symlink && !link.is_file);
+        let file = a
+            .anchored_nofollow("a.txt", Access::Read)
+            .unwrap()
+            .lstat()
+            .unwrap();
+        assert!(!file.is_symlink && file.is_file && file.size == 1);
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// The root is held by descriptor from the moment it was pinned. Replacing
+    /// `a` with a link to the sibling afterwards redirects nothing: what is
+    /// reached is the pinned directory (now `a-old`) or nothing at all, never
+    /// the sibling the link names.
+    #[test]
+    fn replacing_the_directory_afterwards_does_not_move_the_jail() {
+        let (base, root) = scene("swap");
+        let a = Jail::new(&root, &root).beneath("a").unwrap();
+        std::fs::rename(root.join("a"), root.join("a-old")).unwrap();
+        symlink("b", root.join("a")).unwrap();
+        assert!(
+            read(&a, "b.txt").is_err(),
+            "b.txt was read through the swap"
+        );
+        assert_eq!(read(&a, "a.txt").unwrap(), "A");
+        if write(&a, "new.txt", "N").is_ok() {
+            assert!(root.join("a-old/new.txt").exists());
+        }
+        assert!(!root.join("b/new.txt").exists());
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn nested_and_scoped_jails_only_narrow() {
+        let (base, root) = scene("narrow");
+        let parent = Jail::new(&root, &root);
+        // Nested: `..` out of the sub-directory is out of the jail, even though
+        // it is still inside the parent sub-jail.
+        let sub = parent.beneath("a").unwrap().beneath("sub").unwrap();
+        let error = read(&sub, "../a.txt").expect_err("climbed out of a nested jail");
+        assert_eq!(error.code(), Some(ErrorCode::JailEscape), "{error}");
+
+        // Scope lists carry over: under --allow-read=a, a jail beneath the
+        // root still reads only `a`, and one beneath `a` cannot be written.
+        let scoped = Jail::new(&root, &root)
+            .with_read_allowlist(PathAllowlist::parse(["a"], &root).unwrap())
+            .with_write_allowlist(PathAllowlist::parse(["b"], &root).unwrap());
+        let whole = scoped.beneath(".").unwrap();
+        assert_eq!(read(&whole, "a/a.txt").unwrap(), "A");
+        let error = read(&whole, "x.txt").expect_err("read outside the list");
+        assert_eq!(error.code(), Some(ErrorCode::PermissionDenied), "{error}");
+        let a = scoped.beneath("a").unwrap();
+        assert!(write(&a, "w.txt", "W").is_err());
+        let b = scoped.beneath("b").unwrap();
+        write(&b, "w.txt", "W").unwrap();
+        assert!(read(&b, "w.txt").is_err());
+
+        // Admitted for writing only, when only the write grant reaches it: a
+        // directory outside the project named by --allow-write (D54).
+        let outside = crate::path::canonicalize(base.join("outside")).unwrap();
+        let granted = Jail::new(&root, &root).with_write_allowlist(
+            PathAllowlist::parse([outside.to_string_lossy()], &root).unwrap(),
+        );
+        let out = granted.beneath(&outside.to_string_lossy()).unwrap();
+        write(&out, "w.txt", "W").unwrap();
+        let error = read(&out, "secret.txt").expect_err("read with only a write grant");
+        assert_eq!(error.code(), Some(ErrorCode::JailEscape), "{error}");
+
+        // Outside every root, a file, or a link is not a directory to pin.
+        assert!(parent.beneath("x.txt").is_err());
+        let Err(error) = parent.beneath("../outside") else {
+            panic!("pinned outside the jail")
+        };
+        assert_eq!(error.code(), Some(ErrorCode::JailEscape), "{error}");
+        std::fs::remove_dir_all(&base).ok();
     }
 }

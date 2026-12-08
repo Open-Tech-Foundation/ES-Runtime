@@ -173,6 +173,20 @@ calls in the runtime's crates outside a reviewed list of files, each with its
 reason. A new feature that reads or writes files goes through the jail or
 explains, in that list, why the guest cannot steer the path.
 
+Three further rules keep the doors from drifting apart:
+
+- **A name is checked once.** A string that becomes one component of a path —
+  a temp-file prefix, a part of a tree's path — is turned into a checked name
+  before any call can use it, so a `/` or `..` in it cannot walk out of the
+  directory it is created in.
+- **A module is read from where it was resolved.** Resolution confines a module
+  to the project and its linked packages; the read then goes through the same
+  descriptor walk, so a directory replaced with a link in between is refused
+  rather than read through.
+- **A boundary inside the jail is a jail.** A WASI preopen is a jail rooted at
+  its directory and held open, carrying the project's scope lists, so a path
+  beneath it — links included — stays beneath it or is refused.
+
 ## Writing a tree
 
 The jail's promise is that a path stays inside the project. A symlink that

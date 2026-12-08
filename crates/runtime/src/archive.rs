@@ -2372,30 +2372,55 @@ mod tests {
                 Ok(())
             }
 
-            fn stat(&self, _path: &str) -> Result<FileStat, ProviderError> {
+            fn open_at(
+                &self,
+                _dir: SyncFd,
+                _path: &str,
+                _options: SyncOpenOptions,
+            ) -> Result<SyncFd, ProviderError> {
                 Err(ProviderError::Other("not used".to_string()))
             }
 
-            fn read_dir(
+            fn stat_at(
                 &self,
+                _dir: SyncFd,
+                _path: &str,
+                _follow: bool,
+            ) -> Result<FileStat, ProviderError> {
+                Err(ProviderError::Other("not used".to_string()))
+            }
+
+            fn read_dir_at(
+                &self,
+                _dir: SyncFd,
                 _path: &str,
             ) -> Result<Vec<es_runtime_providers::DirEntry>, ProviderError> {
                 Err(ProviderError::Other("not used".to_string()))
             }
 
-            fn mkdir(&self, _path: &str) -> Result<(), ProviderError> {
+            fn read_link_at(&self, _dir: SyncFd, _path: &str) -> Result<String, ProviderError> {
                 Err(ProviderError::Other("not used".to_string()))
             }
 
-            fn remove_file(&self, _path: &str) -> Result<(), ProviderError> {
+            fn mkdir_at(&self, _dir: SyncFd, _path: &str) -> Result<(), ProviderError> {
                 Err(ProviderError::Other("not used".to_string()))
             }
 
-            fn remove_dir(&self, _path: &str) -> Result<(), ProviderError> {
+            fn remove_file_at(&self, _dir: SyncFd, _path: &str) -> Result<(), ProviderError> {
                 Err(ProviderError::Other("not used".to_string()))
             }
 
-            fn rename(&self, _from: &str, _to: &str) -> Result<(), ProviderError> {
+            fn remove_dir_at(&self, _dir: SyncFd, _path: &str) -> Result<(), ProviderError> {
+                Err(ProviderError::Other("not used".to_string()))
+            }
+
+            fn rename_at(
+                &self,
+                _from_dir: SyncFd,
+                _from: &str,
+                _to_dir: SyncFd,
+                _to: &str,
+            ) -> Result<(), ProviderError> {
                 Err(ProviderError::Other("not used".to_string()))
             }
         }

@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use es_runtime_providers::{
@@ -27,12 +27,13 @@ use crate::jail::{Jail, OpenMode};
 use crate::path_allowlist::Access;
 use crate::system_fs::file_stat;
 
-/// What a handle refers to. A directory is kept as a path rather than an OS
-/// handle: WASI uses directory fds only as anchors for path resolution, and
-/// opening a directory as a file is not portable (it fails on Windows).
+/// What a handle refers to. A directory is a [`Jail`] of its own, rooted
+/// there and pinned by descriptor (D272): every `*_at` call resolves beneath
+/// it, so a WASI preopen is enforced here rather than by string prefixes in
+/// the caller.
 enum Handle {
     File(std::fs::File),
-    Dir(PathBuf),
+    Dir(Arc<Jail>),
 }
 
 /// A [`SyncFileSystem`] over the real OS, reaching only what its [`Jail`]
@@ -85,11 +86,67 @@ impl SystemSyncFileSystem {
     ) -> Result<T, ProviderError> {
         self.with_handle(fd, |handle| match handle {
             Handle::File(file) => f(file),
-            Handle::Dir(_) => Err(ProviderError::Other(
-                "handle refers to a directory, not a file".into(),
-            )),
+            Handle::Dir(_) => Err(ProviderError::Coded {
+                code: es_runtime_common::ErrorCode::IsDirectory,
+                message: "handle refers to a directory, not a file".into(),
+            }),
         })
     }
+
+    /// The jail of the directory handle `fd`.
+    fn dir(&self, fd: SyncFd) -> Result<Arc<Jail>, ProviderError> {
+        self.with_handle(fd, |handle| match handle {
+            Handle::Dir(jail) => Ok(jail.clone()),
+            Handle::File(_) => Err(ProviderError::Coded {
+                code: es_runtime_common::ErrorCode::NotDirectory,
+                message: "handle refers to a file, not a directory".into(),
+            }),
+        })
+    }
+
+    fn insert(&self, handle: Handle) -> SyncFd {
+        let mut next = self.next_fd.lock().unwrap_or_else(|e| e.into_inner());
+        let fd = *next;
+        *next += 1;
+        self.open
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(fd, handle);
+        fd
+    }
+}
+
+/// Opens `path` in `jail` — the body of both `open` and `open_at`.
+fn open_in(jail: &Jail, path: &str, options: SyncOpenOptions) -> Result<Handle, ProviderError> {
+    if options.directory {
+        // A directory handle is a boundary: a jail beneath this one, pinned.
+        return Ok(Handle::Dir(Arc::new(jail.beneath(path)?)));
+    }
+    // The access an open needs is the access it asks for, and a handle
+    // opened for both needs both — the later `read`/`write` calls have only
+    // an fd to go on, so this is the one place the path is still known.
+    let writes =
+        options.write || options.append || options.truncate || options.create || options.create_new;
+    let access = if writes { Access::Write } else { Access::Read };
+    // Resolved, then pinned to the directory it resolved in: the open below
+    // is `openat` against that descriptor with `O_NOFOLLOW` at the final
+    // name, so a component swapped for a symlink between the check and the
+    // call cannot point the open somewhere the check did not agree to.
+    let anchored = jail.anchored(path, access)?;
+    if writes && options.read {
+        // A handle that also reads needs the read scope too, and the
+        // fd-based `read` below has no path left to re-check it against.
+        jail.anchored(path, Access::Read)?;
+    }
+    let file = anchored.open_mode(OpenMode {
+        read: options.read,
+        write: options.write,
+        append: options.append,
+        truncate: options.truncate,
+        create: options.create,
+        create_new: options.create_new,
+    })?;
+    Ok(Handle::File(file))
 }
 
 fn io(p: &str, e: std::io::Error) -> ProviderError {
@@ -98,55 +155,17 @@ fn io(p: &str, e: std::io::Error) -> ProviderError {
 
 impl SyncFileSystem for SystemSyncFileSystem {
     fn open(&self, path: &str, options: SyncOpenOptions) -> Result<SyncFd, ProviderError> {
-        // The access an open needs is the access it asks for, and a handle
-        // opened for both needs both — the later `read`/`write` calls have only
-        // an fd to go on, so this is the one place the path is still known.
-        let writes = options.write
-            || options.append
-            || options.truncate
-            || options.create
-            || options.create_new;
-        let access = if writes { Access::Write } else { Access::Read };
-        // Resolved, then pinned to the directory it resolved in: the open below
-        // is `openat` against that descriptor with `O_NOFOLLOW` at the final
-        // name, so a component swapped for a symlink between the check and the
-        // call cannot point the open somewhere the check did not agree to.
-        let anchored = self.jail.anchored(path, access)?;
-        if writes && options.read {
-            // A handle that also reads needs the read scope too, and the
-            // fd-based `read` below has no path left to re-check it against.
-            self.jail
-                .scoped(anchored.path().to_path_buf(), Access::Read)
-                .map_err(|refused| refused.named(path))?;
-        }
+        Ok(self.insert(open_in(&self.jail, path, options)?))
+    }
 
-        let handle = if options.directory {
-            // A directory fd is an anchor, not a stream: record the path and
-            // check it really is a directory, without holding a host handle.
-            if !anchored.is_dir()? {
-                return Err(ProviderError::Other(format!("{path} is not a directory")));
-            }
-            Handle::Dir(anchored.path().to_path_buf())
-        } else {
-            let file = anchored.open_mode(OpenMode {
-                read: options.read,
-                write: options.write,
-                append: options.append,
-                truncate: options.truncate,
-                create: options.create,
-                create_new: options.create_new,
-            })?;
-            Handle::File(file)
-        };
-
-        let mut next = self.next_fd.lock().unwrap_or_else(|e| e.into_inner());
-        let fd = *next;
-        *next += 1;
-        self.open
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(fd, handle);
-        Ok(fd)
+    fn open_at(
+        &self,
+        dir: SyncFd,
+        path: &str,
+        options: SyncOpenOptions,
+    ) -> Result<SyncFd, ProviderError> {
+        let jail = self.dir(dir)?;
+        Ok(self.insert(open_in(&jail, path, options)?))
     }
 
     fn read(&self, fd: SyncFd, buf: &mut [u8]) -> Result<usize, ProviderError> {
@@ -182,50 +201,69 @@ impl SyncFileSystem for SystemSyncFileSystem {
     }
 
     fn fstat(&self, fd: SyncFd) -> Result<FileStat, ProviderError> {
-        self.with_handle(fd, |handle| {
-            let meta = match handle {
-                Handle::File(file) => file.metadata(),
-                Handle::Dir(path) => std::fs::metadata(path),
-            }
-            .map_err(|e| io("<open handle>", e))?;
-            Ok(file_stat(&meta))
+        self.with_handle(fd, |handle| match handle {
+            Handle::File(file) => file
+                .metadata()
+                .map(|meta| file_stat(&meta))
+                .map_err(|e| io("<open handle>", e)),
+            Handle::Dir(jail) => jail.stat_root(),
         })
     }
 
     // Pinned, like the async provider's: a stat or a listing answered through
     // a directory swapped for a link would describe something outside the jail.
-    fn stat(&self, path: &str) -> Result<FileStat, ProviderError> {
-        self.jail.anchored(path, Access::Read)?.stat()
+    fn stat_at(&self, dir: SyncFd, path: &str, follow: bool) -> Result<FileStat, ProviderError> {
+        let jail = self.dir(dir)?;
+        if follow {
+            jail.anchored(path, Access::Read)?.stat()
+        } else {
+            jail.anchored_nofollow(path, Access::Read)?.lstat()
+        }
     }
 
-    fn read_dir(&self, path: &str) -> Result<Vec<DirEntry>, ProviderError> {
-        self.jail.anchored(path, Access::Read)?.list()
+    fn read_dir_at(&self, dir: SyncFd, path: &str) -> Result<Vec<DirEntry>, ProviderError> {
+        self.dir(dir)?.anchored(path, Access::Read)?.list()
     }
 
-    fn mkdir(&self, path: &str) -> Result<(), ProviderError> {
-        self.jail.anchored_nofollow(path, Access::Write)?.mkdir()
+    fn read_link_at(&self, dir: SyncFd, path: &str) -> Result<String, ProviderError> {
+        let target = self
+            .dir(dir)?
+            .anchored_nofollow(path, Access::Read)?
+            .read_link()?;
+        Ok(target.to_string_lossy().into_owned())
     }
 
-    fn remove_file(&self, path: &str) -> Result<(), ProviderError> {
-        // Not `jailed`: removing a symlink removes the link, so the final
-        // component must not be resolved — otherwise this would be a decision
-        // about the file at the other end of it.
-        self.jail
+    fn mkdir_at(&self, dir: SyncFd, path: &str) -> Result<(), ProviderError> {
+        self.dir(dir)?
+            .anchored_nofollow(path, Access::Write)?
+            .mkdir()
+    }
+
+    fn remove_file_at(&self, dir: SyncFd, path: &str) -> Result<(), ProviderError> {
+        // The final component is not resolved: removing a link removes the
+        // link, not the file at the other end of it.
+        self.dir(dir)?
             .anchored_nofollow(path, Access::Write)?
             .unlink(false)
     }
 
-    fn remove_dir(&self, path: &str) -> Result<(), ProviderError> {
-        self.jail
+    fn remove_dir_at(&self, dir: SyncFd, path: &str) -> Result<(), ProviderError> {
+        self.dir(dir)?
             .anchored_nofollow(path, Access::Write)?
             .unlink(true)
     }
 
-    fn rename(&self, from: &str, to: &str) -> Result<(), ProviderError> {
+    fn rename_at(
+        &self,
+        from_dir: SyncFd,
+        from: &str,
+        to_dir: SyncFd,
+        to: &str,
+    ) -> Result<(), ProviderError> {
         // Both ends pinned, and neither final component resolved: renaming a
         // symlink moves the link.
-        let from = self.jail.anchored_nofollow(from, Access::Write)?;
-        let to = self.jail.anchored_nofollow(to, Access::Write)?;
+        let from = self.dir(from_dir)?.anchored_nofollow(from, Access::Write)?;
+        let to = self.dir(to_dir)?.anchored_nofollow(to, Access::Write)?;
         from.rename_to(&to)
     }
 }
@@ -235,6 +273,50 @@ mod tests {
     use super::*;
     use crate::path_allowlist::PathAllowlist;
     use es_runtime_common::ErrorCode;
+    use std::path::PathBuf;
+
+    /// The path calls as the root jail's own directory handle makes them:
+    /// what every assertion below was written against before the provider
+    /// became directory-relative (D272), and still the same policy.
+    trait Rooted {
+        fn root(&self) -> SyncFd;
+        fn stat(&self, p: &str) -> Result<FileStat, ProviderError>;
+        fn read_dir(&self, p: &str) -> Result<Vec<DirEntry>, ProviderError>;
+        fn mkdir(&self, p: &str) -> Result<(), ProviderError>;
+        fn remove_file(&self, p: &str) -> Result<(), ProviderError>;
+        fn remove_dir(&self, p: &str) -> Result<(), ProviderError>;
+        fn rename(&self, from: &str, to: &str) -> Result<(), ProviderError>;
+    }
+
+    impl Rooted for SystemSyncFileSystem {
+        fn root(&self) -> SyncFd {
+            let options = SyncOpenOptions {
+                read: true,
+                directory: true,
+                ..SyncOpenOptions::default()
+            };
+            self.open(".", options).expect("the root is a directory")
+        }
+        fn stat(&self, p: &str) -> Result<FileStat, ProviderError> {
+            self.stat_at(self.root(), p, true)
+        }
+        fn read_dir(&self, p: &str) -> Result<Vec<DirEntry>, ProviderError> {
+            self.read_dir_at(self.root(), p)
+        }
+        fn mkdir(&self, p: &str) -> Result<(), ProviderError> {
+            self.mkdir_at(self.root(), p)
+        }
+        fn remove_file(&self, p: &str) -> Result<(), ProviderError> {
+            self.remove_file_at(self.root(), p)
+        }
+        fn remove_dir(&self, p: &str) -> Result<(), ProviderError> {
+            self.remove_dir_at(self.root(), p)
+        }
+        fn rename(&self, from: &str, to: &str) -> Result<(), ProviderError> {
+            let root = self.root();
+            self.rename_at(root, from, root, to)
+        }
+    }
 
     fn fs_in(name: &str) -> (SystemSyncFileSystem, PathBuf) {
         let dir = std::env::temp_dir().join(format!("esrt-syncfs-{name}-{}", std::process::id()));
@@ -629,6 +711,77 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&outside);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A directory handle is a boundary (D272): a link inside it to a sibling
+    /// directory handle's files, to the project beside it, or out of the
+    /// project is not followed, for reads or writes; a link that stays inside
+    /// is. Without following, a link is described as the link it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_handle_keeps_every_path_beneath_it() {
+        use std::os::unix::fs::symlink;
+        let (fs, dir) = fs_in("beneath");
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        std::fs::create_dir_all(dir.join("b")).unwrap();
+        std::fs::write(dir.join("a/a.txt"), b"A").unwrap();
+        std::fs::write(dir.join("b/b.txt"), b"B").unwrap();
+        std::fs::write(dir.join("x.txt"), b"X").unwrap();
+        symlink("../b/b.txt", dir.join("a/to-b")).unwrap();
+        symlink("../x.txt", dir.join("a/to-x")).unwrap();
+        symlink("/etc/passwd", dir.join("a/to-etc")).unwrap();
+        symlink("a.txt", dir.join("a/alias")).unwrap();
+        let directory = SyncOpenOptions {
+            read: true,
+            directory: true,
+            ..SyncOpenOptions::default()
+        };
+        let a = fs.open("a", directory).unwrap();
+        let read = SyncOpenOptions {
+            read: true,
+            ..SyncOpenOptions::default()
+        };
+        let write = SyncOpenOptions {
+            write: true,
+            truncate: true,
+            ..SyncOpenOptions::default()
+        };
+
+        for link in ["to-b", "to-x", "to-etc", "../b/b.txt"] {
+            for options in [read, write] {
+                let error = fs.open_at(a, link, options).expect_err(link);
+                assert_eq!(error.code(), Some(ErrorCode::JailEscape), "{link}: {error}");
+            }
+            let Err(error) = fs.stat_at(a, link, true) else {
+                panic!("{link} was followed")
+            };
+            assert_eq!(error.code(), Some(ErrorCode::JailEscape), "{link}: {error}");
+        }
+        assert_eq!(std::fs::read(dir.join("b/b.txt")).unwrap(), b"B");
+        assert_eq!(std::fs::read(dir.join("x.txt")).unwrap(), b"X");
+
+        let alias = fs.open_at(a, "alias", read).unwrap();
+        let mut buf = [0u8; 4];
+        assert_eq!(fs.read(alias, &mut buf).unwrap(), 1);
+        assert_eq!(&buf[..1], b"A");
+
+        let link = fs.stat_at(a, "to-etc", false).unwrap();
+        assert!(link.is_symlink && !link.is_file);
+        assert_eq!(fs.read_link_at(a, "to-b").unwrap(), "../b/b.txt");
+        let entries = fs.read_dir_at(a, ".").unwrap();
+        let to_etc = entries.iter().find(|e| e.name == "to-etc").unwrap();
+        assert!(to_etc.is_symlink);
+        assert_eq!(entries.len(), 5);
+
+        // A directory opened beneath is a boundary of its own.
+        std::fs::create_dir_all(dir.join("a/sub")).unwrap();
+        let sub = fs.open_at(a, "sub", directory).unwrap();
+        let Err(error) = fs.stat_at(sub, "../a.txt", true) else {
+            panic!("climbed out of a directory handle")
+        };
+        assert_eq!(error.code(), Some(ErrorCode::JailEscape), "{error}");
+        assert!(fs.fstat(sub).unwrap().is_dir);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

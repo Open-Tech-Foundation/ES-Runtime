@@ -5,8 +5,10 @@ description: How runtime:wasi runs a preview-1 module — where its authority co
 
 # Internals: WASI
 
-`runtime:wasi` implements **WASI preview 1** (`wasi_snapshot_preview1`) in
-JavaScript, over the same host providers everything else uses. This page is
+`runtime:wasi` implements **WASI preview 1** (`wasi_snapshot_preview1`) over the
+same host providers everything else uses. The descriptors, paths, rights and
+structs are Rust; JavaScript only copies bytes in and out of the module's
+memory. This page is
 about where a wasm module's authority comes from, what the syscalls do underneath,
 and which parts are deliberately refused.
 
@@ -45,24 +47,41 @@ upward at startup, collecting the directories it was given, and every later path
 is resolved *relative to one of those fds*. So the preopen map is the whole
 namespace: a directory absent from it has no name a guest can express.
 
-Resolution happens twice, and the two checks answer different questions:
+**Each preopen is a jail of its own.** The provider pins the directory by
+descriptor the first time a filesystem call uses it, and every path the guest
+names resolves beneath it: canonicalized, links included, and refused as
+`ENOTCAPABLE` when it lands anywhere else. That is what keeps two preopens from
+addressing each other — through `../`, or through a link in one that points
+into the other. A link that stays inside is followed, the rule Wasmtime applies
+to its preopens. Because the directory is held open, renaming it away or
+replacing it with a link afterwards does not move the guest: its calls still
+land in the directory it was given, or fail.
 
-**The instance refuses to leave its preopen.** A `..` that would climb above the
-anchor is rejected outright rather than clamped, so a traversal attempt is an
-error the guest sees rather than a silently rewritten path. This is what keeps
-two preopens from addressing each other.
+The boundary used to be a string check in JavaScript: `..` was removed from the
+guest's path, the result joined onto the host directory, and the host then
+resolved links on its own, against the project root only. A link in one preopen
+read and wrote another. The check now lives where the descriptors are, so there
+is nothing between deciding where a path leads and acting there.
 
-**The provider's root jail is the real boundary.** Every resolved path then goes
-through the same confinement `runtime:fs` uses — canonicalized, checked against
-the project root, re-resolved on every call — and the same `--allow-read` /
-`--allow-write` scope lists. `runtime:wasi` and `runtime:fs` are two doors onto
-one filesystem, and **a WASI guest is not a way around `--allow-read`.** A jail
-escape surfaces to the guest as `ENOTCAPABLE`.
+**The same jail as everything else, inside it.** A preopen's jail carries the
+project root's scope lists, so a path beneath it must also pass `--allow-read` /
+`--allow-write`. `runtime:wasi` and `runtime:fs` are two doors onto one
+filesystem, and **a WASI guest is not a way around `--allow-read`.**
+
+**Links are visible as links.** A directory listing types each link as one
+(`filetype` 7) rather than leaving the guest to stat it — which used to follow a
+link out of the jail and end the listing early. Without `SYMLINK_FOLLOW`,
+`path_filestat_get` describes the link and `path_open` refuses to open it;
+`path_readlink` returns its target as stored.
+
+**The structs are written in one place.** `filestat`, `fdstat`, `prestat` and
+the directory entries are encoded in Rust at preview 1's offsets, each checked
+by a test that decodes it field by field. Error numbers come from the provider's
+error codes, never from matching message text.
 
 The synchronous provider exists for this module alone: WASI's syscalls return
-values, not promises, so the async filesystem cannot serve them. It is a
-separate implementation of identical rules, which is why both are tested against
-the same cases.
+values, not promises, so the async filesystem cannot serve them. Both resolve
+through the same jail value.
 
 ## Every import is defined, including the ones that refuse
 
@@ -74,7 +93,7 @@ unimplemented ones return an errno instead of being missing:
 | | |
 | --- | --- |
 | `sock_send`, `sock_recv`, `sock_accept`, `sock_shutdown` | `ENOTCAPABLE` |
-| `path_link`, `path_symlink`, `path_readlink` | `ENOTCAPABLE` |
+| `path_link`, `path_symlink` | `ENOTCAPABLE` |
 | `fd_pread`, `fd_pwrite`, `fd_allocate`, `fd_renumber` | `ENOTCAPABLE` |
 | `fd_filestat_set_size`, `fd_filestat_set_times`, `path_filestat_set_times` | `ENOTCAPABLE` |
 | `poll_oneoff` | `ENOSYS` |
@@ -126,7 +145,8 @@ Buffered stdio is flushed on every one of those paths.
 ## What it costs
 
 Everything runs on the isolate's thread, synchronously. A WASI syscall is a
-JavaScript function call into a filesystem provider that blocks; a module that
+JavaScript function that copies its arguments out of the module's memory and
+calls a host op, which calls a filesystem provider that blocks; a module that
 reads a large file blocks the loop while it does. This is the price of preview
 1's synchronous ABI, and it is why `poll_oneoff` is not implemented rather than
 faked.

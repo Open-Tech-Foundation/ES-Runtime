@@ -123,6 +123,32 @@ pub struct OpenMode {
     pub create_new: bool,
 }
 
+/// A root held open since the jail was built (DECISIONS D272), for a jail
+/// whose root is not configuration but a directory inside another jail — a
+/// WASI preopen. The walk starts from this descriptor instead of opening the
+/// root by path, so a root renamed away or replaced with a link afterwards
+/// changes nothing about where an operation lands.
+#[derive(Debug)]
+pub struct Pin {
+    /// The root as it was canonicalized when pinned — which of a jail's roots
+    /// this descriptor stands for.
+    pub(super) path: PathBuf,
+    #[cfg(unix)]
+    pub(super) fd: std::os::fd::OwnedFd,
+}
+
+/// Opens the root a walk starts from: the pinned descriptor when `root` is the
+/// one `pin` holds, otherwise the configured path.
+#[cfg(unix)]
+fn open_root(root: &Path, pin: Option<&Pin>) -> rustix::io::Result<std::os::fd::OwnedFd> {
+    use rustix::fs::{CWD, Mode, OFlags, openat};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    match pin {
+        Some(pin) if pin.path == root => openat(&pin.fd, ".", flags, Mode::empty()),
+        _ => openat(CWD, root, flags, Mode::empty()),
+    }
+}
+
 /// A component of the path was replaced while it was being used.
 ///
 /// Reported as an escape rather than as an I/O error because that is what it
@@ -154,7 +180,12 @@ pub(super) fn failed(shown: &str, err: std::io::Error) -> ProviderError {
 /// walked component by component. `shown` is the path as the program wrote it,
 /// and the only one an error names.
 #[cfg(unix)]
-pub fn anchor(real: &Path, roots: &[PathBuf], shown: &str) -> Result<Anchored, ProviderError> {
+pub fn anchor(
+    real: &Path,
+    roots: &[PathBuf],
+    pin: Option<&Pin>,
+    shown: &str,
+) -> Result<Anchored, ProviderError> {
     use rustix::fs::{CWD, Mode, OFlags, openat};
 
     let Some(root) = roots.iter().find(|root| real.starts_with(root)) else {
@@ -169,12 +200,7 @@ pub fn anchor(real: &Path, roots: &[PathBuf], shown: &str) -> Result<Anchored, P
     // The root is configuration, not guest input: it is canonicalized once when
     // the provider is built, and following a symlink *to* it is how `/tmp`
     // works on macOS. Everything below it is walked with `NOFOLLOW`.
-    let opened = openat(
-        CWD,
-        root,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    );
+    let opened = open_root(root, pin);
     let mut dir = match opened {
         Ok(dir) => dir,
         // A root that is a file the command line granted — or one not created
@@ -252,19 +278,19 @@ pub fn anchor(real: &Path, roots: &[PathBuf], shown: &str) -> Result<Anchored, P
 /// directory, any error — and the caller takes the canonicalizing path, which
 /// reports it the way it always has. This never decides a refusal.
 #[cfg(unix)]
-pub fn anchor_plain(abs: &Path, root: &Path, shown: &str, follow_final: bool) -> Option<Anchored> {
-    use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, openat, statat};
+pub fn anchor_plain(
+    abs: &Path,
+    root: &Path,
+    pin: Option<&Pin>,
+    shown: &str,
+    follow_final: bool,
+) -> Option<Anchored> {
+    use rustix::fs::{AtFlags, FileType, Mode, OFlags, openat, statat};
     use rustix::io::Errno;
 
     let inside = abs.strip_prefix(root).ok()?;
     let mut components = inside.components().peekable();
-    let mut dir = openat(
-        CWD,
-        root,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .ok()?;
+    let mut dir = open_root(root, pin).ok()?;
     let mut name = None;
     while let Some(component) = components.next() {
         let Component::Normal(part) = component else {
@@ -336,7 +362,12 @@ fn refusal(
 /// Windows: no `*at`, so the path is carried as it always was and the race
 /// stays open. Stated in one place rather than implied by its absence.
 #[cfg(not(unix))]
-pub fn anchor(real: &Path, _roots: &[PathBuf], shown: &str) -> Result<Anchored, ProviderError> {
+pub fn anchor(
+    real: &Path,
+    _roots: &[PathBuf],
+    _pin: Option<&Pin>,
+    shown: &str,
+) -> Result<Anchored, ProviderError> {
     let parent = real.parent().unwrap_or(real).to_path_buf();
     let name = real
         .file_name()
@@ -638,6 +669,17 @@ fn not_found(shown: &str) -> ProviderError {
     failed(shown, std::io::Error::from(std::io::ErrorKind::NotFound))
 }
 
+/// Metadata of an open descriptor — a pinned root (D272).
+#[cfg(unix)]
+pub(super) fn stat_fd(
+    fd: &std::os::fd::OwnedFd,
+    shown: &str,
+) -> Result<es_runtime_providers::FileStat, ProviderError> {
+    rustix::fs::fstat(fd)
+        .map(|stat| file_stat(&stat))
+        .map_err(|e| failed(shown, e.into()))
+}
+
 /// A [`FileStat`](es_runtime_providers::FileStat) from a `stat` the walk made.
 #[cfg(unix)]
 fn file_stat(stat: &rustix::fs::Stat) -> es_runtime_providers::FileStat {
@@ -676,6 +718,22 @@ impl Anchored {
             return Err(not_found(&self.shown));
         }
         Ok(file_stat(&stat))
+    }
+
+    /// Metadata of the name itself: a link is reported as the link it is
+    /// (`is_symlink`), not followed and not refused — what WASI's
+    /// `path_filestat_get` without `SYMLINK_FOLLOW` asks for (D272).
+    pub fn lstat(&self) -> Result<es_runtime_providers::FileStat, ProviderError> {
+        use rustix::fs::{AtFlags, FileType, statat};
+        let stat = statat(
+            &self.parent,
+            self.name.as_os_str(),
+            AtFlags::SYMLINK_NOFOLLOW,
+        )
+        .map_err(|e| failed(&self.shown, e.into()))?;
+        let mut out = file_stat(&stat);
+        out.is_symlink = FileType::from_raw_mode(stat.st_mode) == FileType::Symlink;
+        Ok(out)
     }
 
     /// Opens the name as a directory to read, refusing a link at it.
@@ -1044,6 +1102,22 @@ impl Anchored {
         })
     }
 
+    /// Metadata of the name itself, a link reported rather than followed.
+    pub fn lstat(&self) -> Result<es_runtime_providers::FileStat, ProviderError> {
+        let md = std::fs::symlink_metadata(self.target()).map_err(|e| self.io(e))?;
+        Ok(es_runtime_providers::FileStat {
+            size: md.len(),
+            is_file: md.is_file(),
+            is_dir: md.is_dir(),
+            is_symlink: md.file_type().is_symlink(),
+            mtime_ms: md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs_f64() * 1000.0),
+        })
+    }
+
     /// The entries of the directory at the name, by path.
     pub fn list(&self) -> Result<Vec<es_runtime_providers::DirEntry>, ProviderError> {
         let mut out = Vec::new();
@@ -1168,7 +1242,7 @@ mod tests {
         let roots = vec![root.clone()];
 
         let anchored =
-            anchor(&real, &roots, "data/notes.txt").expect("the path is inside the jail");
+            anchor(&real, &roots, None, "data/notes.txt").expect("the path is inside the jail");
 
         swap(&root, &outside);
 
@@ -1203,7 +1277,7 @@ mod tests {
 
         swap(&root, &outside);
 
-        let refused = anchor(&real, &roots, "data/notes.txt")
+        let refused = anchor(&real, &roots, None, "data/notes.txt")
             .expect_err("a swapped component must be refused");
         assert_eq!(refused.code(), Some(ErrorCode::JailEscape), "{refused}");
         // Named as the program wrote it — not the canonical path, and not the
@@ -1224,7 +1298,7 @@ mod tests {
         let real = root.join("data/notes.txt");
         let roots = vec![root.clone()];
 
-        let anchored = anchor(&real, &roots, "data/notes.txt").expect("inside the jail");
+        let anchored = anchor(&real, &roots, None, "data/notes.txt").expect("inside the jail");
         std::os::unix::fs::symlink(outside.join("notes.txt"), root.join("data/notes.txt")).unwrap();
 
         let refused = anchored
@@ -1244,14 +1318,15 @@ mod tests {
         let roots = vec![root.clone()];
         std::fs::write(root.join("data/there.txt"), b"hello").unwrap();
 
-        let anchored = anchor(&root.join("data/there.txt"), &roots, "data/there.txt").unwrap();
+        let anchored =
+            anchor(&root.join("data/there.txt"), &roots, None, "data/there.txt").unwrap();
         use std::io::Read;
         let mut text = String::new();
         anchored.open().unwrap().read_to_string(&mut text).unwrap();
         assert_eq!(text, "hello");
         assert!(!anchored.is_dir().unwrap());
 
-        let dir = anchor(&root.join("data/made"), &roots, "data/made").unwrap();
+        let dir = anchor(&root.join("data/made"), &roots, None, "data/made").unwrap();
         dir.mkdir().unwrap();
         assert!(root.join("data/made").is_dir());
         assert!(dir.is_dir().unwrap());
