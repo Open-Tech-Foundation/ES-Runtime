@@ -14,4 +14,14 @@ ignore = [
     # as affected, so the exception stays until RustSec records a patched
     # range. See SECURITY.md.
     "RUSTSEC-2023-0071",
+    # RUSTSEC-2024-0436 — `paste` is unmaintained (informational, not a
+    # vulnerability). A build-time proc-macro reached only through the v8
+    # crate (es-runtime-engine → v8 → paste); no maintained replacement is
+    # available to us until v8 drops it.
+    "RUSTSEC-2024-0436",
+    # RUSTSEC-2026-0543 — `chrono` is unmaintained (informational, not a
+    # vulnerability). Reached only through the embedded database
+    # (turso_core / turso_ext → chrono), for SQL date and time functions;
+    # revisited when turso moves off it.
+    "RUSTSEC-2026-0543",
 ]

@@ -95,6 +95,11 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **`serde_json` 1.0.157** fixes RUSTSEC-2026-0649 (a `RawValue` read from a
+  map skipped validation), RUSTSEC-2026-0650 (parsing untrusted input could
+  overflow the stack) and RUSTSEC-2026-0659. `cargo audit` and `cargo deny` now
+  list the same two unmaintained-only exceptions (`paste`, `chrono`).
+
 - **HTTP/2 routes on `:authority`, never on a `Host` that disagrees (review
   F25).** A request carrying both took its URL from `Host`, so a client could
   show the handler a different host than the one a proxy routed on. Now

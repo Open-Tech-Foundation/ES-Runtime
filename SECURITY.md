@@ -409,3 +409,10 @@ revisited rather than forgotten.
 Informational (unmaintained, not a vulnerability). Reaches us only transitively
 through the `v8` crate; not a direct dependency and not removable without an
 upstream v8 change. Revisit when v8 drops it.
+
+### `chrono` unmaintained — RUSTSEC-2026-0543
+
+Informational (unmaintained, not a vulnerability). Reaches us only transitively
+through the embedded database (`turso_core` / `turso_ext`), which uses it for
+SQL's date and time functions; the runtime's own code does not use it.
+Revisit when turso moves off it.
