@@ -33,6 +33,29 @@ const STDIO_MODES = ["piped", "inherit", "null"];
 // wants a limit that is generous for real output and still a limit.
 const DEFAULT_MAX_BUFFER = 16 * 1024 * 1024;
 
+// The signals `kill()` and `killSignal` take: the runtime's table
+// (`Signal::from_name`). Checked when a command is built, so a misspelt name
+// fails there — not when a timeout fires and nothing is signalled.
+const KILL_SIGNALS = new Set([
+  "SIGINT",
+  "SIGTERM",
+  "SIGHUP",
+  "SIGUSR1",
+  "SIGUSR2",
+  "SIGBREAK",
+  "SIGKILL",
+  "SIGQUIT",
+]);
+
+// The longest delay a timer keeps (2^31 - 1 ms, about 24.8 days); past it
+// `setTimeout` fires at once.
+const MAX_TIMEOUT = 2 ** 31 - 1;
+
+// How long a child stopped by a timeout, an abort or `maxBuffer` has to exit
+// after `killSignal` before it is sent SIGKILL. A child may trap SIGTERM to
+// shut down cleanly; one that ignores it must not keep `output()` waiting.
+const KILL_GRACE_MS = 2000;
+
 function fail(message, code) {
   const err = new Error(message);
   if (code !== undefined) err.code = code;
@@ -444,8 +467,8 @@ class Command {
     this.#stdin = this.#input ? "piped" : checkStdio("stdin", options.stdin, "null");
     this.#stdout = checkStdio("stdout", options.stdout, "piped");
     this.#stderr = checkStdio("stderr", options.stderr, "piped");
-    this.#killSignal = options.killSignal ?? "SIGTERM";
-    this.#maxBuffer = options.maxBuffer ?? DEFAULT_MAX_BUFFER;
+    this.#killSignal = checkKillSignal(options.killSignal);
+    this.#maxBuffer = checkMaxBuffer(options.maxBuffer);
     this.#signal = checkSignal(options.signal);
     this.#timeout = checkTimeout(options.timeout);
   }
@@ -478,7 +501,7 @@ class Command {
       stdout: this.#stdout,
       stderr: this.#stderr,
     });
-    const stop = stopOn(child, this.#signal, this.#timeout);
+    const stop = stopOn(child, this.#signal, this.#timeout, this.#killSignal);
     if (this.#input) {
       // Feed the given body in, then close stdin. Detached: a child that stops
       // reading (a `head`, a failed filter) breaks the pipe, and that must not
@@ -521,7 +544,7 @@ class Command {
       if (total > this.#maxBuffer) {
         // Stop the source of the flood, then say so. Leaving the child running
         // would keep filling a pipe nobody drains.
-        await child.kill(this.#killSignal).catch(() => {});
+        terminate(child, this.#killSignal);
         await reader.cancel().catch(() => {});
         throw fail(
           `the child produced more than maxBuffer (${this.#maxBuffer} bytes) of output`,
@@ -542,17 +565,53 @@ function checkSignal(signal) {
 
 function checkTimeout(timeout) {
   if (timeout === undefined) return null;
-  if (typeof timeout !== "number" || !(timeout > 0)) {
-    throw new TypeError("timeout must be a positive number of milliseconds");
+  if (typeof timeout !== "number" || !(timeout > 0) || !Number.isFinite(timeout)) {
+    throw new TypeError("timeout must be a positive, finite number of milliseconds");
+  }
+  if (timeout > MAX_TIMEOUT) {
+    // `setTimeout` would fire at once; leave the option out for no timeout.
+    throw new RangeError(`timeout must be at most ${MAX_TIMEOUT} ms`);
   }
   return timeout;
 }
 
-// Kills the child when the caller's signal fires or its timeout passes,
+function checkKillSignal(name) {
+  if (name === undefined) return "SIGTERM";
+  if (typeof name !== "string" || !KILL_SIGNALS.has(name)) {
+    throw new TypeError(`killSignal must be one of ${[...KILL_SIGNALS].join(", ")}`);
+  }
+  return name;
+}
+
+function checkMaxBuffer(bytes) {
+  if (bytes === undefined) return DEFAULT_MAX_BUFFER;
+  if (!Number.isSafeInteger(bytes) || bytes < 1) {
+    throw new TypeError("maxBuffer must be a positive integer number of bytes");
+  }
+  return bytes;
+}
+
+// Sends `signal`, then SIGKILL if the child is still running `KILL_GRACE_MS`
+// later. A `signal` the host refuses goes straight to SIGKILL: a failed kill is
+// the difference between stopping a child and waiting on it for ever. The
+// grace timer is unreferenced and given up when the child exits.
+function terminate(child, signal) {
+  const force = () => child.kill("SIGKILL").catch(() => {});
+  if (signal === "SIGKILL") {
+    force();
+    return;
+  }
+  child.kill(signal).catch(force);
+  const timer = setTimeout(force, KILL_GRACE_MS);
+  globalThis.__timer_ref(timer, false);
+  child[ON_EXIT](() => clearTimeout(timer));
+}
+
+// Stops the child (`terminate`) when the caller's signal fires or its timeout passes,
 // whichever comes first, and gives both up when the child exits. The timer is
 // unreferenced: like a child nobody waits on, it is no reason on its own for
 // the program to stay running.
-function stopOn(child, signal, timeout) {
+function stopOn(child, signal, timeout, killSignal) {
   if (signal === null && timeout === null) return null;
   let stopped = false;
   let reason;
@@ -566,7 +625,7 @@ function stopOn(child, signal, timeout) {
     stopped = true;
     reason = why;
     release();
-    child.kill().catch(() => {});
+    terminate(child, killSignal);
   };
   const onAbort = () => stop(signal.reason);
   if (signal !== null) {

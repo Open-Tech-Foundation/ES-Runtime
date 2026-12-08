@@ -99,7 +99,7 @@ const { signal } = await child.status;     // "SIGTERM"
 Bound it up front instead:
 
 ```js
-// Rejects with a TimeoutError; the child is killed with killSignal.
+// Rejects with a TimeoutError; the child gets killSignal, then SIGKILL 2 s later.
 await new Command("slow-tool", { timeout: 30_000, killSignal: "SIGKILL" }).output();
 
 // Or share a signal with the rest of the request.

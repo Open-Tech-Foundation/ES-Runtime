@@ -5490,3 +5490,17 @@ The site's WASI reference keeps its promises — preopens isolated from each oth
 - **An unverified "encrypt only" mode** for self-signed servers: rejected by D199 for MySQL and for the same reasons here.
 
 **Cost:** a connection string without `sslmode` to a server without TLS — most local development servers — now fails until it says `sslmode=disable`. The error names the fix.
+
+### D275 — A stopped child is sent SIGKILL after a grace period · *Accepted (2026-12-09)* · *extends D37*
+
+**Context:** reviews F27, F28 and F31 (0.50.0). A `timeout` or an abort sent `killSignal` (default `SIGTERM`) once; a child that trapped or ignored it kept `output()` waiting with no timer left — the documented `TimeoutError` never came. A misspelt `killSignal` was swallowed by the same `kill().catch()`, so the timeout did nothing; a non-number `maxBuffer` compared false and removed the bound; a `timeout` of `Infinity` or past 2^31−1 reached `setTimeout`, which fires at once.
+
+**Decision (2026-12-09):**
+- **Escalation.** A child stopped by a timeout, an abort or `maxBuffer` is sent `killSignal`, then `SIGKILL` if it is still running 2 s later. A `killSignal` the host refuses goes straight to `SIGKILL`. A child that exits first cancels the escalation. `kill()` called by the program is unchanged: it sends what it is told.
+- **Checked when the command is built:** `killSignal` against the runtime's signal table (a `TypeError`), `maxBuffer` as a positive safe integer, `timeout` as positive and finite, and at most 2^31−1 ms (a `RangeError` above — leaving the option out is how to have none).
+
+**Rejected:**
+- **No escalation** (Node's `execFile`, Bun): the documented rejection then depends on the child's cooperation.
+- **`SIGKILL` at once** (Python's `subprocess.run`): takes away a child's chance to clean up, which is why `killSignal` exists.
+- **A grace option:** one more knob for a value nobody has asked to tune; 2 s is long enough for a clean shutdown of a command-line tool and short enough not to look like a hang. A program that wants longer sends its own signals with `spawn()` and `kill()`.
+- **Clamping a large `timeout`,** as Node does with a warning: a silent change to what the caller asked for.

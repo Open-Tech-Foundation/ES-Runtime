@@ -505,3 +505,95 @@ fn a_child_running_at_exit_does_not_outlive_the_program() {
         "the child {pid} outlived the program that called exit()"
     );
 }
+
+/// A child that ignores the grace signal is sent SIGKILL `KILL_GRACE_MS` (2 s)
+/// later, so a timeout or an abort still settles (F27). `exec` keeps the
+/// ignored SIGTERM on the program itself, not on a shell in front of it.
+#[test]
+fn a_child_that_ignores_sigterm_is_killed_after_the_grace_period() {
+    let s = run(
+        "sys_timeout_ignored.mjs",
+        r#"
+import { Command } from "runtime:system";
+const stubborn = { args: ["-c", "trap '' TERM; exec sleep 30"] };
+for (const how of ["timeout", "abort"]) {
+  const started = Date.now();
+  const controller = new AbortController();
+  const options = how === "timeout"
+    ? { ...stubborn, timeout: 200 }
+    : { ...stubborn, signal: controller.signal };
+  const running = new Command("sh", options).output();
+  if (how === "abort") setTimeout(() => controller.abort(new Error("stop")), 200);
+  try {
+    await running;
+    console.log(how, "no throw");
+  } catch (e) {
+    const ms = Date.now() - started;
+    console.log(how, e.name, ms >= 2000 && ms < 10_000);
+  }
+}
+"#,
+    );
+    assert!(s.contains("timeout TimeoutError true"), "{s}");
+    assert!(s.contains("abort Error true"), "{s}");
+}
+
+/// `killSignal`, `maxBuffer` and `timeout` are checked when the command is
+/// built (F28, F31): a misspelt signal used to mean no kill at all, a
+/// non-number `maxBuffer` no bound, and a timeout past the timer's range fired
+/// at once.
+#[test]
+fn command_options_that_would_disable_a_bound_are_refused() {
+    let s = run(
+        "sys_option_checks.mjs",
+        r#"
+import { Command } from "runtime:system";
+const tries = [
+  { killSignal: "NOTASIGNAL" },
+  { killSignal: 9 },
+  { maxBuffer: "lots" },
+  { maxBuffer: NaN },
+  { maxBuffer: Infinity },
+  { maxBuffer: 0 },
+  { maxBuffer: 1.5 },
+  { timeout: Infinity },
+  { timeout: NaN },
+  { timeout: 2 ** 31 },
+];
+console.log(tries.map((options) => {
+  try { new Command("true", options); return "built"; }
+  catch (e) { return e.name; }
+}).join(","));
+new Command("true", { killSignal: "SIGKILL", maxBuffer: 1, timeout: 2 ** 31 - 1 });
+const out = await new Command("true", { timeout: 2 ** 31 - 1 }).output();
+console.log("longest", out.success);
+"#,
+    );
+    assert!(
+        s.contains(
+            "TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,RangeError"
+        ),
+        "{s}"
+    );
+    assert!(s.contains("longest true"), "{s}");
+}
+
+/// `maxBuffer` stops a child that ignores SIGTERM too: the call rejects at
+/// once and the child is sent SIGKILL after the grace period.
+#[test]
+fn max_buffer_stops_a_child_that_ignores_sigterm() {
+    let s = run(
+        "sys_maxbuffer_ignored.mjs",
+        r#"
+import { Command } from "runtime:system";
+const started = Date.now();
+try {
+  await new Command("sh", { args: ["-c", "trap '' TERM; exec yes"], maxBuffer: 1024 }).output();
+  console.log("no throw");
+} catch (e) {
+  console.log(e.code, Date.now() - started < 2000);
+}
+"#,
+    );
+    assert!(s.contains("ERR_MAX_BUFFER true"), "{s}");
+}

@@ -224,6 +224,17 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **A `Command` timeout or abort settles even when the child ignores
+  `SIGTERM` (D275, F27).** The child is sent `killSignal` and, if it is still
+  running 2 s later, `SIGKILL`; `maxBuffer` stops a child the same way. Before,
+  `output()` waited for ever on a child that trapped the signal.
+
+- **`Command` checks `killSignal`, `maxBuffer` and `timeout` when it is built
+  (D275, F28, F31).** A misspelt signal made a timeout do nothing, a
+  non-number `maxBuffer` removed the bound, and a `timeout` of `Infinity` or
+  past 2^31−1 ms fired at once. Each is now a `TypeError`, or a `RangeError` for
+  a timeout too long for a timer.
+
 - **A WASI preopen is a boundary (D272).** A guest's path was checked for
   `..` as a string and then resolved by the host against the project root
   only, so a symbolic link in one preopen read and wrote another preopen and

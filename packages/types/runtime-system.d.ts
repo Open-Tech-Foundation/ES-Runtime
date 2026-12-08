@@ -66,15 +66,22 @@ declare module "runtime:system" {
     stdout?: StdioMode;
     /** How to connect stderr. Defaults to `"piped"`. */
     stderr?: StdioMode;
-    /** Aborting kills the child; `output()` rejects with the abort reason. */
+    /**
+     * Aborting stops the child: `killSignal`, then `SIGKILL` 2 s later if it
+     * is still running. `output()` rejects with the abort reason.
+     */
     signal?: AbortSignal;
-    /** Kill the child after this many milliseconds. */
+    /** Stop the child after this many milliseconds, as an abort does. At most 2147483647. */
     timeout?: number;
-    /** The signal used by `kill()`, a timeout, or an abort. Defaults to `"SIGTERM"`. */
+    /**
+     * The signal used by `kill()`, a timeout, an abort or `maxBuffer`. Defaults
+     * to `"SIGTERM"`; a child that outlives it by 2 s is sent `SIGKILL`.
+     */
     killSignal?: SignalName;
     /**
-     * `output()` only: past this many bytes the child is killed and the call
-     * throws with `code === "ERR_MAX_BUFFER"`. Defaults to 16 MiB.
+     * `output()` only: past this many bytes the child is stopped and the call
+     * throws with `code === "ERR_MAX_BUFFER"`. A positive integer; defaults to
+     * 16 MiB.
      */
     maxBuffer?: number;
   }
