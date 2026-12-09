@@ -13,6 +13,8 @@ the root [CHANGELOG.md](../../CHANGELOG.md) for the runtime itself.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
 ### Changed
 
 - **TLS is required by default (esrun D274).** The README now documents

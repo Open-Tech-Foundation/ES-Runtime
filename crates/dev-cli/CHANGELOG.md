@@ -26,6 +26,8 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-09
+
 ### Added
 
 - **`test.domSetup` (D267).** Setup modules imported after `test.setup`, only
@@ -62,6 +64,22 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   name with a space unquoted, so the deploy line ran a different program or
   none. It now carries the arguments and the code, shell-quoted where needed.
 
+- **Durable workers work under esdev.** Every `DurableWorker` call, and the
+  alarm scheduler, failed with a path of `../` segments ending in `.durable`:
+  the runtime looked for the working directory by a walk that esdev's
+  whole-filesystem default let climb past `/`. State is now kept in the
+  directory esdev runs in, as under esrun.
+
+- **`--trace-permissions` no longer prints an esrun line that cannot run.** For
+  a TypeScript or JSX entry it named the source file, which esrun refuses at
+  its first `.ts` import. The line now ends in `<bundle>`, with a note to run
+  `esdev build` and name the bundle it writes.
+
+- **`esdev --help` fits in 80 columns and lists every capability.** The
+  `<name>` lists for `--allow-<name>` left out `diagnostics` and
+  `diagnostics-detail`, which the parser accepts, and the `-v` line was out of
+  column. Every subcommand's help fits in 80 columns too.
+
 ### Changed
 
 - **Dev and preview servers accept TLS 1.3 only (D271),** as `esrun`'s do.
@@ -84,24 +102,6 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   `localhost`, a `.localhost` name, an IP address or a name in the new
   `dev.allowedHosts` gets `403`, and the update channel refuses a page from any
   other name. A 404 no longer names the served directory's path on disk.
-
-### Fixed
-
-- **Durable workers work under esdev.** Every `DurableWorker` call, and the
-  alarm scheduler, failed with a path of `../` segments ending in `.durable`:
-  the runtime looked for the working directory by a walk that esdev's
-  whole-filesystem default let climb past `/`. State is now kept in the
-  directory esdev runs in, as under esrun.
-
-- **`--trace-permissions` no longer prints an esrun line that cannot run.** For
-  a TypeScript or JSX entry it named the source file, which esrun refuses at
-  its first `.ts` import. The line now ends in `<bundle>`, with a note to run
-  `esdev build` and name the bundle it writes.
-
-- **`esdev --help` fits in 80 columns and lists every capability.** The
-  `<name>` lists for `--allow-<name>` left out `diagnostics` and
-  `diagnostics-detail`, which the parser accepts, and the `-v` line was out of
-  column. Every subcommand's help fits in 80 columns too.
 
 ## [0.31.0] - 2026-11-26
 

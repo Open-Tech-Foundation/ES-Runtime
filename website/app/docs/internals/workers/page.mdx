@@ -422,6 +422,13 @@ run-to-run noise. Both come from `bash bench/probe-wasm-memory.sh`. The
 rejected alternatives — V8's process-wide flags, rewriting a module's declared
 maximum, a counting page allocator — are in D273.
 
+**Known limit: a loop that keeps growing.** While `memory.grow` keeps
+succeeding, V8 reaches no interrupt point, so neither this check nor the CPU
+budget runs until growth fails at wasm's 4 GiB, about 0.3 s later on Linux and
+longer on Windows. Growing and filling 1 MiB at a time under `memory: 16`
+reached 1 GB resident in that window. D282 (proposed) caps each memory's
+declared maximum at the ceiling, so growth fails there instead.
+
 **Prepared ahead of time.** `Isolate.prepare(n)` restores `n` isolates from the
 snapshot and leaves them on the pool threads, spread by how many each holds. A
 `new Isolate()` then goes to a thread holding one and claims it, so only its

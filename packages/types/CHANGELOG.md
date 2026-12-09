@@ -13,6 +13,8 @@ itself.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-09
+
 ### Added
 
 - `ServeOptions.maxRequestBodySize`.
