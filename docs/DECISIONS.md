@@ -5471,7 +5471,7 @@ The site's WASI reference keeps its promises — preopens isolated from each oth
 - **Every 2 ms, not 10.** At 10 ms a guest touching memory as fast as it could went 91 MiB past a 16 MB ceiling (`bench/probe-wasm-memory.sh`); at 2 ms, at most 4 MiB over five runs at 16, 64 and 256 MB.
 - **Only a turn that has run an interval is interrupted,** as the pool's CPU watchdog interrupts only a turn past its budget. A shorter turn is held when it ends; an agent between turns is not watched; with none running, the watchdog parks. An agent marks itself running at a tick's start and at every way into its code outside one (module evaluation, `eval`, a dynamic import's linking), and the watchdog is woken only if it is parked. Twenty workers ticking constantly cost about 1% of a core more with ceilings than without, inside run-to-run noise.
 - **The statistics are read only when needed:** buffers plus the whole counter inside the ceiling means inside it, so the common end of a turn is one counter read.
-- **Found on the way, not changed here:** an idle worker with a message handler ticks about once a millisecond (`ASYNC_FALLBACK_MS` in the driver), about 1% of a core each; 20 idle workers used ~1.5 s of CPU in 10 s. Its own entry.
+- **Found on the way, not changed here:** an idle worker with a message handler ticks about once a millisecond (`ASYNC_FALLBACK_MS` in the driver), about 1% of a core each; 20 idle workers used ~1.5 s of CPU in 10 s. Its own entry. *Fixed 2026-12-09:* no op needed the 1 ms re-poll (the whole suite ran with it at 10 s, no suite slower); it is now a one-second safety net (`bench/probe-idle-wakeups.sh`).
 
 ### D274 — Database connections require TLS unless told otherwise · *Accepted (2026-12-09)* · *amends D199 (MySQL default)*
 

@@ -224,6 +224,13 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **An idle server or worker no longer wakes every millisecond.** With work
+  pending and no timer due, the event loop re-polled every 1 ms as a safety net
+  for futures that never wake it, though every op does. An idle server woke 491
+  times a second and twenty idle workers 10 295 times, using 1.1 s of CPU in
+  10 s; with the net at one second, 4 and 103, and no measurable CPU
+  (`bench/probe-idle-wakeups.sh`).
+
 - **`new Worker()` and `new Isolate()` throw when `memory` is over the
   parent's ceiling (F32).** The `TypeError` arrived later through `onerror`,
   so a `try` around the constructor never saw it.

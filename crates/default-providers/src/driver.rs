@@ -25,12 +25,20 @@ impl Wake for DriverWaker {
     }
 }
 
-/// Fallback re-poll interval while async work is pending. The injected waker
-/// wakes us the instant an op-future is ready, so this only bounds the wait for
-/// readiness a waker can't deliver (e.g. a reactor-driven client future polled
-/// outside a task). Kept at 1ms — the prior poll-on-interval behavior — so this
-/// path is never slower than before; the waker just removes the wait when it can.
-const ASYNC_FALLBACK_MS: u64 = 1;
+/// Fallback re-poll interval while async work is pending and no timer is due.
+/// The injected waker wakes the loop the instant an op-future is ready, so this
+/// is only a safety net for a future that returns `Pending` without registering
+/// it — a bug, which this turns into a visible one-second stall instead of a
+/// hang.
+///
+/// It was 1 ms, the old poll-on-interval behaviour, and that made every idle
+/// agent with work pending and no timer — a server waiting for connections, a
+/// worker waiting for messages — wake about 500 times a second: an idle server
+/// 491 wake-ups a second, twenty idle workers 10 295 and 1.1 s of CPU in 10 s;
+/// at one second, 4 and 103, and no measurable CPU
+/// (`bench/probe-idle-wakeups.sh`). The whole test suite, run with this set to
+/// 10 s, took no longer in any suite: no op relies on the re-poll.
+const ASYNC_FALLBACK_MS: u64 = 1_000;
 
 /// Drives a [`Runtime`] to quiescence on tokio.
 ///
