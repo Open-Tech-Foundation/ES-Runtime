@@ -205,7 +205,7 @@ pub(crate) fn errno_of(e: &ProviderError) -> u16 {
         Some(ErrorCode::NotDirectory) => errno::NOTDIR,
         Some(ErrorCode::IsDirectory) => errno::ISDIR,
         Some(ErrorCode::DirectoryNotEmpty) => errno::NOTEMPTY,
-        Some(ErrorCode::InvalidPath) => errno::INVAL,
+        Some(ErrorCode::InvalidPath | ErrorCode::InvalidArgument) => errno::INVAL,
         _ => errno::IO,
     }
 }
@@ -908,6 +908,8 @@ mod tests {
             (ErrorCode::IsDirectory, errno::ISDIR),
             (ErrorCode::DirectoryNotEmpty, errno::NOTEMPTY),
             (ErrorCode::InvalidPath, errno::INVAL),
+            // The kernel's EINVAL (a seek past what the filesystem holds), not EIO.
+            (ErrorCode::InvalidArgument, errno::INVAL),
             (ErrorCode::Io, errno::IO),
         ] {
             assert_eq!(errno_of(&coded(code)), expected, "{code:?}");

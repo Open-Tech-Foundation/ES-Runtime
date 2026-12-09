@@ -44,6 +44,7 @@ Any API that reaches the host can raise these.
 | `ERR_JAIL_ESCAPE` | The real path, or a module being imported, lies outside the project root and every path granted. |
 | `ERR_INVALID_PATH` | The path names no valid target: it is empty, or it is the project root itself and the operation would change it. |
 | `ERR_SAME_FILE` | Source and destination are the same file, for an operation that would read one while truncating the other. |
+| `ERR_INVALID_ARGUMENT` | The OS refused an argument as invalid (`EINVAL`), such as a seek past the largest file the filesystem can hold. |
 | `ERR_UNSUPPORTED_MODULE` | A module esrun deliberately does not load: a `node:` builtin, a remote (`https:`) or `data:` module, a CommonJS package. |
 | `ERR_UNKNOWN_FILE_EXTENSION` | An import or a worker's entry named a file that is not a module file (`.js`, `.mjs`, `.cjs`, `.json`, `.wasm`); refused before it was read. |
 | `ERR_CONNECTION_REFUSED` | The peer refused the connection. |

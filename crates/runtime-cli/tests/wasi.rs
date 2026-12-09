@@ -448,6 +448,11 @@ const put = (s, at) => { const b = new TextEncoder().encode(s); u8().set(b, at);
 const READ = 1n << 1n, SEEK = 1n << 2n, TELL = 1n << 5n, WRITE = 1n << 6n, CREAT = 1, TRUNC = 8;
 const out = [];
 const iov = (at, buf, len) => { dv().setUint32(at, buf, true); dv().setUint32(at + 4, len, true); };
+// Past 2^53 a JS number rounds. Whether the kernel takes such an offset is the
+// filesystem's limit (ext4 stops at 16 TiB, tmpfs does not): either the exact
+// position comes back, or EINVAL; never a rounded one, never EIO.
+const big = (errno, at) =>
+  errno === 0 ? (at === (1n << 53n) + 1n ? "exact" : `rounded ${at}`) : errno === 28 ? "refused" : `errno ${errno}`;
 
 const [ip, il] = put("in.txt", 100);
 const r = w.path_open(3, 0, ip, il, 0, READ | SEEK | TELL, 0n, 0, 200);
@@ -470,7 +475,8 @@ if (o === 0) {
   const [wp, wl] = put("written", 900); iov(1000, wp, wl); iov(1100, 1200, 8);
   out.push("write " + w.fd_write(fd, 1000, 1, 1008), "seek " + w.fd_seek(fd, 2n, 0, 1016),
     "tell " + w.fd_tell(fd, 1024) + ":" + dv().getBigUint64(1024, true),
-    "big " + w.fd_seek(fd, (1n << 53n) + 1n, 0, 1032) + ":" + dv().getBigUint64(1032, true),
+    "tib " + w.fd_seek(fd, (1n << 40n) + 1n, 0, 1032) + ":" + dv().getBigUint64(1032, true),
+    "big " + big(w.fd_seek(fd, (1n << 53n) + 1n, 0, 1032), dv().getBigUint64(1032, true)),
     "whence " + w.fd_seek(fd, 0n, 7, 1040), "read-on-w " + w.fd_read(fd, 1100, 1, 1108));
   w.fd_close(fd);
 }
@@ -495,12 +501,17 @@ console.log(out.join(" | "));
             .expect("spawn esrun");
         let _ = std::fs::remove_file(dir.join("data/out.txt"));
         assert!(out.status.success(), "{grants:?}: {}", stderr(&out));
-        stdout(&out).trim().to_string()
+        // Both answers to the 2^53 seek are right; which one comes is the
+        // filesystem's (see `big` above), so the test holds on any host.
+        stdout(&out)
+            .trim()
+            .replace("big exact", "big ok")
+            .replace("big refused", "big ok")
     };
     // EBADF 8, EINVAL 28, ENOTCAPABLE 76.
     assert_eq!(
         run_with(&["--allow-write"]),
-        "open-r 76 | open-w 0 | write 0 | seek 0 | tell 0:2 | big 0:9007199254740993 | \
+        "open-r 76 | open-w 0 | write 0 | seek 0 | tell 0:2 | tib 0:1099511627777 | big ok | \
          whence 28 | read-on-w 76 | seek-no-right 76 | seek-as-tell 0"
     );
     assert_eq!(
@@ -510,7 +521,7 @@ console.log(out.join(" | "));
     assert_eq!(
         run_with(&["--allow-read", "--allow-write"]),
         "open-r 0 | read 0 | seek 0 | tell 0:6 | write-on-r 76 | open-w 0 | write 0 | seek 0 | \
-         tell 0:2 | big 0:9007199254740993 | whence 28 | read-on-w 76 | seek-no-right 76 | \
+         tell 0:2 | tib 0:1099511627777 | big ok | whence 28 | read-on-w 76 | seek-no-right 76 | \
          seek-as-tell 0"
     );
 }

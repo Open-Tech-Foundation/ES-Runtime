@@ -270,6 +270,11 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **A WASI seek the filesystem refuses is `EINVAL`, not `EIO`.** A seek past
+  the largest file a filesystem holds (16 TiB on ext4) came back as an I/O
+  failure. The OS's `EINVAL` is now `ERR_INVALID_ARGUMENT` across the runtime,
+  and WASI's `EINVAL` to a guest.
+
 - **Errors that pointed the wrong way (F16–F19).**
   - `ATTACH` told users to pass `--experimental-attach`, which `esrun` does not
     accept; it is now `ERR_DB_UNSUPPORTED`, saying the engine does not support it.

@@ -118,6 +118,9 @@ pub enum ErrorCode {
     /// Source and destination name the same file, for an operation that would
     /// have to read one while truncating the other.
     SameFile,
+    /// The OS refused an argument as invalid (`EINVAL`): a seek past the largest
+    /// file the filesystem can hold, a flag the platform does not take.
+    InvalidArgument,
     /// An import named a file that is not a module file — not `.js`, `.mjs`,
     /// `.cjs`, `.json` or `.wasm`, nor a type a source transform claims — and
     /// it was refused before being read (D209). Node's code for the same rule.
@@ -182,6 +185,7 @@ impl ErrorCode {
             ErrorCode::DirectoryNotEmpty => "ERR_DIRECTORY_NOT_EMPTY",
             ErrorCode::JailEscape => "ERR_JAIL_ESCAPE",
             ErrorCode::InvalidPath => "ERR_INVALID_PATH",
+            ErrorCode::InvalidArgument => "ERR_INVALID_ARGUMENT",
             ErrorCode::SameFile => "ERR_SAME_FILE",
             ErrorCode::UnknownFileExtension => "ERR_UNKNOWN_FILE_EXTENSION",
             ErrorCode::ConnectionRefused => "ERR_CONNECTION_REFUSED",
@@ -222,6 +226,7 @@ impl ErrorCode {
             K::AddrInUse => ErrorCode::AddressInUse,
             K::HostUnreachable | K::NetworkUnreachable | K::NetworkDown => ErrorCode::Unreachable,
             K::Interrupted => ErrorCode::Cancelled,
+            K::InvalidInput => ErrorCode::InvalidArgument,
             _ => ErrorCode::Io,
         }
     }
@@ -334,6 +339,11 @@ mod tests {
             ErrorCode::from_io_kind(K::ConnectionAborted),
             ErrorCode::ConnectionReset
         );
+        assert_eq!(
+            ErrorCode::from_io_kind(K::InvalidInput),
+            ErrorCode::InvalidArgument
+        );
+        assert_eq!(ErrorCode::InvalidArgument.as_str(), "ERR_INVALID_ARGUMENT");
         assert_eq!(ErrorCode::from_io_kind(K::Other), ErrorCode::Io);
     }
 
