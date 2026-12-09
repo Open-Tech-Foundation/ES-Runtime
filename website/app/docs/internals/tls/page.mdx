@@ -144,6 +144,12 @@ Servers accept TLS 1.3 only; clients fall back to 1.2. Under
 [`--tls-profile=cnsa2`](/api/cli#tls-profile) both sides offer ML-KEM-1024
 alone and nothing falls back (D271).
 
+Certificates may be signed with ML-DSA under either profile: a server presents
+one from inline PEM like any other, and clients verify an ML-DSA chain against
+the same store. `cnsa2` narrows signatures to ML-DSA-87, P-384 and RSA with
+SHA-384/512 — the last two because public authorities do not yet issue ML-DSA
+certificates (D278).
+
 ## What it costs
 
 The store is parsed once. Each client builds its TLS configuration from it on

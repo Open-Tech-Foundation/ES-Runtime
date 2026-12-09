@@ -205,9 +205,29 @@ mod tests {
         versions: Option<&[&'static tokio_rustls::rustls::SupportedProtocolVersion]>,
     ) -> Option<(ProtocolVersion, NamedGroup)> {
         let leaf = ca.leaf(&["localhost"]);
+        handshake_over(
+            &leaf.cert_pem,
+            &leaf.key_pem,
+            ca.der.clone(),
+            server,
+            client,
+            versions,
+        )
+        .await
+    }
+
+    /// [`handshake_with`] over a given leaf and authority.
+    async fn handshake_over(
+        cert_pem: &str,
+        key_pem: &str,
+        ca_der: tokio_rustls::rustls::pki_types::CertificateDer<'static>,
+        server: TlsProfile,
+        client: TlsProfile,
+        versions: Option<&[&'static tokio_rustls::rustls::SupportedProtocolVersion]>,
+    ) -> Option<(ProtocolVersion, NamedGroup)> {
         let material = ServerTlsMaterial {
-            cert: leaf.cert_pem.clone().into_bytes(),
-            key: leaf.key_pem.clone().into_bytes(),
+            cert: cert_pem.as_bytes().to_vec(),
+            key: key_pem.as_bytes().to_vec(),
             client_ca: Vec::new(),
             crl: Vec::new(),
             request_cert: false,
@@ -216,7 +236,7 @@ mod tests {
         let (client_io, server_io) = tokio::io::duplex(64 * 1024);
         let accept = tokio::spawn(async move { acceptor.accept(server_io).await.is_ok() });
         let mut roots = RootCertStore::empty();
-        roots.add(ca.der.clone()).unwrap();
+        roots.add(ca_der).unwrap();
         let config = match versions {
             // A client pinned to some versions, under the default algorithms.
             Some(versions) => {
@@ -284,6 +304,38 @@ mod tests {
             handshake_with(&p256, TlsProfile::Default, TlsProfile::Default, None).await,
             Some((ProtocolVersion::TLSv1_3, NamedGroup::X25519MLKEM768))
         );
+    }
+
+    /// An ML-DSA-87 authority and leaf (D278): both profiles serve and verify
+    /// them, `cnsa2` with ML-KEM-1024. The fixtures come from OpenSSL 3.5
+    /// (`testdata/mldsa87/generate.sh`), so this is also interop.
+    #[tokio::test]
+    async fn an_ml_dsa_87_certificate_is_served_and_verified_under_both_profiles() {
+        const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/mldsa87/");
+        let read = |name: &str| std::fs::read_to_string(format!("{DIR}{name}")).unwrap();
+        let (cert, key) = (read("localhost.pem"), read("localhost.key"));
+        let ca = rustls_pemfile_cert(&read("ca.pem"));
+        assert_eq!(
+            handshake_over(
+                &cert,
+                &key,
+                ca.clone(),
+                TlsProfile::Default,
+                TlsProfile::Default,
+                None
+            )
+            .await,
+            Some((ProtocolVersion::TLSv1_3, NamedGroup::X25519MLKEM768))
+        );
+        assert_eq!(
+            handshake_over(&cert, &key, ca, TlsProfile::Cnsa2, TlsProfile::Cnsa2, None).await,
+            Some((ProtocolVersion::TLSv1_3, NamedGroup::MLKEM1024))
+        );
+    }
+
+    fn rustls_pemfile_cert(pem: &str) -> tokio_rustls::rustls::pki_types::CertificateDer<'static> {
+        use tokio_rustls::rustls::pki_types::pem::PemObject;
+        tokio_rustls::rustls::pki_types::CertificateDer::from_pem_slice(pem.as_bytes()).unwrap()
     }
 
     #[tokio::test]

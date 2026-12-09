@@ -103,6 +103,14 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **ML-DSA certificates under `--tls-profile=cnsa2` (D278).** The CNSA 2.0
+  profile now accepts ML-DSA-87 certificates and handshake signatures, CNSA
+  2.0's signature algorithm, beside P-384 and RSA with SHA-384/512. The default
+  profile already served and verified ML-DSA-44/65/87 certificates; tests now
+  hold both to it with an OpenSSL 3.5 ML-DSA-87 authority.
+- **Dependencies.** rustls 0.23.48, rustls-webpki 0.103.17, aws-lc-rs 1.19.0;
+  serde 1.0.230, since 1.0.229 was yanked and failed `cargo deny`.
+
 - **Protocol hardening (review 3).** A WebSocket handshake with two
   `Sec-WebSocket-Key` fields is `400`, so a proxy and the server cannot answer
   different keys. An HTTP/2 request whose `:scheme` is neither `http` nor

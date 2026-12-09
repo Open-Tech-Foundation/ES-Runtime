@@ -826,6 +826,27 @@ fn the_cnsa_profile_trusts_a_p384_authority_and_refuses_p256() {
     );
 }
 
+/// An ML-DSA-87 authority (D278) is trusted by `fetch`, `runtime:net` and
+/// `WebSocket` under both profiles: the default verifies ML-DSA, and `cnsa2`
+/// takes it as CNSA 2.0's signature. The PKI is OpenSSL 3.5's, committed
+/// with the script that made it.
+#[test]
+fn an_ml_dsa_87_authority_is_trusted_under_both_profiles() {
+    let dir = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../default-providers/testdata/mldsa87/"
+    );
+    let read = |name: &str| std::fs::read_to_string(format!("{dir}{name}")).unwrap();
+    let server = (read("localhost.pem"), read("localhost.key"));
+    let pem = file("mldsa87-ca.pem", &read("ca.pem"));
+    for profile in ["default", "cnsa2"] {
+        assert_clients(
+            &all_clients(&server, &[format!("--tls-profile={profile}"), tls_ca(&pem)]),
+            TRUSTED,
+        );
+    }
+}
+
 #[test]
 fn an_unknown_tls_profile_is_refused_naming_the_choices() {
     let app = file("noop.mjs", "");

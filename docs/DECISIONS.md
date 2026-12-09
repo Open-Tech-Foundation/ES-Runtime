@@ -5390,7 +5390,7 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 
 **Context:** the NSA's December 2026 advisory asks for TLS services on TLS 1.3 with approved profiles, weaker groups removed, and PQC enabled "exclusively" where required. Servers accepted TLS 1.2, and there was no way to restrict a deployment to CNSA 2.0.
 
-**Decision (maintainer, 2026-12-04):** every TLS server (`serve`, WebSocket, `runtime:net`, and esdev's) accepts TLS 1.3 only. Clients keep TLS 1.2 as a fallback: the far end is not the program's to choose. `--tls-profile=cnsa2` restricts every client and server in the process to TLS 1.3, ML-KEM-1024 key exchange, `TLS_AES_256_GCM_SHA384`, and handshake and certificate signatures over ECDSA P-384 or RSA with SHA-384/512 (CNSA 1.0's certificate algorithms, until ML-DSA certificates can be verified). Nothing falls back. The profile is set once, before any connection, by a flag: esrun reads no TLS setting from the environment.
+**Decision (maintainer, 2026-12-04):** every TLS server (`serve`, WebSocket, `runtime:net`, and esdev's) accepts TLS 1.3 only. Clients keep TLS 1.2 as a fallback: the far end is not the program's to choose. `--tls-profile=cnsa2` restricts every client and server in the process to TLS 1.3, ML-KEM-1024 key exchange, `TLS_AES_256_GCM_SHA384`, and handshake and certificate signatures over ECDSA P-384 or RSA with SHA-384/512 (CNSA 1.0's certificate algorithms, until ML-DSA certificates can be verified). *(D278: ML-DSA-87 is accepted too.)* Nothing falls back. The profile is set once, before any connection, by a flag: esrun reads no TLS setting from the environment.
 
 **Compared:** rustls, Go's `crypto/tls` and OpenSSL take groups and cipher suites per configuration object; a process-wide profile keeps every client and server in one program on one policy, with no configuration left on a default.
 
@@ -5526,3 +5526,17 @@ The site's WASI reference keeps its promises — preopens isolated from each oth
 **Rejected:**
 - **Executing through the descriptor that was checked** (`fexecve`, or `/proc/self/fd/N`): Linux only (macOS has none); a `#!` script then receives `/dev/fd/N` as `$0`, and with close-on-exec cannot open it at all; and it guards against writers outside the sandbox, whom no permission here describes either.
 - **Documenting it only:** the boundary would then rest on every operator reading a footnote.
+
+### D278 — ML-DSA certificates in TLS; `cnsa2` takes ML-DSA-87 · *Accepted (2026-12-09)* · *amends D271*
+
+**Context:** D271 limited `--tls-profile=cnsa2` to CNSA 1.0's certificate signatures (ECDSA P-384, RSA with SHA-384/512) "until ML-DSA certificates can be verified". They can: rustls's aws-lc-rs provider verifies ML-DSA-44/65/87 chains and signs handshakes with ML-DSA keys (rustls 0.23.46 and later, rustls-webpki 0.103). Checked with an OpenSSL 3.5 ML-DSA-87 authority and leaf: an esrun server to esrun `fetch`, OpenSSL's client to an esrun server (verified, X25519MLKEM768), and `fetch` to OpenSSL's server. The default profile already accepted them; `cnsa2` refused them, though ML-DSA-87 is CNSA 2.0's signature algorithm.
+
+**Decision (maintainer, 2026-12-09):** `cnsa2` accepts ML-DSA-87 for certificates and handshake signatures, beside P-384 and RSA-SHA384/512. The default profile keeps every algorithm the provider verifies, ML-DSA-44/65/87 included. Tests use a committed ML-DSA-87 PKI (`crates/default-providers/testdata/mldsa87/`, with the OpenSSL script that made it).
+
+**Compared:** OpenSSL 3.5 issues and verifies ML-DSA certificates in TLS 1.3. CNSA 2.0's schedule lets systems use CNSA 1.0 algorithms while they move.
+
+**Rejected:**
+- **ML-DSA-87 only, under `cnsa2`.** Public authorities do not issue ML-DSA certificates yet, so the profile could only reach private PKIs that already moved. That would turn `cnsa2` from a profile into a migration test.
+- **rcgen for the test PKI.** It signs ML-DSA only with aws-lc-rs's `unstable` feature, which would then be compiled into the esrun the tests run.
+
+**Consequences:** a deployment under `cnsa2` can move its private authority to ML-DSA-87 without changing a flag. Nothing changes for a P-384 or RSA deployment.

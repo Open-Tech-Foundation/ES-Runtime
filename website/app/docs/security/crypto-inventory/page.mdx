@@ -29,7 +29,7 @@ anywhere.
 
 | Where | Algorithms | Library | CNSA 2.0 |
 | --- | --- | --- | --- |
-| TLS certificate verification | ECDSA P-256/P-384, Ed25519, RSA PKCS#1 v1.5 and PSS | rustls-webpki | No |
+| TLS certificate verification and server certificates | ML-DSA-44/65/87, ECDSA P-256/P-384, Ed25519, RSA PKCS#1 v1.5 and PSS | rustls-webpki on aws-lc-rs | ML-DSA-87 (the only one `cnsa2` accepts, with P-384 and RSA-3072+ for the transition) |
 | Trust store | Mozilla roots (bundled) or `--tls-ca` | webpki-roots | Follows the roots |
 | `crypto.subtle` `sign` / `verify` | Ed25519, ECDSA (P-256/384/521), RSASSA-PKCS1-v1_5, RSA-PSS, HMAC | RustCrypto | No (classical) |
 | `crypto.subtle` `sign` / `verify` | ML-DSA-44, ML-DSA-65, ML-DSA-87 | RustCrypto `ml-dsa` | ML-DSA-87 |

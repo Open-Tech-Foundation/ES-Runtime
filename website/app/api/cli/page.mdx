@@ -372,12 +372,14 @@ suite, for deployments that must meet it:
 | Versions | TLS 1.3 only, clients included |
 | Key exchange | ML-KEM-1024 |
 | Cipher suite | `TLS_AES_256_GCM_SHA384` |
-| Certificate and handshake signatures | ECDSA P-384 with SHA-384; RSA PSS or PKCS#1 with SHA-384/512 |
+| Certificate and handshake signatures | ML-DSA-87; ECDSA P-384 with SHA-384; RSA PSS or PKCS#1 with SHA-384/512 |
 
 A peer without these fails the handshake; nothing falls back. Most public
 servers do not offer ML-KEM-1024 on its own, so this profile is for traffic
 between systems you configure, usually with `--tls-ca` naming your own
-P-384 or RSA-3072 authority.
+authority. ML-DSA-87 is CNSA 2.0's signature; P-384 and RSA-3072 are CNSA 1.0's,
+accepted while public authorities issue no ML-DSA certificates. Both profiles
+serve and verify ML-DSA-44, -65 and -87 certificates; `cnsa2` takes -87 only.
 
 ## Outbound proxy
 

@@ -8,9 +8,10 @@
 //! **CNSA 2.0** (`--tls-profile=cnsa2`). For deployments that must meet the
 //! NSA's Commercial National Security Algorithm Suite 2.0: TLS 1.3 only in
 //! both directions, ML-KEM-1024 key exchange, AES-256-GCM with SHA-384, and
-//! certificates signed with P-384 or RSA over SHA-384/512 (CNSA 1.0, until
-//! ML-DSA certificates are verifiable). A peer without these fails the
-//! handshake rather than falling back.
+//! certificates and handshakes signed with ML-DSA-87 — CNSA 2.0's signature —
+//! or, while public authorities do not issue ML-DSA certificates, CNSA 1.0's
+//! P-384 or RSA over SHA-384/512 (D278). A peer without these
+//! fails the handshake rather than falling back.
 
 use std::sync::{Arc, OnceLock};
 
@@ -24,7 +25,8 @@ pub enum TlsProfile {
     /// Broad compatibility, post-quantum hybrid key exchange preferred.
     #[default]
     Default,
-    /// CNSA 2.0: TLS 1.3, ML-KEM-1024, AES-256-GCM-SHA384, P-384/RSA-SHA384+.
+    /// CNSA 2.0: TLS 1.3, ML-KEM-1024, AES-256-GCM-SHA384, ML-DSA-87 or
+    /// P-384/RSA-SHA384+.
     Cnsa2,
 }
 
@@ -92,8 +94,10 @@ pub(crate) fn client_versions(profile: TlsProfile) -> &'static [&'static Support
     }
 }
 
-/// The signature schemes CNSA allows for a handshake and a certificate chain.
-const CNSA_SCHEMES: [SignatureScheme; 5] = [
+/// The signature schemes CNSA allows for a handshake and a certificate chain:
+/// CNSA 2.0's ML-DSA-87, and CNSA 1.0's for the transition (D278).
+const CNSA_SCHEMES: [SignatureScheme; 6] = [
+    SignatureScheme::ML_DSA_87,
     SignatureScheme::ECDSA_NISTP384_SHA384,
     SignatureScheme::RSA_PSS_SHA384,
     SignatureScheme::RSA_PSS_SHA512,
@@ -150,6 +154,8 @@ mod tests {
         assert!(!schemes.is_empty());
         assert!(schemes.iter().all(|scheme| CNSA_SCHEMES.contains(scheme)));
         assert!(!schemes.contains(&SignatureScheme::ECDSA_NISTP256_SHA256));
+        assert!(schemes.contains(&SignatureScheme::ML_DSA_87));
+        assert!(!schemes.contains(&SignatureScheme::ML_DSA_65));
         assert_eq!(client_versions(TlsProfile::Cnsa2).len(), 1);
     }
 
