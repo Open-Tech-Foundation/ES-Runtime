@@ -233,6 +233,17 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **Errors that pointed the wrong way (F16–F19).**
+  - `ATTACH` told users to pass `--experimental-attach`, which `esrun` does not
+    accept; it is now `ERR_DB_UNSUPPORTED`, saying the engine does not support it.
+  - A `sqlite:file:…` URI reached the engine and failed with an internal
+    `statfs` message; it is now refused by name: write the path itself.
+  - A NUL byte in an `--env-file` value loaded, then failed at a child's spawn;
+    it is now an error naming the file and line, without the value.
+  - `configure({ dir })` with a directory outside the jail or the write scope
+    was accepted and failed at the first worker call; it now throws from
+    `configure`.
+
 - **An idle server or worker no longer wakes every millisecond.** With work
   pending and no timer due, the event loop re-polled every 1 ms as a safety net
   for futures that never wake it, though every op does. An idle server woke 491

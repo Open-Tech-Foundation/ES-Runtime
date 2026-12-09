@@ -1111,6 +1111,16 @@ pub struct SyncOpenOptions {
 /// mutations on [`FileWrite`](es_runtime_common::Capability::FileWrite) before
 /// any method here runs.
 pub trait SyncFileSystem: Send + Sync {
+    /// Whether a write at `path`, relative to the **working directory** (the
+    /// jail's root), would be admitted: the jail and the write scope, judged
+    /// now. Nothing is created. For a setting that names a directory to write
+    /// later, so a bad one is refused where it was given (F19). Default: every
+    /// path, for a provider with no jail.
+    fn admits_write(&self, path: &str) -> Result<(), ProviderError> {
+        let _ = path;
+        Ok(())
+    }
+
     /// Opens `path`, returning a handle for the fd-based methods below.
     fn open(&self, path: &str, options: SyncOpenOptions) -> Result<SyncFd, ProviderError>;
 

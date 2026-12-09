@@ -14,6 +14,7 @@
 //!   predictability (D30).
 //! - A leading UTF-8 BOM is stripped; both `\n` and `\r\n` line endings work.
 //! - Within a file, a later assignment to the same key wins.
+//! - A NUL byte in a value is an error: no environment can hold one.
 //!
 //! The parser never echoes a value in an error (values are secrets); errors
 //! carry the file label and 1-based line number only.
@@ -92,6 +93,14 @@ fn parse(input: &str) -> Result<Vec<(String, String)>, ParseError> {
             Some('\'') => parse_quoted(&lines, &mut i, rest.trim_start(), line_no, '\'', false)?,
             _ => parse_unquoted(rest),
         };
+        // No environment can hold a NUL: it reached a child's spawn and failed
+        // there, far from this file (F18). Said here, by line, without the value.
+        if value.contains('\0') {
+            return Err(err(
+                line_no,
+                "a value contains a NUL byte, which no environment can hold",
+            ));
+        }
         out.push((key.to_string(), value));
     }
     Ok(out)
@@ -276,5 +285,19 @@ mod tests {
         assert!(unterminated.message.contains("unterminated"));
         // The error must not leak the value.
         assert!(!unterminated.message.contains("oops"));
+    }
+
+    #[test]
+    fn a_nul_in_a_value_is_refused_by_line_without_the_value() {
+        for (text, line) in [
+            ("OK=1\nNUL=se\0cret\n", 2),
+            ("Q=\"se\0cret\"\n", 1),
+            ("S='a\nse\0cret'\n", 1),
+        ] {
+            let e = parse(text).unwrap_err();
+            assert_eq!(e.line, line, "{text:?}");
+            assert!(e.message.contains("NUL"), "{}", e.message);
+            assert!(!e.message.contains("cret"), "{}", e.message);
+        }
     }
 }

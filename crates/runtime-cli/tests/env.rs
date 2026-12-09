@@ -534,3 +534,27 @@ console.log(await run({ ESRUNCASEVAR: "w" }));
     };
     assert_eq!(stdout(&out), expected);
 }
+
+/// A NUL byte in an `--env-file` value is refused when the file is read,
+/// naming the file and line and not the value (F18). It used to load, and fail
+/// later at a child's spawn with a message about neither.
+#[test]
+fn a_nul_byte_in_an_env_file_is_refused_at_its_line() {
+    let envf = write("nul.env", "OK=1\nNUL=se\0cret\n");
+    let app = write("nul.mjs", PRINT_APP);
+    let out = esrun()
+        .arg(format!("--env-file={}", envf.display()))
+        .arg(&app)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "stdout: {}", stdout(&out));
+    let message = stderr(&out);
+    assert!(
+        message.contains("nul.env:2") && message.contains("NUL byte"),
+        "{message}"
+    );
+    assert!(
+        !message.contains("cret"),
+        "the value stays out of the error: {message}"
+    );
+}

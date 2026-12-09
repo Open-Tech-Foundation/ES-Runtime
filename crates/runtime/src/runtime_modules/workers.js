@@ -195,7 +195,13 @@ function configure(options = {}) {
         `unknown option "${key}" — expected one of: ${Object.keys(defaults).join(", ")}`,
       );
     }
-    if (key === "dir") next[key] = String(value);
+    if (key === "dir") {
+      // Judged here, where it was given, not at the first worker's open (F19):
+      // a directory outside the jail or the write scope is an error now. A
+      // `file:` URL is left to the open, which reads it as a path.
+      next[key] = String(value);
+      if (!/^file:/.test(next[key])) ops.fs_admits_write(next[key]);
+    }
     else if (key === "module") next[key] = value === null ? null : moduleUrl(value);
     else if (key === "permissions") {
       if (!Array.isArray(value) || value.some((p) => typeof p !== "string")) {

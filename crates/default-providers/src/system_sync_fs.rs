@@ -154,6 +154,23 @@ fn io(p: &str, e: std::io::Error) -> ProviderError {
 }
 
 impl SyncFileSystem for SystemSyncFileSystem {
+    fn admits_write(&self, path: &str) -> Result<(), ProviderError> {
+        // Relative to the root, as a configured directory is; the jail resolves
+        // against the entry's directory, which the root is `root_from_base` of.
+        let p = std::path::Path::new(path);
+        let spelled = if p.is_absolute() {
+            path.to_string()
+        } else {
+            match self.jail.root_from_base() {
+                Some(root) if root != "." => format!("{root}/{}", path.trim_start_matches("./")),
+                _ => path.to_string(),
+            }
+        };
+        self.jail
+            .jailed_as(&spelled, path, Access::Write)
+            .map(|_| ())
+    }
+
     fn open(&self, path: &str, options: SyncOpenOptions) -> Result<SyncFd, ProviderError> {
         Ok(self.insert(open_in(&self.jail, path, options)?))
     }

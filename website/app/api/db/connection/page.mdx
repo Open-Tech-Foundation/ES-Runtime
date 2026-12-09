@@ -114,6 +114,10 @@ the URL changing.
 connection gets its own. The named form (`:memory:name`), which in SQLite means
 *sharing* one, is refused rather than quietly not sharing.
 
+A `sqlite:` URL takes a path; SQLite's own `file:` URIs are refused with
+`ERR_DB_UNSUPPORTED`. So are the statements the embedded engine keeps behind a
+switch of its own, such as `ATTACH`.
+
 ## `Connection`
 
 | Member | Returns |

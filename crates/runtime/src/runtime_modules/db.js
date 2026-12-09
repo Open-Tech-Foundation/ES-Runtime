@@ -1404,6 +1404,17 @@ const SQLITE_ERRORS = [
 
 function sqliteError(e) {
   if (e instanceof DbError) return e;
+  // The engine names a command-line flag of its own shell for what it keeps
+  // behind a switch (`ATTACH … Enable with --experimental-attach flag`). esrun
+  // has no such flag, so following the advice was a second error (F16).
+  const message = e && e.message != null ? String(e.message) : "";
+  const gated = /(\S.*?) is an experimental feature\. Enable with --experimental-[\w-]+ flag/.exec(message);
+  if (gated !== null) {
+    return new DbError(
+      `${gated[1].replace(/^Parse error: /, "")} is not supported by this runtime's SQLite engine`,
+      { code: DbErrorCode.Unsupported, cause: e },
+    );
+  }
   return asDbError(e, mapError(e, SQLITE_ERRORS));
 }
 
@@ -1544,6 +1555,15 @@ function sqlitePath(url) {
   }
   if (path === "") {
     throw dbError("a sqlite: URL needs a path", DbErrorCode.Unsupported);
+  }
+  // SQLite's own `file:` URIs carry open flags (`mode`, `cache`, `vfs`) that
+  // belong to the engine, not to a path the jail can judge; one reached the
+  // engine and failed in its file layer with an internal message (F17).
+  if (/^file:/i.test(path)) {
+    throw dbError(
+      `file: URIs are not supported in a sqlite: URL — write the path itself, like sqlite:${path.replace(/^file:/i, "")}`,
+      DbErrorCode.Unsupported,
+    );
   }
   // A named in-memory database (`:memory:app`) is SQLite's way of *sharing* one
   // between connections. Nothing here shares — every open is its own database —

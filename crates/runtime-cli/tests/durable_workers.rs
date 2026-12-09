@@ -2465,3 +2465,29 @@ fn a_rolled_back_transaction_leaves_nothing_resident_and_nesting_is_refused() {
     );
     assert_eq!(ok(&again).trim(), expected);
 }
+
+/// `configure({ dir })` judges the directory where it is given (F19): one
+/// outside the jail, or outside a narrowed write scope, throws from
+/// `configure` rather than from the first worker's call.
+#[test]
+fn configure_refuses_a_state_directory_it_could_never_write() {
+    let base = dir("configure-dir");
+    let source = r#"
+        import { configure } from "runtime:workers";
+        for (const dir of ["../../../../escape-durable", "/etc/escape-durable", "./data/state", "./state"]) {
+          try { configure({ dir }); console.log(dir, "ok"); }
+          catch (e) { console.log(dir, e.code ?? e.name); }
+        }
+    "#;
+    let out = run_in(
+        &base,
+        "app.mjs",
+        source,
+        &["--allow-read", "--allow-write=./data", "--allow-imports"],
+    );
+    assert_eq!(
+        ok(&out).trim(),
+        "../../../../escape-durable ERR_JAIL_ESCAPE\n/etc/escape-durable ERR_JAIL_ESCAPE\n\
+         ./data/state ok\n./state ERR_PERMISSION_DENIED"
+    );
+}

@@ -1763,3 +1763,32 @@ fn a_database_connection_requires_tls_unless_told_otherwise() {
         );
     }
 }
+
+/// What the embedded engine keeps behind a flag of its own shell (`ATTACH`) is
+/// reported as unsupported, not as advice to pass a flag `esrun` does not have
+/// (F16); a SQLite `file:` URI is refused by name rather than reaching the
+/// engine's file layer (F17).
+#[test]
+fn engine_only_features_and_file_uris_are_refused_by_name() {
+    let source = r#"
+        import { connect, sqlite } from "runtime:db";
+        const db = await connect("sqlite:./a.db", { driver: sqlite });
+        try { await db.execute("ATTACH DATABASE 'b.db' AS b"); console.log("attached"); }
+        catch (e) { console.log(e.code, e.message); }
+        await db.close();
+        try { await connect("sqlite:file:/etc/passwd?mode=ro", { driver: sqlite }); console.log("opened"); }
+        catch (e) { console.log(e.code, e.message); }
+    "#;
+    let out = run("engine-only", source, &[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.contains("ERR_DB_UNSUPPORTED ATTACH is not supported by this runtime's SQLite engine"),
+        "{text}"
+    );
+    assert!(!text.contains("--experimental"), "{text}");
+    assert!(
+        text.contains("ERR_DB_UNSUPPORTED file: URIs are not supported in a sqlite: URL"),
+        "{text}"
+    );
+}

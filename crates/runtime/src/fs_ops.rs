@@ -346,6 +346,29 @@ fn require(fs: &Option<Arc<dyn FileSystem>>) -> std::result::Result<Arc<dyn File
     })
 }
 
+/// Args: [path]. Whether a write under `path` — relative to the working
+/// directory — would be admitted, answered at once: for a setting such as
+/// `configure({ dir })` that names where it will write later, so a directory
+/// outside the jail or the write scope is refused where it was given (F19).
+/// Creates nothing. Without a synchronous provider, admits everything and
+/// leaves the answer to the write.
+pub(crate) fn install_sync_checks(
+    engine: &mut dyn Engine,
+    sync_fs: Option<Arc<dyn es_runtime_providers::SyncFileSystem>>,
+) -> Result<()> {
+    engine.register_op(
+        OpDecl::sync("fs_admits_write", move |args| {
+            let path = args.first().and_then(Value::as_str).unwrap_or("");
+            if let Some(fs) = &sync_fs {
+                fs.admits_write(path).map_err(map_err)?;
+            }
+            Ok(Value::Undefined)
+        })
+        .requires(Capability::FileWrite),
+    )?;
+    Ok(())
+}
+
 fn map_err(e: ProviderError) -> OpError {
     OpError::new(e.exception_class(), e.exception_message()).with_code_opt(e.code())
 }
