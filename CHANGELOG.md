@@ -65,12 +65,12 @@ namespace) is unstable and may change between minor releases until the API freez
 - **WASI's descriptors and filesystem calls run in Rust (D272).** `wasi.js`
   only copies bytes in and out of the module's memory. A `path_*` call on a
   descriptor that is not a directory now answers `EBADF` rather than
-  `ENOTCAPABLE`. Embedders: `SyncFileSystem`'s path methods are now
+  `ENOTCAPABLE`. **Breaking for embedders:** `SyncFileSystem`'s path methods are now
   directory-relative (`open_at`, `stat_at`, `read_dir_at`, `read_link_at`,
   `mkdir_at`, `remove_file_at`, `remove_dir_at`, `rename_at`), and a
   `directory` open returns a handle the `*_at` calls cannot leave.
 
-- **TLS servers accept TLS 1.3 only (D271).** `serve`, WebSocket and
+- **Breaking: TLS servers accept TLS 1.3 only (D271).** `serve`, WebSocket and
   `runtime:net` servers refuse a TLS 1.2 handshake. Clients still fall back
   to 1.2 for a server that has nothing newer.
 
@@ -186,6 +186,10 @@ namespace) is unstable and may change between minor releases until the API freez
   past its ceiling ends with `ERR_WORKER_OUT_OF_MEMORY` or
   `ERR_ISOLATE_MEMORY_LIMIT` within a few milliseconds of crossing it
   (measured at most 4 MiB past, `bench/probe-wasm-memory.sh`).
+  **Known limit:** a wasm loop that keeps calling `memory.grow` successfully
+  reaches no point where V8 runs the check, so it is ended only when growth
+  fails at wasm's 4 GiB, and its CPU budget waits the same way. D282
+  (proposed) closes this by capping each memory's maximum at the ceiling.
 
 - **One escape test table for every filesystem door (D272).** `..`, absolute
   paths, links out (final and on the way) and hostile temp prefixes now run
