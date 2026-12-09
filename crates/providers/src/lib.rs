@@ -332,6 +332,10 @@ pub struct HttpResponse {
     /// dropped, which yields none rather than waiting for a body nobody is
     /// reading. A response with no trailers resolves to an empty list.
     pub trailers: Option<BoxFuture<Vec<(String, String)>>>,
+    /// What the TLS handshake of the connection that carried the final
+    /// request agreed (D281); `None` over cleartext or when the transport
+    /// does not say.
+    pub tls: Option<Arc<TlsFacts>>,
 }
 
 /// Outbound HTTP for `fetch` (ARCHITECTURE.md §6, SPEC §2.9).
@@ -1183,6 +1187,44 @@ pub trait SyncFileSystem: Send + Sync {
     ) -> Result<(), ProviderError>;
 }
 
+/// What a TLS handshake agreed (D281), read once per connection and shared by
+/// everything that rides on it. The names are IANA's, as OpenTelemetry's
+/// `tls.*` attributes want them: `TLS_AES_256_GCM_SHA384`, not rustls's
+/// `TLS13_AES_256_GCM_SHA384`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TlsFacts {
+    /// `1.3` or `1.2`: `tls.protocol.version`.
+    pub version: &'static str,
+    /// The cipher suite's IANA name: `tls.cipher`. `None` for one the table
+    /// does not know, rather than a guessed name.
+    pub cipher: Option<&'static str>,
+    /// The key exchange's IANA "TLS Supported Groups" name
+    /// (`X25519MLKEM768`, `MLKEM1024`, `x25519`, `secp256r1`): `tls.curve`.
+    pub group: Option<&'static str>,
+    /// The ALPN protocol agreed, if any: `tls.next_protocol`.
+    pub alpn: Option<String>,
+}
+
+impl TlsFacts {
+    /// The OpenTelemetry attributes these facts become, in a fixed order.
+    pub fn span_attributes(&self) -> Vec<(&'static str, String)> {
+        let mut out = vec![
+            ("tls.protocol.name", "tls".to_string()),
+            ("tls.protocol.version", self.version.to_string()),
+        ];
+        if let Some(cipher) = self.cipher {
+            out.push(("tls.cipher", cipher.to_string()));
+        }
+        if let Some(group) = self.group {
+            out.push(("tls.curve", group.to_string()));
+        }
+        if let Some(alpn) = &self.alpn {
+            out.push(("tls.next_protocol", alpn.clone()));
+        }
+        out
+    }
+}
+
 /// Metadata about a socket, from [`NetProvider::connect`]/`accept`/`listen`.
 #[derive(Default)]
 pub struct SocketInfo {
@@ -1201,6 +1243,9 @@ pub struct SocketInfo {
     /// on a connection accepted by a listener that requires client
     /// certificates (D201).
     pub peer_certificate: Option<Arc<PeerCertificate>>,
+    /// What the TLS handshake agreed (D281); `None` for plaintext and for a
+    /// listener.
+    pub tls: Option<Arc<TlsFacts>>,
 }
 
 /// A verified peer certificate, as a program reads it (D201). Node's field
@@ -1749,6 +1794,8 @@ pub struct WebSocketInfo {
     pub protocol: String,
     /// The negotiated `extensions` header (empty until permessage-deflate; D29).
     pub extensions: String,
+    /// What the TLS handshake agreed, for a `wss:` connection (D281).
+    pub tls: Option<Arc<TlsFacts>>,
 }
 
 /// How a [`WebSocketProvider`] should bind a server, from
@@ -2453,6 +2500,9 @@ pub struct HttpServerRequest {
     /// verified (D201); `None` unless the server requires one. Shared by
     /// every request on the connection.
     pub peer_certificate: Option<Arc<PeerCertificate>>,
+    /// What the connection's TLS handshake agreed (D281); `None` on
+    /// cleartext. Shared by every request on the connection.
+    pub tls: Option<Arc<TlsFacts>>,
 }
 
 /// The response a guest hands back for one [`HttpServerRequest`].

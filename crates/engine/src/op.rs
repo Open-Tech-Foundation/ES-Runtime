@@ -752,10 +752,22 @@ fn op_dispatch_inner(
 
     match outcome {
         Outcome::Done => {
-            close_span(span, crate::diagnostics::SpanStatus::Ok, target, None);
+            close_span(
+                span,
+                crate::diagnostics::SpanStatus::Ok,
+                target,
+                None,
+                Vec::new(),
+            );
         }
         Outcome::Ok(value) => {
-            close_span(span, crate::diagnostics::SpanStatus::Ok, target, None);
+            close_span(
+                span,
+                crate::diagnostics::SpanStatus::Ok,
+                target,
+                None,
+                Vec::new(),
+            );
             let js = value_to_js(scope, value);
             rv.set(js);
         }
@@ -765,6 +777,7 @@ fn op_dispatch_inner(
                 crate::diagnostics::SpanStatus::Error,
                 target,
                 Some(&err),
+                Vec::new(),
             );
             throw(scope, &err);
         }
@@ -793,12 +806,18 @@ fn op_dispatch_inner(
                     .clone()
                     .unwrap_or_else(|| Waker::noop().clone());
                 let mut cx = Context::from_waker(&waker);
-                match future.as_mut().poll(&mut cx) {
-                    Poll::Ready(result) => Some(result),
+                crate::diagnostics::begin_op_annotations(
+                    span.as_ref()
+                        .is_some_and(|(recorder, _)| recorder.borrow().wants_detail()),
+                );
+                let polled = future.as_mut().poll(&mut cx);
+                let annotations = crate::diagnostics::end_op_annotations();
+                match polled {
+                    Poll::Ready(result) => Some((result, annotations)),
                     Poll::Pending => None,
                 }
             };
-            if let Some(result) = eager {
+            if let Some((result, annotations)) = eager {
                 drop(state);
                 close_span(
                     span,
@@ -808,6 +827,7 @@ fn op_dispatch_inner(
                     },
                     target,
                     result.as_ref().err(),
+                    annotations,
                 );
                 let Some(resolver) = v8::PromiseResolver::new(scope) else {
                     throw(
@@ -835,7 +855,13 @@ fn op_dispatch_inner(
             // unbounded pending ops (SPEC §4).
             if state.pending_async.len() >= state.max_pending_ops {
                 drop(state);
-                close_span(span, crate::diagnostics::SpanStatus::Error, target, None);
+                close_span(
+                    span,
+                    crate::diagnostics::SpanStatus::Error,
+                    target,
+                    None,
+                    Vec::new(),
+                );
                 throw(
                     scope,
                     &OpError::range_error("too many concurrent async operations"),
@@ -844,7 +870,13 @@ fn op_dispatch_inner(
             }
             let Some(resolver) = v8::PromiseResolver::new(scope) else {
                 drop(state);
-                close_span(span, crate::diagnostics::SpanStatus::Error, target, None);
+                close_span(
+                    span,
+                    crate::diagnostics::SpanStatus::Error,
+                    target,
+                    None,
+                    Vec::new(),
+                );
                 throw(
                     scope,
                     &OpError::new(ExceptionClass::Error, "could not create promise"),
@@ -904,15 +936,18 @@ fn close_span(
     status: crate::diagnostics::SpanStatus,
     target: Option<Rc<str>>,
     reason: Option<&OpError>,
+    annotations: Vec<(Rc<str>, crate::diagnostics::AttrValue)>,
 ) {
     if let Some((recorder, span)) = span {
-        let attributes = match target {
+        let mut attributes = match target {
             Some(target) => vec![(
                 Rc::from("target"),
                 crate::diagnostics::AttrValue::Str(target),
             )],
             None => Vec::new(),
         };
+        // What the op added as it completed (D281), after its target.
+        attributes.extend(annotations);
         // Collected on the same terms as `target`: a failure message routinely
         // names what failed, so it is payload and follows `detail`.
         let message = reason
@@ -1048,7 +1083,16 @@ pub(crate) fn poll_async_ops(
         let mut state = op_state.borrow_mut();
         let mut i = 0;
         while i < state.pending_async.len() {
-            match state.pending_async[i].future.as_mut().poll(&mut cx) {
+            // An op adds to its own span only while its future is polled, and
+            // only when that span collects attributes (D281).
+            let collect = state.pending_async[i]
+                .span
+                .as_ref()
+                .is_some_and(|(recorder, _)| recorder.borrow().wants_detail());
+            crate::diagnostics::begin_op_annotations(collect);
+            let polled = state.pending_async[i].future.as_mut().poll(&mut cx);
+            let annotations = crate::diagnostics::end_op_annotations();
+            match polled {
                 Poll::Ready(result) => {
                     let done = state.pending_async.remove(i);
                     // Closed here rather than at dispatch, so an op span covers
@@ -1061,6 +1105,7 @@ pub(crate) fn poll_async_ops(
                         },
                         done.target,
                         result.as_ref().err(),
+                        annotations,
                     );
                     ready.push((done.resolver, result));
                 }
@@ -1710,6 +1755,7 @@ pub(crate) fn fire_timer(
         },
         None,
         None,
+        Vec::new(),
     );
     (terminated, true)
 }

@@ -32,6 +32,7 @@ fn canned_request(
         remote_address: remote_address.to_string(),
         remote_port,
         peer_certificate: None,
+        tls: None,
     }
 }
 
@@ -52,6 +53,7 @@ impl es_runtime_providers::HttpServerProvider for RecordingHttpServer {
             local_port: 8443,
             alpn: None,
             peer_certificate: None,
+            tls: None,
         };
         self.options.lock().unwrap().push(options);
         Box::pin(std::future::ready(Ok((1, info))))

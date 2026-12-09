@@ -13,6 +13,12 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Added
 
+- **TLS details on spans (D281):** request, `fetch`, `runtime:net` TLS and
+  `wss:` spans carry `tls.protocol.name`, `tls.protocol.version`, `tls.cipher`,
+  `tls.curve` (the key exchange, such as `X25519MLKEM768` or `MLKEM1024`) and
+  `tls.next_protocol`, under `--otel` and `diagnostics-detail`. Cleartext
+  traffic carries none of them.
+
 - **Docs.** The crypto internals page records the hybrid KEMs' combiner as the
   runtime's own construction and why `supports` is tested against the
   operations; SPEC §2.10 lists the hybrid KEMs, `getPublicKey` and

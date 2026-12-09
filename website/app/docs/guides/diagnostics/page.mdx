@@ -38,6 +38,8 @@ An inbound request becomes a `SERVER` span with the work it caused nested under
 it; an outbound `fetch` becomes a `CLIENT` span in its own trace. Attributes
 follow the semantic conventions, so a backend labels them without a mapping:
 `file.path`, `db.query.text`, `url.full`, `http.request.method`, `url.path`.
+Traffic over TLS adds what the handshake agreed; `tls.curve` shows whether a
+connection used a post-quantum key exchange such as `X25519MLKEM768`.
 
 ```bash
 esrun --otel=http://collector:4318 \

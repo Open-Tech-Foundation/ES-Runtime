@@ -772,7 +772,22 @@ fn dns_value(record: &DnsRecord) -> Value {
     }
 }
 
+/// Puts what a TLS handshake agreed on the span of the op completing now
+/// (D281): `tls.protocol.*`, `tls.cipher`, `tls.curve`, `tls.next_protocol`.
+/// Nothing when the op has no span collecting attributes, or the traffic is
+/// cleartext.
+pub(crate) fn annotate_tls(facts: Option<&es_runtime_providers::TlsFacts>) {
+    if let Some(facts) = facts
+        && es_runtime_engine::diagnostics::annotating_op_span()
+    {
+        for (key, value) in facts.span_attributes() {
+            es_runtime_engine::diagnostics::annotate_op_span(key, &value);
+        }
+    }
+}
+
 fn socket_value(id: u64, info: &SocketInfo) -> Value {
+    annotate_tls(info.tls.as_deref());
     Value::Object(vec![
         ("id".to_string(), Value::Number(id as f64)),
         (

@@ -436,7 +436,7 @@ function describeReturn(v) {
 // runtime (DECISIONS.md D88).
 function inRequestScope(entry, trustTraceHeaders, method, url, run) {
   if (!globalThis.__ctx_enabled()) return run();
-  const inner = () => inRequestSpan(method, url, run);
+  const inner = () => inRequestSpan(entry[0], method, url, run);
   // Only a trusted `traceparent` needs the headers now; they are kept in the
   // entry so the handler's request does not fetch them a second time.
   // A header the host refuses is not this loop's to report: left unread, the
@@ -507,14 +507,22 @@ function pathOf(url) {
 // this runtime has no router, and putting the raw path in the name would make
 // every distinct URL its own span name — the high-cardinality mistake that makes
 // a trace backend unusable. The path travels as an attribute instead.
-function inRequestSpan(method, url, run) {
+function inRequestSpan(requestId, method, url, run) {
   const [id, startedAt] = globalThis.__span_open();
   // Nothing is recording — no subscriber, no exporter.
   if (id === 0) return run();
 
   const parent = globalThis.__ctx_span();
   const traceId = globalThis.__ctx_trace() ?? null;
-  const attributes = ["http.request.method", method, "url.path", pathOf(url)];
+  // The connection's TLS, read now while the request's head is held (D281):
+  // `tls.protocol.*`, `tls.cipher`, `tls.curve`, `tls.next_protocol`.
+  const attributes = [
+    "http.request.method",
+    method,
+    "url.path",
+    pathOf(url),
+    ...ops.diagnostics_http_request_tls(requestId),
+  ];
   let ended = false;
   const finish = (status) => {
     if (ended) return;

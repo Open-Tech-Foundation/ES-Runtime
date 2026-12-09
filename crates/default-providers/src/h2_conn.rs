@@ -48,6 +48,8 @@ pub(crate) struct ConnContext {
     pub(crate) peer_host: Arc<str>,
     pub(crate) peer_port: u16,
     pub(crate) peer_certificate: Option<Arc<PeerCertificate>>,
+    /// What the connection's TLS handshake agreed (D281); `None` on cleartext.
+    pub(crate) tls: Option<Arc<es_runtime_providers::TlsFacts>>,
     pub(crate) drain_rx: watch::Receiver<bool>,
     /// PING a connection that has been quiet this long, and drop it if
     /// nothing comes back within the same interval (D43).
@@ -508,6 +510,7 @@ impl Driver {
             remote_address: ctx.peer_host.to_string(),
             remote_port: ctx.peer_port,
             peer_certificate: ctx.peer_certificate.clone(),
+            tls: ctx.tls.clone(),
         };
         let (rtx, rrx) = oneshot::channel();
         let (dtx, drx) = oneshot::channel();
@@ -974,6 +977,7 @@ mod driver_tests {
             peer_host: Arc::from("127.0.0.1"),
             peer_port: 2,
             peer_certificate: None,
+            tls: None,
             drain_rx,
             keep_alive: None,
             body_limit: None,

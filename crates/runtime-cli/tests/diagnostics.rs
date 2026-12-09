@@ -1196,3 +1196,84 @@ fn gc_is_counted_per_agent() {
         "a worker's GC landed on its parent"
     );
 }
+
+/// D281: what a TLS handshake agreed reaches the op span that made the
+/// connection, as payload: with `detail` it is there, under `observe` it is
+/// not. It lands on that op's span and no other op's.
+#[test]
+fn tls_attributes_follow_detail_and_stay_on_their_own_op() {
+    let dir = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../default-providers/testdata/mldsa87/"
+    );
+    let read = |name: &str| std::fs::read_to_string(format!("{dir}{name}")).unwrap();
+    let ca = temp("diag-tls-ca.pem");
+    std::fs::write(&ca, read("ca.pem")).unwrap();
+    let source = format!(
+        r#"
+        import {{ subscribe }} from "runtime:diagnostics";
+        import {{ serve }} from "runtime:http";
+        const server = serve(
+          {{ hostname: "127.0.0.1", port: 0, secureTransport: "on", cert: {cert:?}, key: {key:?} }},
+          () => new Response("ok"),
+        );
+        const {{ port }} = await server.addr;
+        const seen = [];
+        const sub = subscribe({{ kinds: ["op"] }}, (b) => seen.push(...b.records));
+        // Two in flight at once: each annotation must land on its own span.
+        await Promise.all([
+          fetch(`https://localhost:${{port}}/a`).then((r) => r.text()),
+          fetch(`https://localhost:${{port}}/b`).then((r) => r.text()),
+        ]);
+        await new Promise((r) => setTimeout(r, 10));
+        sub.close();
+        await server.stop();
+        const fetches = seen.filter((r) => r.name === "fetch");
+        console.log(fetches.length);
+        for (const f of fetches) {{
+          const a = f.attributes;
+          console.log(Object.keys(a).filter((k) => k.startsWith("tls.")).sort().join(","), a["tls.curve"] ?? "-");
+        }}
+        const others = seen.filter((r) => r.name !== "fetch" && Object.keys(r.attributes).some((k) => k.startsWith("tls.")));
+        console.log(others.map((r) => r.name).join(",") || "none");
+        "#,
+        cert = read("localhost.pem"),
+        key = read("localhost.key"),
+    );
+    let tls_ca = format!("--tls-ca={}", ca.display());
+    let detail = lines(
+        "tls-detail",
+        &source,
+        &[
+            "--allow-net",
+            "--allow-listen",
+            "--allow-diagnostics-detail",
+            &tls_ca,
+        ],
+    );
+    assert_eq!(detail[0], "2", "{detail:?}");
+    for line in &detail[1..3] {
+        assert_eq!(
+            line,
+            "tls.cipher,tls.curve,tls.next_protocol,tls.protocol.name,tls.protocol.version X25519MLKEM768",
+            "{detail:?}"
+        );
+    }
+    // Neither the body reads nor anything else picked them up.
+    assert_eq!(detail[3], "none", "{detail:?}");
+
+    let observe = lines(
+        "tls-observe",
+        &source,
+        &[
+            "--allow-net",
+            "--allow-listen",
+            "--allow-diagnostics",
+            &tls_ca,
+        ],
+    );
+    assert_eq!(observe[0], "2", "{observe:?}");
+    for line in &observe[1..3] {
+        assert_eq!(line, " -", "observe leaked TLS attributes: {observe:?}");
+    }
+}

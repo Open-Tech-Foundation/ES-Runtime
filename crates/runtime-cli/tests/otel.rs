@@ -760,3 +760,108 @@ fn a_collector_that_never_answers_does_not_hold_the_exit() {
         "exit waited {took:?} for the collector"
     );
 }
+
+/// D281: spans for traffic over TLS say what the handshake agreed — the
+/// version, the cipher and, in `tls.curve`, the key exchange, which is what
+/// shows a post-quantum connection or a classical fallback. The server's
+/// request span, `fetch`'s span and a `runtime:net` TLS connect's span each
+/// carry it; cleartext traffic carries none of it.
+#[test]
+fn spans_over_tls_carry_the_negotiated_handshake() {
+    let dir = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../default-providers/testdata/mldsa87/"
+    );
+    let read = |name: &str| std::fs::read_to_string(format!("{dir}{name}")).unwrap();
+    let ca = temp("otel-tls-ca.pem");
+    std::fs::write(&ca, read("ca.pem")).unwrap();
+    let source = format!(
+        r#"
+        import {{ serve }} from "runtime:http";
+        import {{ connect }} from "runtime:net";
+        const server = serve(
+          {{ hostname: "127.0.0.1", port: 0, secureTransport: "on", cert: {cert:?}, key: {key:?} }},
+          () => new Response("ok"),
+        );
+        const {{ port }} = await server.addr;
+        await (await fetch(`https://localhost:${{port}}/`)).text();
+        const socket = connect({{ hostname: "localhost", port }}, {{ secureTransport: "on", alpn: ["http/1.1"] }});
+        await socket.opened;
+        await socket.close();
+        const plain = serve({{ hostname: "127.0.0.1", port: 0 }}, () => new Response("ok"));
+        const {{ port: plainPort }} = await plain.addr;
+        await (await fetch(`http://127.0.0.1:${{plainPort}}/plain`)).text();
+        await server.stop();
+        await plain.stop();
+        "#,
+        cert = read("localhost.pem"),
+        key = read("localhost.key"),
+    );
+    for (profile, group) in [("default", "X25519MLKEM768"), ("cnsa2", "MLKEM1024")] {
+        let payloads = export(
+            &format!("tls-{profile}"),
+            &source,
+            &[
+                "--allow-net",
+                "--allow-listen",
+                &format!("--tls-ca={}", ca.display()),
+                &format!("--tls-profile={profile}"),
+            ],
+        );
+        let traces: String = payloads
+            .iter()
+            .filter(|p| p.starts_with("/v1/traces\n"))
+            .cloned()
+            .collect();
+        let all: Vec<&str> = traces.split(r#"{"traceId":""#).skip(1).collect();
+        let attr = |key: &str, value: &str| {
+            format!(r#"{{"key":"{key}","value":{{"stringValue":"{value}"}}}}"#)
+        };
+        let has_tls = |span: &&&str| {
+            span.contains(&attr("tls.protocol.name", "tls"))
+                && span.contains(&attr("tls.protocol.version", "1.3"))
+                && span.contains(&attr("tls.curve", group))
+                && span.contains(r#""key":"tls.cipher""#)
+        };
+        // The TLS server's request span, with the ALPN it agreed.
+        let server = all
+            .iter()
+            .find(|s| s.contains(r#""kind":2"#) && s.contains(&attr("url.path", "/")))
+            .unwrap_or_else(|| panic!("{profile}: no TLS server span in {traces}"));
+        assert!(has_tls(&server), "{profile}: {server}");
+        assert!(
+            server.contains(&attr("tls.next_protocol", "h2")),
+            "{profile}: {server}"
+        );
+        // `fetch`'s span, from the same handshake seen by the client.
+        let fetch = all
+            .iter()
+            .find(|s| s.contains(r#""name":"fetch""#) && s.contains("https://localhost"))
+            .unwrap_or_else(|| panic!("{profile}: no https fetch span in {traces}"));
+        assert!(has_tls(&fetch), "{profile}: {fetch}");
+        assert!(
+            fetch.contains(&attr("tls.next_protocol", "h2")),
+            "{profile}: {fetch}"
+        );
+        // `runtime:net`'s TLS connect.
+        let net = all
+            .iter()
+            .find(|s| s.contains(r#""name":"net_connect""#))
+            .unwrap_or_else(|| panic!("{profile}: no net_connect span in {traces}"));
+        assert!(has_tls(&net), "{profile}: {net}");
+        assert!(
+            net.contains(&attr("tls.next_protocol", "http/1.1")),
+            "{profile}: {net}"
+        );
+        // Cleartext says nothing about TLS, on either side.
+        let plain: Vec<&&str> = all.iter().filter(|s| s.contains("/plain")).collect();
+        assert!(
+            plain.iter().any(|s| s.contains(r#""kind":2"#))
+                && plain.iter().any(|s| s.contains(r#""name":"fetch""#)),
+            "{profile}: a server and a fetch span for /plain: {plain:?}"
+        );
+        for span in plain {
+            assert!(!span.contains(r#""key":"tls."#), "{profile}: {span}");
+        }
+    }
+}

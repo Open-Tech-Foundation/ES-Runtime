@@ -424,6 +424,7 @@ where
         WebSocketInfo {
             protocol,
             extensions,
+            tls: None,
         },
     ))
 }
@@ -476,7 +477,7 @@ impl WebSocketProvider for SystemWebSocket {
                     }
                 };
                 if !secure {
-                    return Ok::<BoxWire, ProviderError>(wire);
+                    return Ok::<(BoxWire, _), ProviderError>((wire, None));
                 }
                 let server_name = ServerName::try_from(target.clone())
                     .map_err(|_| coded(ErrorCode::Tls, "invalid TLS server name".to_string()))?;
@@ -485,9 +486,10 @@ impl WebSocketProvider for SystemWebSocket {
                     .connect(server_name, wire)
                     .await
                     .map_err(|e| coded(ErrorCode::Tls, format!("TLS: {e}")))?;
-                Ok(Box::new(tls))
+                let facts = crate::tls_facts::tls_facts(tls.get_ref().1);
+                Ok((Box::new(tls) as BoxWire, facts))
             };
-            let wire = tokio::time::timeout(crate::client::CONNECT_TIMEOUT, dial)
+            let (wire, facts) = tokio::time::timeout(crate::client::CONNECT_TIMEOUT, dial)
                 .await
                 .map_err(|_| {
                     coded(
@@ -500,7 +502,8 @@ impl WebSocketProvider for SystemWebSocket {
                 })??;
 
             let id = this.id();
-            let (wire, leftover, info) = client_handshake(wire, &parsed, &protocols).await?;
+            let (wire, leftover, mut info) = client_handshake(wire, &parsed, &protocols).await?;
+            info.tls = facts;
             let slot = SystemWebSocket::spawn(
                 wire,
                 leftover,

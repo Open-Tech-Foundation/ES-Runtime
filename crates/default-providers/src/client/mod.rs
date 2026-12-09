@@ -16,6 +16,7 @@ pub(crate) mod h2;
 pub(crate) mod select;
 pub mod types;
 
+use es_runtime_providers::TlsFacts;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -141,6 +142,9 @@ pub struct Inbound {
     /// Resolves to the trailer block once the body has ended — empty when
     /// there was none, or when the body was dropped unread.
     pub trailers: tokio::sync::oneshot::Receiver<Vec<(String, String)>>,
+    /// What the TLS handshake of the connection that carried this response
+    /// agreed (D281); `None` over cleartext.
+    pub tls: Option<Arc<TlsFacts>>,
 }
 
 impl Inbound {
@@ -569,6 +573,7 @@ fn inbound(
         version,
         mut headers,
         body: incoming,
+        tls,
     } = response;
     let (trailer_tx, trailers) = tokio::sync::oneshot::channel();
     let raw = frames(incoming, trailer_tx);
@@ -589,6 +594,7 @@ fn inbound(
         headers,
         body,
         trailers,
+        tls,
     }
 }
 
@@ -721,7 +727,7 @@ impl Connector {
                 if !secure {
                     // Forwarded: the request goes to the proxy in absolute form.
                     let wire = server.connect(&proxy_tls).await?;
-                    return Ok(Conn::Proxied(Box::new(wire), false));
+                    return Ok(Conn::Proxied(Box::new(wire), false, None));
                 }
                 let wire = server.tunnel(&proxy_tls, &host, port).await?;
                 let name = ServerName::try_from(host).map_err(|_| ConnectError {
@@ -733,8 +739,9 @@ impl Connector {
                     message: format!("TLS: {e}"),
                 })?;
                 let h2 = stream.get_ref().1.alpn_protocol() == Some(b"h2");
+                let facts = crate::tls_facts::tls_facts(stream.get_ref().1);
                 let wire: BoxWire = Box::new(stream);
-                return Ok(Conn::Proxied(Box::new(wire), h2));
+                return Ok(Conn::Proxied(Box::new(wire), h2, facts));
             }
             let tcp = crate::tcp_connect::connect(&host, port, TCP_KEEPALIVE)
                 .await
@@ -771,16 +778,29 @@ pub(crate) enum Conn {
     /// The stream, and whether ALPN chose HTTP/2. Boxed: a TLS session is a
     /// kilobyte, and the pool holds many plain connections too.
     Tls(Box<TlsStream<TcpStream>>, bool),
-    /// Through the proxy (D205): the stream, and whether ALPN chose HTTP/2.
-    /// Whether a request on it is forwarded or tunnelled is the request's
-    /// scheme, decided in `exchange`.
-    Proxied(Box<BoxWire>, bool),
+    /// Through the proxy (D205): the stream, whether ALPN chose HTTP/2, and
+    /// what the TLS handshake to the target agreed (D281) — read before the
+    /// stream was boxed, since a boxed wire no longer says. Whether a request
+    /// on it is forwarded or tunnelled is the request's scheme, decided in
+    /// `exchange`.
+    Proxied(Box<BoxWire>, bool, Option<Arc<TlsFacts>>),
 }
 
 impl Conn {
+    /// What the TLS handshake to the target agreed (D281); `None` for
+    /// cleartext, including a request forwarded through a proxy over TLS,
+    /// whose TLS protects the hop to the proxy and not the request.
+    pub(crate) fn tls(&self) -> Option<Arc<TlsFacts>> {
+        match self {
+            Conn::Plain(_) => None,
+            Conn::Tls(stream, _) => crate::tls_facts::tls_facts(stream.get_ref().1),
+            Conn::Proxied(_, _, facts) => facts.clone(),
+        }
+    }
+
     /// Whether ALPN chose HTTP/2 for this connection.
     pub(crate) fn is_h2(&self) -> bool {
-        matches!(self, Conn::Tls(_, true) | Conn::Proxied(_, true))
+        matches!(self, Conn::Tls(_, true) | Conn::Proxied(_, true, _))
     }
 }
 
@@ -793,7 +813,7 @@ impl AsyncRead for Conn {
         match self.get_mut() {
             Conn::Plain(io) => Pin::new(io).poll_read(cx, buf),
             Conn::Tls(io, _) => Pin::new(io.as_mut()).poll_read(cx, buf),
-            Conn::Proxied(io, _) => Pin::new(io.as_mut()).poll_read(cx, buf),
+            Conn::Proxied(io, ..) => Pin::new(io.as_mut()).poll_read(cx, buf),
         }
     }
 }
@@ -807,7 +827,7 @@ impl AsyncWrite for Conn {
         match self.get_mut() {
             Conn::Plain(io) => Pin::new(io).poll_write(cx, buf),
             Conn::Tls(io, _) => Pin::new(io.as_mut()).poll_write(cx, buf),
-            Conn::Proxied(io, _) => Pin::new(io.as_mut()).poll_write(cx, buf),
+            Conn::Proxied(io, ..) => Pin::new(io.as_mut()).poll_write(cx, buf),
         }
     }
 
@@ -815,7 +835,7 @@ impl AsyncWrite for Conn {
         match self.get_mut() {
             Conn::Plain(io) => Pin::new(io).poll_flush(cx),
             Conn::Tls(io, _) => Pin::new(io.as_mut()).poll_flush(cx),
-            Conn::Proxied(io, _) => Pin::new(io.as_mut()).poll_flush(cx),
+            Conn::Proxied(io, ..) => Pin::new(io.as_mut()).poll_flush(cx),
         }
     }
 
@@ -823,7 +843,7 @@ impl AsyncWrite for Conn {
         match self.get_mut() {
             Conn::Plain(io) => Pin::new(io).poll_shutdown(cx),
             Conn::Tls(io, _) => Pin::new(io.as_mut()).poll_shutdown(cx),
-            Conn::Proxied(io, _) => Pin::new(io.as_mut()).poll_shutdown(cx),
+            Conn::Proxied(io, ..) => Pin::new(io.as_mut()).poll_shutdown(cx),
         }
     }
 
@@ -831,7 +851,7 @@ impl AsyncWrite for Conn {
         match self {
             Conn::Plain(io) => io.is_write_vectored(),
             Conn::Tls(io, _) => io.is_write_vectored(),
-            Conn::Proxied(io, _) => io.is_write_vectored(),
+            Conn::Proxied(io, ..) => io.is_write_vectored(),
         }
     }
 
@@ -843,7 +863,7 @@ impl AsyncWrite for Conn {
         match self.get_mut() {
             Conn::Plain(io) => Pin::new(io).poll_write_vectored(cx, bufs),
             Conn::Tls(io, _) => Pin::new(io.as_mut()).poll_write_vectored(cx, bufs),
-            Conn::Proxied(io, _) => Pin::new(io.as_mut()).poll_write_vectored(cx, bufs),
+            Conn::Proxied(io, ..) => Pin::new(io.as_mut()).poll_write_vectored(cx, bufs),
         }
     }
 }

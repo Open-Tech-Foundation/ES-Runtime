@@ -72,6 +72,8 @@ struct RequestHead {
     remote_address: String,
     remote_port: u16,
     peer_certificate: Option<Arc<PeerCertificate>>,
+    /// What the connection's TLS handshake agreed (D281), for the request span.
+    tls: Option<Arc<es_runtime_providers::TlsFacts>>,
 }
 
 /// Why a head read failed when the id is the agent's own but its head is gone.
@@ -280,6 +282,7 @@ pub(crate) fn install(
                         remote_address: req.remote_address,
                         remote_port: req.remote_port,
                         peer_certificate: req.peer_certificate,
+                        tls: req.tls,
                     },
                 );
                 flat.push(Value::Number(owned_requests.own(rid) as f64));
@@ -334,6 +337,35 @@ pub(crate) fn install(
                 .map_or(Value::Null, crate::net_ops::peer_certificate_value),
         ]))
     }))?;
+
+    // The connection's TLS as span attributes (D281): a flat
+    // `[key, value, …]`, empty over cleartext. Asked for only by a request
+    // span that is recording, so a program without telemetry never calls it.
+    // Named `diagnostics_*` so it is not itself recorded: it exists only
+    // because something is watching.
+    let heads = req_heads.clone();
+    let owned = requests.clone();
+    engine.register_op(OpDecl::typed(
+        "diagnostics_http_request_tls",
+        move |rid: u64| {
+            let rid = owned.check(rid)?;
+            let heads = heads.borrow();
+            let head = heads
+                .get(&rid)
+                .ok_or_else(|| OpError::type_error(HEAD_RELEASED))?;
+            let attributes = head
+                .tls
+                .as_deref()
+                .map(es_runtime_providers::TlsFacts::span_attributes)
+                .unwrap_or_default();
+            let mut flat = Vec::with_capacity(attributes.len() * 2);
+            for (key, value) in attributes {
+                flat.push(Value::String(key.to_string()));
+                flat.push(Value::String(value));
+            }
+            Ok(Value::Array(flat))
+        },
+    ))?;
 
     let bodies_for_read = req_bodies.clone();
     let owned = requests.clone();

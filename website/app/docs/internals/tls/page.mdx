@@ -150,6 +150,25 @@ the same store. `cnsa2` narrows signatures to ML-DSA-87, P-384 and RSA with
 SHA-384/512 — the last two because public authorities do not yet issue ML-DSA
 certificates (D278).
 
+## Seeing what a connection negotiated
+
+A span for traffic over TLS says what the handshake agreed: `tls.protocol.version`,
+`tls.cipher`, `tls.next_protocol`, and in `tls.curve` the key exchange —
+`X25519MLKEM768`, `MLKEM1024`, or `x25519` for a peer that fell back. That is
+how a deployment counts its post-quantum traffic, and under `cnsa2` shows that
+all of it is.
+
+`tls.curve` names the group because OpenTelemetry has no attribute for one: it
+maps to IANA's "TLS Supported Groups" registry, which was called "EC Named
+Curve" until its entries stopped being curves. nginx's `$ssl_curve` reports the
+same value. The names are IANA's, not rustls's (`TLS_AES_256_GCM_SHA384`, not
+`TLS13_AES_256_GCM_SHA384`), and a code point the runtime cannot name is left
+out rather than guessed.
+
+The facts are read once per connection when the handshake finishes, and shared
+by every request on it. A server's request span reads them through one op, and
+only while a span is recording, so a server with no telemetry never asks (D281).
+
 ## What it costs
 
 The store is parsed once. Each client builds its TLS configuration from it on

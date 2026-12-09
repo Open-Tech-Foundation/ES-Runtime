@@ -285,6 +285,7 @@ fn every_handle_op_refuses_an_id_this_agent_did_not_mint() {
            ws_upgrade: (id) => __ops.ws_upgrade(id), \
            http_request_headers: (id) => __ops.http_request_headers(id), \
            http_request_peer: (id) => __ops.http_request_peer(id), \
+           diagnostics_http_request_tls: (id) => __ops.diagnostics_http_request_tls(id), \
          }; \
          const said = []; \
          for (const [name, call] of Object.entries(calls)) { \

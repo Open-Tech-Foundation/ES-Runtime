@@ -510,6 +510,7 @@ fn unix_info(
         local_port: 0,
         alpn: None,
         peer_certificate: None,
+        tls: None,
     }
 }
 
@@ -529,6 +530,7 @@ fn info_of(local: Option<SocketAddr>, remote: Option<SocketAddr>) -> SocketInfo 
         local_port: local.map(|a| a.port()).unwrap_or(0),
         alpn: None,
         peer_certificate: None,
+        tls: None,
     }
 }
 
@@ -586,6 +588,7 @@ impl NetProvider for SystemNet {
                     .1
                     .alpn_protocol()
                     .map(|p| String::from_utf8_lossy(p).into_owned());
+                info.tls = crate::tls_facts::tls_facts(tls.get_ref().1);
                 SystemNet::spawn_socket(tls)
             } else {
                 // Plaintext (`"off"` or `"starttls"`): keep the stream
@@ -854,6 +857,7 @@ impl NetProvider for SystemNet {
                                 .peer_certificates()
                                 .and_then(<[_]>::first)
                                 .map(|der| Arc::new(crate::trust::peer_certificate(der)));
+                            info.tls = crate::tls_facts::tls_facts(conn);
                             (SystemNet::spawn_socket(*tls), info)
                         }
                     };
@@ -1069,6 +1073,7 @@ impl NetProvider for SystemNet {
                 .1
                 .alpn_protocol()
                 .map(|p| String::from_utf8_lossy(p).into_owned());
+            info.tls = crate::tls_facts::tls_facts(tls.get_ref().1);
 
             let new_id = this.id();
             let mut socks = this.sockets.lock().unwrap();

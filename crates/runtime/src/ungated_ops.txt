@@ -70,6 +70,7 @@ decode_once
 decoder_decode
 decoder_free
 decoder_new
+diagnostics_http_request_tls     # the request's TLS for its own span (D281); diagnostics_* so the observer is not recorded
 ec_export_spki
 ec_generate_pkcs8
 ec_import_pkcs8

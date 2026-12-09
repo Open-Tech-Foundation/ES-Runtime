@@ -185,6 +185,7 @@ pub(crate) fn install(engine: &mut dyn Engine, net: Arc<dyn NetTransport>) -> Re
                         OpError::new(e.exception_class(), e.exception_message())
                             .with_code_opt(e.code())
                     })?;
+                    crate::net_ops::annotate_tls(response.tls.as_deref());
                     let id = resp_id_gen.get();
                     resp_id_gen.set(id + 1);
                     bodies.borrow_mut().insert(id, response.body);

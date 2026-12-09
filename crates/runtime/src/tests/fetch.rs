@@ -58,6 +58,7 @@ impl es_runtime_providers::NetTransport for EchoNet {
                 headers: vec![],
                 body: stream,
                 trailers: None,
+                tls: None,
             })
         })
     }
@@ -158,6 +159,7 @@ impl es_runtime_providers::NetTransport for SenderInBodyNet {
                 headers: vec![],
                 body,
                 trailers: Some(Box::pin(async move { rx.await.unwrap_or_default() })),
+                tls: None,
             })
         })
     }
@@ -246,6 +248,7 @@ impl es_runtime_providers::NetTransport for RedirectNet {
                         headers: vec![("location".into(), format!("https://x.test/hop/{}", n + 1))],
                         body,
                         trailers: None,
+                        tls: None,
                     });
                 }
                 followed += 1;
@@ -270,6 +273,7 @@ impl es_runtime_providers::NetTransport for RedirectNet {
                 headers: vec![],
                 body,
                 trailers: None,
+                tls: None,
             })
         })
     }

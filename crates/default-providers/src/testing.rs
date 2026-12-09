@@ -301,6 +301,7 @@ impl NetTransport for MockTransport {
                 headers: response.headers,
                 body,
                 trailers: None,
+                tls: None,
             })
         })
     }

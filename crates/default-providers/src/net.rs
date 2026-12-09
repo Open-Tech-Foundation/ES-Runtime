@@ -171,6 +171,7 @@ impl NetTransport for HttpTransport {
                 // or empty once the sender is dropped with the stream — so a
                 // body nobody reads settles this rather than hanging on it.
                 trailers: Some(Box::pin(async move { trailers.await.unwrap_or_default() })),
+                tls: response.tls,
             })
         })
     }

@@ -45,6 +45,7 @@ pub(crate) fn install(
                     .connect(url, protocols)
                     .await
                     .map_err(map_err)?;
+                crate::net_ops::annotate_tls(info.tls.as_deref());
                 Ok(Value::Object(vec![
                     ("id".to_string(), Value::Number(owned.own(id) as f64)),
                     ("protocol".to_string(), Value::String(info.protocol)),

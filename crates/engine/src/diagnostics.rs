@@ -138,6 +138,47 @@ pub enum AttrValue {
     Bool(bool),
 }
 
+/// Attributes as a span holds them.
+pub type Attributes = Vec<(Rc<str>, AttrValue)>;
+
+thread_local! {
+    /// Attributes an async op adds to its own span while its future is polled
+    /// (D281). `Some` only during the poll of an op whose span collects
+    /// attributes, so an op asking when nothing records costs one check.
+    static OP_ANNOTATIONS: std::cell::RefCell<Option<Attributes>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether the async op being polled has a span that collects attributes —
+/// for an op whose attribute costs something to compute.
+pub fn annotating_op_span() -> bool {
+    OP_ANNOTATIONS.with(|a| a.borrow().is_some())
+}
+
+/// Adds `key = value` to the span of the async op whose future is being polled
+/// (D281): what an op learns only as it completes, such as the TLS a connection
+/// negotiated. Called from inside the op's future, on the JavaScript thread;
+/// it records into that op's span and no other, and does nothing when the op
+/// has no span or its subscription did not ask for attributes
+/// (`diagnostics:detail`).
+pub fn annotate_op_span(key: &'static str, value: &str) {
+    OP_ANNOTATIONS.with(|a| {
+        if let Some(list) = a.borrow_mut().as_mut() {
+            list.push((Rc::from(key), AttrValue::Str(Rc::from(value))));
+        }
+    });
+}
+
+/// Opens the annotation window around one poll of an op's future.
+pub(crate) fn begin_op_annotations(collect: bool) {
+    OP_ANNOTATIONS.with(|a| *a.borrow_mut() = collect.then(Vec::new));
+}
+
+/// Closes the window, returning what the poll added.
+pub(crate) fn end_op_annotations() -> Attributes {
+    OP_ANNOTATIONS.with(|a| a.borrow_mut().take().unwrap_or_default())
+}
+
 /// One finished span.
 ///
 /// Field names follow OpenTelemetry so an exporter attaches with no translation

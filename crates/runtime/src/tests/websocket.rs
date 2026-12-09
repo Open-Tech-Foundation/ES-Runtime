@@ -67,6 +67,7 @@ impl es_runtime_providers::WebSocketProvider for MockWs {
                 es_runtime_providers::WebSocketInfo {
                     protocol,
                     extensions: String::new(),
+                    tls: None,
                 },
             ))
         })
@@ -152,6 +153,7 @@ impl es_runtime_providers::WebSocketProvider for MockWs {
                     es_runtime_providers::WebSocketInfo {
                         protocol,
                         extensions: String::new(),
+                        tls: None,
                     },
                 )
             }))

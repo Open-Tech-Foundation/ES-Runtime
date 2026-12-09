@@ -61,6 +61,8 @@ pub(crate) struct Response {
     pub(crate) version: Version,
     pub(crate) headers: HeaderMap,
     pub(crate) body: ResponseStream,
+    /// What the connection's TLS handshake agreed (D281).
+    pub(crate) tls: Option<std::sync::Arc<es_runtime_providers::TlsFacts>>,
 }
 
 /// How long an idle pooled connection is kept.

@@ -68,6 +68,8 @@ pub(crate) struct ConnContext {
     pub(crate) peer_host: Arc<str>,
     pub(crate) peer_port: u16,
     pub(crate) peer_certificate: Option<Arc<PeerCertificate>>,
+    /// What the connection's TLS handshake agreed (D281); `None` on cleartext.
+    pub(crate) tls: Option<Arc<es_runtime_providers::TlsFacts>>,
     pub(crate) drain_rx: watch::Receiver<bool>,
     /// The time a request head may take to arrive, counted from when the
     /// connection starts waiting for it — an idle keep-alive connection is
@@ -205,6 +207,7 @@ where
             remote_address: ctx.peer_host.to_string(),
             remote_port: ctx.peer_port,
             peer_certificate: ctx.peer_certificate.clone(),
+            tls: ctx.tls.clone(),
         };
         let (rtx, rrx) = oneshot::channel();
         let (dtx, drx) = oneshot::channel();

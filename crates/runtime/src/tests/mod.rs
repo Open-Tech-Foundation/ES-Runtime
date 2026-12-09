@@ -166,6 +166,7 @@ impl es_runtime_providers::NetTransport for MockNet {
                     Box::pin(async move { t })
                         as es_runtime_providers::BoxFuture<Vec<(String, String)>>
                 }),
+                tls: None,
             })
         })
     }

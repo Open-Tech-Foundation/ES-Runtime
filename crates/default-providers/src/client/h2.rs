@@ -77,6 +77,8 @@ struct Shared {
     max: AtomicU32,
     /// The connection takes no new streams (ended, failed or going away).
     closed: AtomicBool,
+    /// What the connection's TLS handshake agreed (D281), for every response.
+    tls: Option<Arc<es_runtime_providers::TlsFacts>>,
 }
 
 /// A handle on one HTTP/2 connection; clones share it.
@@ -129,6 +131,7 @@ impl H2Conn {
             active: AtomicU32::new(0),
             max: AtomicU32::new(0),
             closed: AtomicBool::new(false),
+            tls: conn.tls(),
         });
         let (ready_tx, ready_rx) = oneshot::channel();
         let driver = Driver {
@@ -227,6 +230,7 @@ impl Reservation {
             version: Version::Http2,
             headers: head.headers,
             body: Box::pin(body),
+            tls: self.conn.shared.tls.clone(),
         })
     }
 }
@@ -844,6 +848,7 @@ mod tests {
                         peer_host: Arc::from("127.0.0.1"),
                         peer_port: 0,
                         peer_certificate: None,
+                        tls: None,
                         drain_rx,
                         keep_alive: None,
                         body_limit: None,
@@ -859,6 +864,7 @@ mod tests {
                             peer_host: ctx.peer_host,
                             peer_port: 0,
                             peer_certificate: None,
+                            tls: None,
                             drain_rx: ctx.drain_rx,
                             header_read: None,
                             body_limit: None,

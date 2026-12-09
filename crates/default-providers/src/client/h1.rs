@@ -119,6 +119,7 @@ pub(super) async fn exchange_h1(
         }
         Body::Stream(stream) => {
             // The head goes out with the first chunks, from the writer.
+            let tls = conn.tls();
             let (rd, wr) = tokio::io::split(conn);
             let writer = tokio::spawn(write_chunked(wr, stream, head));
             return read_response(
@@ -127,11 +128,21 @@ pub(super) async fn exchange_h1(
                 Halves::Split(rd),
                 exchange.method,
                 Some(writer),
+                tls,
             )
             .await;
         }
     }
-    read_response(pool, origin, Halves::Whole(conn), exchange.method, None).await
+    let tls = conn.tls();
+    read_response(
+        pool,
+        origin,
+        Halves::Whole(conn),
+        exchange.method,
+        None,
+        tls,
+    )
+    .await
 }
 
 /// Writes a streamed request body, chunked. Ends the body cleanly when the
@@ -178,6 +189,7 @@ async fn read_response(
     mut io: Halves,
     method: &Method,
     writer: Option<Writer>,
+    tls: Option<std::sync::Arc<es_runtime_providers::TlsFacts>>,
 ) -> Result<Response, Failure> {
     let limits = Limits::default();
     let to_head = *method == Method::HEAD;
@@ -237,6 +249,7 @@ async fn read_response(
         version: Version::Http11,
         headers,
         body: empty_body(),
+        tls,
     };
 
     // A switch of protocols is not something this client follows: the

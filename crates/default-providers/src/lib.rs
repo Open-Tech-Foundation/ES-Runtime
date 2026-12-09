@@ -66,6 +66,7 @@ mod tcp_connect;
 mod telemetry;
 mod timers;
 mod tls;
+mod tls_facts;
 mod tls_profile;
 #[cfg(test)]
 mod trace_capture;

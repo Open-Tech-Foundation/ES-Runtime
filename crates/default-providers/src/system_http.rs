@@ -298,6 +298,7 @@ fn info_of(local: Option<SocketAddr>) -> SocketInfo {
         local_port: local.map(|a| a.port()).unwrap_or(0),
         alpn: None,
         peer_certificate: None,
+        tls: None,
     }
 }
 
@@ -504,6 +505,8 @@ struct Negotiated {
     peer_certificate: Option<Arc<PeerCertificate>>,
     /// The protocol ALPN chose, when the client offered any.
     alpn: Option<Vec<u8>>,
+    /// What the handshake agreed, for spans (D281).
+    facts: Option<Arc<es_runtime_providers::TlsFacts>>,
 }
 
 /// What every connection a server accepts is held to: its timeouts and the
@@ -542,6 +545,7 @@ async fn serve_connection<S>(
     let Negotiated {
         peer_certificate,
         alpn,
+        facts,
     } = tls;
     // Read once per connection, applied per request: each body gets its own
     // fresh allowance, because each is a separate thing the peer either sends
@@ -589,6 +593,7 @@ async fn serve_connection<S>(
             peer_host,
             peer_port,
             peer_certificate,
+            tls: facts,
             drain_rx,
             keep_alive: timeouts.h2_keep_alive,
             body_limit,
@@ -612,6 +617,7 @@ async fn serve_connection<S>(
         peer_host,
         peer_port,
         peer_certificate,
+        tls: facts,
         drain_rx,
         header_read: timeouts.header_read,
         body_limit,
@@ -818,6 +824,8 @@ impl HttpServerProvider for SystemHttpServer {
                                                 .1
                                                 .alpn_protocol()
                                                 .map(<[u8]>::to_vec);
+                                            let facts =
+                                                crate::tls_facts::tls_facts(stream.get_ref().1);
                                             serve_connection(
                                                 stream,
                                                 tx,
@@ -826,6 +834,7 @@ impl HttpServerProvider for SystemHttpServer {
                                                 Negotiated {
                                                     peer_certificate,
                                                     alpn,
+                                                    facts,
                                                 },
                                                 drain_rx,
                                                 policy,

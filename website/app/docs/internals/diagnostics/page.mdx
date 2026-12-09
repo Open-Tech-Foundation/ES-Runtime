@@ -194,6 +194,15 @@ no such pairs to break, and in an overloaded turn the tick record is the one tha
 subscriber closing inside one silently lost everything recorded in it — usually
 the work it had subscribed to watch.
 
+## What an op learns as it finishes
+
+Some attributes exist only once an op completes: the TLS a `fetch` or a
+`connect` negotiated is not known when the op starts. An async op adds them from
+inside its own future, while the loop polls it. The window opens around that one
+poll and only when the op's span collects attributes, so the addition lands on
+that op's span and on no other in flight. With nothing subscribed, the op's check
+is a thread-local read (D281).
+
 ## Where it lives
 
 The recorder is in `engine`, because the things worth recording — op dispatch,
