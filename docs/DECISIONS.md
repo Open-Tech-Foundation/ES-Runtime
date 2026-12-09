@@ -5623,3 +5623,35 @@ None of them puts these on OpenTelemetry spans by default. Elastic's ECS, from w
 **Implemented as proposed (2026-12-09).** One detail settled in code: the annotation window also opens around the eager first poll an async op gets at dispatch, since a pooled connection can complete there. A request forwarded in cleartext through a TLS proxy carries no `tls.*`: that TLS protects the hop to the proxy, not the request.
 
 **Consequences:** an operator can count requests by `tls.curve` and see how much traffic is post-quantum. Under `cnsa2` that should be all of it, and a dashboard can prove it. The engine gains one annotation call for op spans, which later conventions can use. The attributes are *Development* in OpenTelemetry, so a rename there would be followed in a later entry.
+
+### D282 — A wasm memory's maximum is clamped to the agent's `memory` ceiling · *Proposed (2026-12-09)* · *amends D273*
+
+**Context:** D273 holds wasm memory to an agent's `memory` ceiling with a check: at the end of each turn, and in an interrupt the watchdog asks for every 2 ms. Windows CI found that the interrupt does not come. Measured on Linux, in an isolate:
+
+- A wasm loop that calls `memory.grow` successfully, over and over, reaches **no interrupt point** until growth fails. The watchdog's interrupt was asked for at 6 ms and ran at 307 ms, when the memory reached wasm's 4 GiB and `memory.grow` began returning −1. A termination requested from the watchdog thread waited the same way, and so does the CPU budget: an isolate with `cpuTime: 20` and no memory ceiling ran a grow loop for 4 s.
+- **It is not a reservation only.** A loop that grows by 1 MiB and fills it (`memory.fill`) under `memory: 16` reached 1.09 GB resident before a 1 GiB cgroup stopped it. Uncapped, it reaches 4 GiB.
+- Each grow also starts a collection (V8 answers the external-memory rise), about 1,000 in that loop. Checking the ceiling after each collection does trip at 4 ms with 22 MiB counted, but the termination it requests waits like the rest.
+- Once growth fails, the interrupt and termination land within milliseconds. A loop that stops growing at 64 MiB is ended 12 ms in.
+
+So what ends a growing loop is `memory.grow` failing, and D273's check cannot make it fail. Windows shows it first only because its commits are slower: reaching 4 GiB there takes longer than an isolate's default 1 s CPU budget.
+
+**Proposal:** in an agent with `memory`, no wasm memory may declare more than the ceiling.
+
+- **Modules:** before V8 compiles a module (`new WebAssembly.Module`, `compile`, `instantiate` from bytes, `compileStreaming`, `instantiateStreaming`), the runtime rewrites each memory in its memory section: the maximum becomes the smaller of the declared one and the ceiling in pages. A memory whose *minimum* is already above the ceiling is refused at compile with a `RangeError` naming the ceiling. One pass in Rust over the sections, re-encoding only the memory section. `validate` is unchanged.
+- **`WebAssembly.Memory`:** the constructor clamps `maximum` the same way, and refuses an `initial` above the ceiling.
+- **Then growth fails at the ceiling.** `memory.grow` returns −1, and `Memory.prototype.grow` throws a `RangeError`, which is how wasm already tells a program it has no more memory. The program can handle it; a program that does not keeps running into its CPU budget, or D273's check ends it once the total of its memories passes the ceiling.
+- **Agents without `memory` are unchanged.** The main program, and a worker or isolate with no ceiling, keep wasm's 4 GiB.
+
+**Why D273's reasons for rejecting this no longer hold:**
+- *"Bounds each memory, not their sum":* true, and this is not instead of D273's check. Clamping makes growth fail, and that is what lets the check land. The check still holds the sum.
+- *"A compiled module can move between agents with different ceilings":* not in this runtime. The serializer refuses a `WebAssembly.Module`, so a module is compiled in the agent that runs it. If module transfer is ever added, a module compiled outside a ceiling agent must be refused there.
+- *"It rewrites the program the user gave us":* only the memory's maximum, which is the resource limit the host sets anyway. The wasm spec lets `memory.grow` fail below the declared maximum for host reasons; this states that reason in the module.
+
+**Cost:** one pass over the module's section headers per compile, and a copy of the bytes when a memory section is present. Nothing without a ceiling.
+
+**Rejected:**
+- **Waiting for V8:** this is to be reported upstream with the reproducer, but the ceiling cannot depend on a fix with no date.
+- **Ending the agent from the collection callback:** measured. It trips in time, and the termination still waits for growth to stop.
+- **`--wasm-max-mem-pages`:** process-wide, as D273 says.
+
+**Not covered:** the CPU budget of an isolate with no `memory` still waits for a growing loop to reach 4 GiB (0.3 s on Linux, 1.5 s on Windows CI). Giving every isolate a default ceiling would close that too; it is a separate decision, noted here.
