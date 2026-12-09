@@ -302,7 +302,7 @@ impl Jail {
                     message: format!("{shown} is not a directory"),
                 });
             }
-            anchor::Pin { path: real.clone() }
+            anchor::Pin {}
         };
         let only = |admitted: bool| {
             if admitted {

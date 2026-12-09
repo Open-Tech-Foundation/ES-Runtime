@@ -38,6 +38,7 @@ crates/default-providers/src/path_allowlist.rs|parses the command-line scope lis
 crates/default-providers/src/modules.rs|FsModuleLoader: the strict loader for embedders, unconfined by its documented contract; esrun does not install it
 crates/default-providers/src/node_modules.rs|resolution only: stat probes and package.json reads that pick a path; the module itself is read through jail::read_confined (D272)
 crates/default-providers/src/system_command.rs|executable lookup on PATH for an allowed command (D38); the rest is tests
+crates/runtime/src/hybrid_kem/tests.rs|test only: reads the IETF draft vectors the fetch script downloaded (D280); not compiled into the runtime
 crates/default-providers/src/system_net.rs|Unix socket files, under the socket path list (D140), not the file jail
 crates/default-providers/src/dns/config.rs|/etc/resolv.conf for the name servers to ask (D188), a fixed path
 crates/default-providers/src/trust.rs|reads the --tls-ca and --tls-crl files the operator named (D197, D202); the rest is tests

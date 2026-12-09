@@ -311,10 +311,10 @@ mod tests {
     /// (`testdata/mldsa87/generate.sh`), so this is also interop.
     #[tokio::test]
     async fn an_ml_dsa_87_certificate_is_served_and_verified_under_both_profiles() {
-        const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/mldsa87/");
-        let read = |name: &str| std::fs::read_to_string(format!("{DIR}{name}")).unwrap();
-        let (cert, key) = (read("localhost.pem"), read("localhost.key"));
-        let ca = rustls_pemfile_cert(&read("ca.pem"));
+        // Embedded at compile time: a test needs no filesystem door (D180).
+        let cert = include_str!("../testdata/mldsa87/localhost.pem").to_string();
+        let key = include_str!("../testdata/mldsa87/localhost.key").to_string();
+        let ca = rustls_pemfile_cert(include_str!("../testdata/mldsa87/ca.pem"));
         assert_eq!(
             handshake_over(
                 &cert,

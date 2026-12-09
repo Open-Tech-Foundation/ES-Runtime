@@ -413,7 +413,9 @@ async fn the_module_loader_refuses_every_attempt() {
     let scene = Scene::new("modules");
     let loader = NodeModuleLoader::with_base_dir(&scene.project).unwrap();
     let door = "modules";
-    let outside = format!("file://{}", scene.outside.join("mod.mjs").display());
+    let outside = crate::path::file_url(scene.outside.join("mod.mjs"))
+        .expect("an absolute path")
+        .to_string();
     for specifier in [
         "./mod-out.mjs",
         "../outside/mod.mjs",

@@ -128,10 +128,14 @@ pub struct OpenMode {
 /// WASI preopen. The walk starts from this descriptor instead of opening the
 /// root by path, so a root renamed away or replaced with a link afterwards
 /// changes nothing about where an operation lands.
+///
+/// On Windows it holds nothing yet: the walk there is by path, and the race
+/// that leaves open is D83's.
 #[derive(Debug)]
 pub struct Pin {
     /// The root as it was canonicalized when pinned — which of a jail's roots
     /// this descriptor stands for.
+    #[cfg(unix)]
     pub(super) path: PathBuf,
     #[cfg(unix)]
     pub(super) fd: std::os::fd::OwnedFd,
