@@ -1266,27 +1266,38 @@ fn a_worker_reports_how_deep_its_inbox_is() {
 #[test]
 fn a_worker_sees_its_own_backlog_to_the_parent() {
     // The mirror, for a worker producing results faster than its parent takes
-    // them. The parent here never reads, so the depth only goes up.
+    // them. The parent takes one message at a time, and its handler holds the
+    // thread on a shared flag until the worker has measured, so it has taken
+    // exactly the first: the depth is 499 whatever the runner's speed. (Left to
+    // run, a fast parent drained the backlog before the worker looked.) The
+    // parent cannot hold before its loop runs: the worker's start needs it.
     let out = run(
         "queued-self",
         r#"
-        self.onmessage = () => {
+        self.onmessage = (e) => {
+          const flag = new Int32Array(e.data);
           for (let i = 0; i < 500; i++) postMessage(i);
-          postMessage("queued:" + (self.queued > 100));
+          const queued = self.queued;
+          Atomics.store(flag, 0, 1);
+          postMessage("queued:" + queued);
         };
         "#,
         r#"
         const w = new Worker(new URL("WORKER_URL", import.meta.url));
+        const shared = new SharedArrayBuffer(4);
+        const flag = new Int32Array(shared);
         w.onmessage = (e) => {
+          // The first result holds this thread until the worker has measured.
+          while (Atomics.load(flag, 0) === 0) {}
           if (typeof e.data === "string") { console.log(e.data); w.terminate(); }
         };
-        w.postMessage("go");
+        w.postMessage(shared);
         "#,
         &[],
     );
     assert!(out.status.success(), "stderr: {}", stderr(&out));
     assert!(
-        stdout(&out).contains("queued:true"),
+        stdout(&out).contains("queued:499"),
         "stdout: {}",
         stdout(&out)
     );
