@@ -59,7 +59,7 @@ Implement to spec; track conformance against the official Minimum Common Web API
 
 ### 2.10 WebCrypto
 - ☑ `crypto.getRandomValues` (Entropy provider), `crypto.randomUUID`. *(Phase 7.)*
-- ☑ `crypto.subtle`: digest (SHA-1/256/384/512), HMAC, AES-GCM, AES-CBC, AES-CTR, **AES-KW**, `wrapKey`/`unwrapKey`, `deriveBits`/`deriveKey` via HKDF + PBKDF2, ECDSA + ECDH over P-256/P-384/P-521, **Ed25519** signatures and **X25519** agreement (the Secure Curves), and RSA (RSASSA-PKCS1-v1_5, RSA-PSS, RSA-OAEP) — raw/spki/pkcs8/jwk key formats (symmetric keys as `kty: "oct"`, the Secure Curves as `kty: "OKP"`) *(Phase 7/7b, RustCrypto — DECISIONS D9)*. RSA carries an accepted timing-sidechannel advisory (SECURITY.md); RSA-OAEP labels are any bytes (§7, D203).
+- ☑ `crypto.subtle`: digest (SHA-1/256/384/512), HMAC, AES-GCM, AES-CBC, AES-CTR, **AES-KW**, `wrapKey`/`unwrapKey`, `deriveBits`/`deriveKey` via HKDF + PBKDF2, ECDSA + ECDH over P-256/P-384/P-521, **Ed25519** signatures and **X25519** agreement (the Secure Curves), **ML-KEM-512/768/1024** encapsulation and **ML-DSA-44/65/87** signatures (Modern Algorithms draft, D270), and RSA (RSASSA-PKCS1-v1_5, RSA-PSS, RSA-OAEP) — raw/spki/pkcs8/jwk key formats (symmetric keys as `kty: "oct"`, the Secure Curves as `kty: "OKP"`) *(Phase 7/7b, RustCrypto — DECISIONS D9)*. RSA carries an accepted timing-sidechannel advisory (SECURITY.md); RSA-OAEP labels are any bytes (§7, D203).
 
 ### 2.11 Performance
 - ☑ `performance.now()`, `performance.timeOrigin` (Clock provider) — sub-millisecond (fractional-ms) resolution. *(Phase 4.)*
@@ -234,4 +234,4 @@ Productionizing the standalone runtime *and* stabilizing the embeddable API. ESM
 - ☑ CI green on every gate; conformance pass-rate recorded and trending up (`conformance/RESULTS.md`).
 - ☑ `ARCHITECTURE.md`, `SPEC.md`, `DECISIONS.md`, `CHANGELOG.md` complete and current; `SECURITY.md` + `docs/SECURITY-REVIEW.md` added.
 - ☑ A second engine could slot behind `engine` without changing `runtime`, verified by review, with leak points documented (D3a).
-- ◐ Outstanding before a `1.0`: fuzzing + sanitizer CI (need nightly), and an external security review. (The `rsa` Marvin advisory is fixed by `rsa` 0.10, D203.)
+- ◐ Outstanding before a `1.0`: an AddressSanitizer build over the V8 boundary, and an external security review. (Fuzzing runs in CI: `hardening.yml`.) (The `rsa` Marvin advisory is fixed by `rsa` 0.10, D203.)

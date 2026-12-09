@@ -12,18 +12,26 @@
 // `crates/runtime/src/lib.rs` (the CI gate) and `run.js` (the same suite under
 // `esrun`, on a real driver) — so the two can never drift apart. It is not
 // itself a suite file; both runners skip it when collecting.
-globalThis.__results = { pass: 0, fail: 0, todo: 0, failures: [], fixed: [] };
+globalThis.__results = { pass: 0, fail: 0, todo: 0, failures: [], fixed: [], byFile: {} };
+// Set by a runner before it loads each file, so a pass is counted against the
+// file that declared it — the per-file table in RESULTS.md comes from here.
+globalThis.__file = "?";
+const __passed = (file) => {
+  __results.pass++;
+  __results.byFile[file] = (__results.byFile[file] ?? 0) + 1;
+};
 globalThis.__pending = [];
 globalThis.test = (name, fn) => {
+  const file = globalThis.__file;
   let r;
   try { r = fn(); }
   catch (e) { __results.fail++; __results.failures.push(name + ": " + ((e && e.message) || e)); return; }
   if (r && typeof r.then === "function") {
     __pending.push(r.then(
-      () => { __results.pass++; },
+      () => { __passed(file); },
       (e) => { __results.fail++; __results.failures.push(name + ": " + ((e && e.message) || e)); },
     ));
-  } else { __results.pass++; }
+  } else { __passed(file); }
 };
 globalThis.todo = (name, fn) => {
   let r;

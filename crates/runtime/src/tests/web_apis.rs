@@ -670,6 +670,9 @@ fn conformance_suite_passes() {
 
     for path in &files {
         let src = std::fs::read_to_string(path).expect("read conformance file");
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
+        rt.eval(&format!("globalThis.__file = {name:?};"))
+            .expect("name the conformance file");
         rt.eval(&src)
             .unwrap_or_else(|e| panic!("loading {}: {e}", path.display()));
     }
@@ -719,12 +722,19 @@ fn conformance_suite_passes() {
     );
     // Non-regression floor; bump alongside conformance/RESULTS.md as the
     // suite grows so removed/skipped assertions are caught.
-    const BASELINE: u32 = 430;
+    const BASELINE: u32 = 435;
 
     assert!(
         pass >= BASELINE,
         "conformance pass count {pass} below baseline {BASELINE}"
     );
+    // The per-file passes, for RESULTS.md's table.
+    if let Value::String(table) = rt
+        .eval("Object.entries(__results.byFile).map(([f, n]) => `${f} ${n}`).join('\\n')")
+        .unwrap()
+    {
+        println!("{table}");
+    }
     println!(
         "conformance: {pass}/{} assertions passing across {} files \
          ({todo} known deviations)",

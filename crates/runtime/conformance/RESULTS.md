@@ -14,10 +14,10 @@ a focused, gateable suite over the surface we actually ship, and it is meant to
 
 | | |
 | --- | --- |
-| Assertions passing | **430 / 430** (100%) |
+| Assertions passing | **435 / 435** (100%) |
 | Known deviations (`todo`) | **0** |
 | Files | 25 |
-| Last updated | 2026-10-20 |
+| Last updated | 2026-12-09 |
 
 A file states spec behaviour two ways. `test(...)` is behaviour the runtime
 **has** — it is counted above and gated as a non-regression floor. `todo(...)`
@@ -35,24 +35,29 @@ every known deviation an executable, self-retiring entry rather than prose.
 | `console.js` | console method set §2.2 | 3 | — |
 | `url.js` | URL/URLSearchParams §2.4 | 19 | — |
 | `urlpattern.js` | URLPattern §2.4 | 18 | — |
-| `structured-clone.js` | structuredClone §2.1 | 18 | — |
+| `structured-clone.js` | structuredClone §2.1 | 25 | — |
 | `events.js` | Event/EventTarget, ErrorEvent, global failure events §2.7 | 27 | — |
 | `abort.js` | AbortController/Signal §2.6 | 8 | — |
-| `crypto.js` | crypto/subtle, key wrapping, secure curves §2.10 | 21 | — |
-| `streams.js` | Readable/Writable/Transform + byte/BYOB §2.8 | 22 | — |
+| `crypto.js` | crypto/subtle, key wrapping, secure curves, ML-KEM/ML-DSA §2.10 | 33 | — |
+| `streams.js` | Readable/Writable/Transform + byte/BYOB §2.8 | 26 | — |
 | `performance.js` | performance, User Timing §2.11/§2.1 | 11 | — |
 | `exceptions.js` | DOMException / error classes §2.1 | 4 | — |
 | `navigator.js` | navigator.userAgent §2.1 | 5 | — |
 | `timers.js` | setTimeout/setInterval §2.5 | 3 | — |
-| `blob.js` | Blob/File/FormData, object URLs §2.9 | 18 | — |
-| `channel.js` | MessageChannel/MessagePort/BroadcastChannel | 8 | — |
-| `fetch.js` | Headers/Request/Response object surface | 36 | — |
-| `webidl.js` | Interface shape: branding, arity, iterators | 28 | — |
+| `blob.js` | Blob/File/FormData, object URLs §2.9 | 19 | — |
+| `channel.js` | MessageChannel/MessagePort/BroadcastChannel | 16 | — |
+| `fetch.js` | Headers/Request/Response object surface | 46 | — |
+| `webidl.js` | Interface shape: branding, arity, iterators | 31 | — |
 | `wasm.js` | WebAssembly JS API | 18 | — |
 | `protobuf.js` | `runtime:serialization` Protobuf | 11 | — |
-| `serialization_edge.js` | `runtime:serialization` edge cases | 10 | — |
+| `serialization_edge.js` | `runtime:serialization` edge cases | 11 | — |
 | `serialization.js` | `runtime:serialization` YAML/XML/TOML/CSV/MessagePack/CBOR | 40 | — |
 | `jsonl_test.js` | JSONL streams over `runtime:fs` | 1 | — |
+| `workers.js` | `Worker`: the constructor's contract and its surface | 14 | — |
+| `durable-workers.js` | `runtime:workers`: what a durable worker refuses before it opens a database | 13 | — |
+
+The per-file counts are what `conformance_suite_passes` prints
+(`cargo test -p es-runtime --lib conformance_suite_passes -- --nocapture`).
 
 ### Known deviations
 
