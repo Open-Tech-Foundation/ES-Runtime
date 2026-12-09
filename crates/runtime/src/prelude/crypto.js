@@ -1336,6 +1336,229 @@
     }
   }
 
+  // ---- getPublicKey and SubtleCrypto.supports (D279) ----------------------
+  //
+  // Both from the "Modern Algorithms in WebCrypto" draft (23 October 2026,
+  // §3.2.5, §3.2.6, §3.3).
+
+  // The algorithms whose private key yields its public key, and how. Each
+  // stores the public half the way its import and generateKey already do.
+  const PUBLIC_FROM_PRIVATE = {};
+  for (const name of OKP_ALGS) PUBLIC_FROM_PRIVATE[name] = (key) => ops.okp_public(name, key[KEY]);
+  for (const name of EC_ALGS) {
+    PUBLIC_FROM_PRIVATE[name] = (key) => ops.ec_public_point(key.algorithm.namedCurve, key[KEY]);
+  }
+  for (const name of RSA_ALGS) PUBLIC_FROM_PRIVATE[name] = (key) => ops.rsa_public_spki(key[KEY]);
+  for (const name of [...ML_KEM, ...ML_DSA]) {
+    PUBLIC_FROM_PRIVATE[name] = (key) => ops.pq_public(name, key[KEY]);
+  }
+
+  // A copy of a key's algorithm dictionary, so the two keys never share one.
+  function copyAlgorithm(algorithm) {
+    const out = { ...algorithm };
+    if (out.hash) out.hash = { ...out.hash };
+    if (out.publicExponent) out.publicExponent = new Uint8Array(out.publicExponent);
+    return out;
+  }
+
+  Object.assign(subtle, {
+    // The public half of a private key: always extractable, with the usages
+    // asked for, which must be ones a public key of the algorithm can have.
+    getPublicKey(key, keyUsages) {
+      if (!(key instanceof CryptoKey)) {
+        return Promise.reject(new TypeError("getPublicKey expects a CryptoKey"));
+      }
+      const derive = PUBLIC_FROM_PRIVATE[key.algorithm.name];
+      if (derive === undefined) {
+        return Promise.reject(
+          new DOMException(`${key.algorithm.name} has no public key to derive`, "NotSupportedError"),
+        );
+      }
+      const usages = normalizeUsageList(keyUsages);
+      return (async () => {
+        if (key.type !== "private") {
+          throw new DOMException("getPublicKey needs a private key", "InvalidAccessError");
+        }
+        checkUsages(key.algorithm.name, "public", usages);
+        let material;
+        try {
+          material = derive(key);
+        } catch (error) {
+          throw new DOMException(`could not derive the public key: ${error?.message ?? error}`, "OperationError");
+        }
+        return new CryptoKey("public", true, copyAlgorithm(key.algorithm), usages, material);
+      })();
+    },
+  });
+
+  // Which algorithm names register which operation: the draft's tables, for
+  // what this runtime implements.
+  const DIGESTS = new Set(["SHA-1", "SHA-256", "SHA-384", "SHA-512"]);
+  const SIGNERS = new Set(["HMAC", "ECDSA", "Ed25519", "RSASSA-PKCS1-v1_5", "RSA-PSS", ...ML_DSA]);
+  const CIPHERS = new Set([...AES_ALGS, "RSA-OAEP"]);
+  const DERIVERS = new Set(["ECDH", "X25519", ...KDF_ALGS]);
+  const KEY_ALGS = new Set([
+    "HMAC", ...ALL_AES, ...KDF_ALGS, ...EC_ALGS, ...OKP_ALGS, ...RSA_ALGS, ...ML_KEM, ...ML_DSA,
+  ]);
+  const REGISTERED = {
+    digest: DIGESTS,
+    sign: SIGNERS,
+    verify: SIGNERS,
+    encrypt: CIPHERS,
+    decrypt: CIPHERS,
+    generateKey: new Set([...KEY_ALGS].filter((name) => !KDF_ALGS.has(name))),
+    importKey: KEY_ALGS,
+    exportKey: new Set([...KEY_ALGS].filter((name) => !KDF_ALGS.has(name))),
+    deriveBits: DERIVERS,
+    wrapKey: new Set([AES_KW]),
+    unwrapKey: new Set([AES_KW]),
+    encapsulate: ML_KEM,
+    decapsulate: ML_KEM,
+    keyLength: new Set(["HMAC", ...ALL_AES]),
+  };
+  const OPERATIONS = new Set([
+    "encrypt", "decrypt", "sign", "verify", "digest", "generateKey", "deriveKey", "deriveBits",
+    "importKey", "exportKey", "wrapKey", "unwrapKey", "encapsulateKey", "encapsulateBits",
+    "decapsulateKey", "decapsulateBits", "getPublicKey",
+  ]);
+
+  const isBufferSource = (value) => value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+  const knownDigest = (hash) => hash !== undefined && DIGESTS.has(hashName(hash));
+
+  // The draft's "determine support": the steps an operation takes before it
+  // needs the key or data, or generates. A step that would throw is false.
+  // Every refusal here is one the operation itself makes, in the same order.
+  function parametersAccepted(op, algo, length) {
+    const name = algo.name;
+    switch (op) {
+      case "digest":
+      case "exportKey":
+      case "encapsulate":
+      case "decapsulate":
+        return true;
+      case "generateKey":
+        if (name === "HMAC") return knownDigest(algo.hash) && algo.length !== 0;
+        if (name === "AES-GCM") return [128, 256].includes(algo.length);
+        if (ALL_AES.has(name)) return [128, 192, 256].includes(algo.length);
+        if (EC_ALGS.has(name)) return algo.namedCurve in EC_FIELD;
+        if (RSA_ALGS.has(name)) return knownDigest(algo.hash) && isBufferSource(algo.publicExponent);
+        return true;
+      case "importKey":
+        if (name === "HMAC" || RSA_ALGS.has(name)) return knownDigest(algo.hash);
+        if (EC_ALGS.has(name)) return algo.namedCurve in EC_FIELD;
+        return true;
+      case "keyLength":
+        if (name === "HMAC") return knownDigest(algo.hash) && algo.length !== 0;
+        return [128, 192, 256].includes(algo.length);
+      case "sign":
+      case "verify":
+        if (name === "ECDSA") return knownDigest(algo.hash);
+        if (ML_DSA.has(name)) {
+          return algo.context === undefined || (isBufferSource(algo.context) && toBytes(algo.context).length <= 255);
+        }
+        return true;
+      case "encrypt":
+      case "decrypt":
+        if (name === "AES-GCM") return isBufferSource(algo.iv) && (algo.tagLength ?? 128) === 128;
+        if (name === "AES-CBC") return isBufferSource(algo.iv) && toBytes(algo.iv).length === 16;
+        if (name === "AES-CTR") {
+          return isBufferSource(algo.counter) && toBytes(algo.counter).length === 16 &&
+            algo.length >= 1 && algo.length <= 128;
+        }
+        return algo.label === undefined || isBufferSource(algo.label);
+      case "deriveBits":
+        if (name === "ECDH" || name === "X25519") {
+          const peer = algo.public;
+          return peer instanceof CryptoKey && peer.type === "public" && peer.algorithm.name === name &&
+            (length == null || length % 8 === 0);
+        }
+        if (length == null || length % 8 !== 0) return false;
+        if (name === "HKDF") {
+          return knownDigest(algo.hash) && isBufferSource(algo.salt) && isBufferSource(algo.info);
+        }
+        return knownDigest(algo.hash) && isBufferSource(algo.salt) && algo.iterations > 0 &&
+          length / 8 <= MAX_LENGTH_BYTES;
+      default:
+        return false;
+    }
+  }
+
+  // §3.3 "check support for an algorithm".
+  function checkSupport(op, algorithm, length) {
+    if (op === "encapsulateKey" || op === "encapsulateBits") op = "encapsulate";
+    if (op === "decapsulateKey" || op === "decapsulateBits") op = "decapsulate";
+    let algo;
+    try {
+      algo = normalizeAlgorithm(algorithm, op === "getPublicKey" ? "exportKey" : op);
+    } catch {
+      return false;
+    }
+    if (algo == null || typeof algo !== "object" || typeof algo.name !== "string") return false;
+    if (op === "getPublicKey") return algo.name in PUBLIC_FROM_PRIVATE;
+    if (op === "wrapKey" || op === "unwrapKey") {
+      if (!REGISTERED[op].has(algo.name)) return checkSupport(op === "wrapKey" ? "encrypt" : "decrypt", algo, length);
+      return true;
+    }
+    if (!REGISTERED[op]?.has(algo.name)) return false;
+    try {
+      return parametersAccepted(op, algo, length);
+    } catch {
+      return false;
+    }
+  }
+
+  // The shared secret an encapsulation makes is 256 bits, imported as
+  // `raw-secret`: true when `algorithm` takes that with either extractable.
+  function takesSharedSecret(algorithm) {
+    let algo;
+    try {
+      algo = normalizeAlgorithm(algorithm, "importKey");
+    } catch {
+      return false;
+    }
+    if (algo?.name === "HMAC") return knownDigest(algo.hash) && (algo.length ?? 256) === 256;
+    return ALL_AES.has(algo?.name);
+  }
+
+  // §3.2.6. The arguments are converted as WebIDL says, which can throw (a
+  // Symbol for `operation`, a length outside [EnforceRange]); after that every
+  // answer is a boolean, an algorithm that throws while read included.
+  function supportsImpl(operation, algorithm, lengthOrAdditionalAlgorithm) {
+    operation = `${operation}`;
+    const extra = lengthOrAdditionalAlgorithm;
+    const additional = typeof extra === "string" || (extra !== null && typeof extra === "object");
+    const length = additional || extra == null ? null : enforceRange(extra, ULONG, "SubtleCrypto.supports length");
+    try {
+      return supportsChecked(operation, algorithm, additional ? extra : undefined, length);
+    } catch {
+      return false;
+    }
+  }
+
+  function supportsChecked(operation, algorithm, extra, length) {
+    if (!OPERATIONS.has(operation)) return false;
+    // A string or dictionary is the additional algorithm; anything else the
+    // length (`optional [EnforceRange] unsigned long? length = null`).
+    if (extra !== undefined) {
+      if (operation === "deriveKey" || operation === "unwrapKey") {
+        if (!checkSupport("importKey", extra)) return false;
+      } else if (operation === "wrapKey") {
+        if (!checkSupport("exportKey", extra)) return false;
+      } else if (operation === "encapsulateKey" || operation === "decapsulateKey") {
+        if (!takesSharedSecret(extra)) return false;
+      }
+      if (operation === "deriveKey") {
+        if (!checkSupport("keyLength", extra)) return false;
+        const dka = normalizeAlgorithm(extra, "keyLength");
+        const bits = dka.name === "HMAC" ? dka.length ?? hmacDefaultBits(hashName(dka.hash)) : dka.length;
+        return checkSupport("deriveBits", algorithm, bits);
+      }
+      return checkSupport(operation, algorithm, null);
+    }
+    if (operation === "deriveKey") return false;
+    return checkSupport(operation, algorithm, operation === "deriveBits" ? length : null);
+  }
+
   globalThis.CryptoKey = CryptoKey;
   // Expose `crypto` and `crypto.subtle` as instances of branded interfaces with
   // their members on the prototype, per WebIDL — rather than as object literals
@@ -1353,6 +1576,18 @@
     SubtleCrypto.prototype,
     Object.getOwnPropertyDescriptors(subtle),
   );
+  Object.defineProperty(SubtleCrypto, "supports", {
+    // WebIDL counts only required arguments in `length`: 2.
+    value: function supports(operation, algorithm) {
+      if (arguments.length < 2) {
+        throw new TypeError(`SubtleCrypto.supports needs 2 arguments, got ${arguments.length}`);
+      }
+      return supportsImpl(operation, algorithm, arguments[2]);
+    },
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
   const subtleInstance = new SubtleCrypto(INTERNAL);
 
   class Crypto {

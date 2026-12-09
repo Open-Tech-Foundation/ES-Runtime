@@ -13,6 +13,13 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Added
 
+- **`crypto.subtle.getPublicKey` and `SubtleCrypto.supports` (D279),** from the
+  WICG "Modern Algorithms in WebCrypto" draft, as in Node 24.7+.
+  `getPublicKey(privateKey, usages)` returns the extractable public half of an
+  ECDSA, ECDH, Ed25519, X25519, RSA, ML-DSA or ML-KEM key.
+  `SubtleCrypto.supports(operation, algorithm, lengthOrAdditionalAlgorithm)`
+  says whether this runtime implements an operation with those parameters.
+
 - **WASI `path_readlink` (D272).** Returns a link's target, truncated to the
   guest's buffer as `readlink(2)` does.
 

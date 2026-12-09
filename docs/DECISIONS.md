@@ -5384,7 +5384,7 @@ D241 kept CPU cost the caller's choice, because a timeout or a signal can stop i
 
 **Decision (maintainer, 2026-12-04):** `crypto.subtle` implements ML-KEM-512/768/1024 (FIPS 203) and ML-DSA-44/65/87 (FIPS 204) in the shapes of the W3C "Modern Algorithms in WebCrypto" draft: `encapsulateBits`/`encapsulateKey`, `decapsulateBits`/`decapsulateKey`, ML-DSA `sign`/`verify` with an optional `context`, and the `raw-public`, `raw-seed`, `spki`, `pkcs8` (seed-only) and `jwk` (`AKP`) formats. A private key is its seed. Keys, ML-KEM's encapsulation randomness and ML-DSA's hedging randomness all come from the injected Entropy provider, so the primitives run deterministically on bytes the prelude supplies, as Ed25519 already does. Built on RustCrypto's `ml-kem` and `ml-dsa`: six crates (`ml-kem`, `ml-dsa`, `kem`, `module-lattice`, `shake`, `sponge-cursor`), from the same project as the rest of `crypto.subtle`. `ml-kem` also brings `sha3` 0.12 beside the workspace's 0.11: it is the next RustCrypto trait generation, which the HMAC-SHA3 code cannot take until the rest of the hashing crates move with it. Checked against Node.js 26: the same seed gives byte-identical `pkcs8`, `spki` and JWK, and each verifies the other's signatures and decapsulates the other's ciphertexts.
 
-**Rejected:** aws-lc-rs, already linked for TLS — its key generation and encapsulation draw from its own RNG, outside the Entropy provider. The expanded private-key form — the draft makes it `NotSupportedError`. `getPublicKey` and `SubtleCrypto.supports` — deferred to a later phase.
+**Rejected:** aws-lc-rs, already linked for TLS — its key generation and encapsulation draw from its own RNG, outside the Entropy provider. The expanded private-key form — the draft makes it `NotSupportedError`. `getPublicKey` and `SubtleCrypto.supports` — deferred to a later phase. *(Shipped: D279.)*
 
 ### D271 — Servers speak TLS 1.3 only; `--tls-profile=cnsa2` · *Accepted (2026-12-04)* · *extends D199*
 
@@ -5540,3 +5540,19 @@ The site's WASI reference keeps its promises — preopens isolated from each oth
 - **rcgen for the test PKI.** It signs ML-DSA only with aws-lc-rs's `unstable` feature, which would then be compiled into the esrun the tests run.
 
 **Consequences:** a deployment under `cnsa2` can move its private authority to ML-DSA-87 without changing a flag. Nothing changes for a P-384 or RSA deployment.
+
+### D279 — `crypto.subtle.getPublicKey` and `SubtleCrypto.supports` · *Accepted (2026-12-09)* · *completes D270*
+
+**Context:** D270 shipped ML-KEM and ML-DSA from the WICG "Modern Algorithms in WebCrypto" draft and deferred its two other additions. Node has had both since v24.7.0. A program migrating to post-quantum algorithms needs `supports` to pick an algorithm without trying it, and `getPublicKey` to publish the public half of a key it holds as non-extractable.
+
+**Decision (maintainer, 2026-12-09):** both, as the draft of 23 October 2026 specifies them (§3.2.5, §3.2.6, §3.3):
+
+- **`getPublicKey(key, keyUsages)`** for every asymmetric algorithm here: ECDSA, ECDH, Ed25519, X25519, the three RSA ones, ML-DSA and ML-KEM. An algorithm without a public half rejects with `NotSupportedError` before anything else; a key that is not private is `InvalidAccessError`; a usage a public key of the algorithm cannot carry is `SyntaxError`. The new key is always extractable, whatever the private key's flag, with the usages asked for and a copy of the private key's algorithm. Node lists the same algorithms, plus Ed448, X448 and the hybrid KEMs, which this runtime does not implement.
+- **`SubtleCrypto.supports(operation, algorithm, lengthOrAdditionalAlgorithm)`**, static. The arguments convert as WebIDL's two overloads do, so a `Symbol` operation or a length outside `[EnforceRange]` throws `TypeError`, as any WebIDL method would. After that every answer is a boolean. It is `true` when the operation's steps before the key, the data or the generation would all succeed in this runtime, and `false` for a refusal any of those steps makes: an unimplemented algorithm or digest, AES-GCM with a tag other than 128 bits, a curve other than P-256/384/521, an AES-CBC IV that is not 16 bytes, an ML-DSA context over 255 bytes. With an additional algorithm, `deriveKey` and `unwrapKey` also need it importable, `wrapKey` exportable, `deriveKey` its length, and `encapsulateKey`/`decapsulateKey` need it to take a 256-bit `raw-secret` with either `extractable`.
+
+**Rejected:**
+- **`supports` by running the operation on a throwaway key:** it would generate RSA keys to answer a question, and its answer would depend on entropy and timing.
+- **Answering from the algorithm name alone:** `supports("encrypt", { name: "AES-GCM", tagLength: 96 })` would say `true` for a call this runtime refuses. The point of the method is that a `true` can be relied on.
+- **Returning `false` for an unconvertible argument:** every other WebIDL method throws there, and so does the draft's IDL.
+
+**Consequences:** each parameter refusal lives twice, in the operation and in `supports`. A conformance test compares the two directly on probes that run the real operation, and adding a refusal to an operation means adding it to `parametersAccepted`.

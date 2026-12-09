@@ -507,3 +507,112 @@ test("ML-DSA: signs and verifies, bound to its context", async () => {
   assertEquals(await crypto.subtle.verify("ML-DSA-87", pub, sig, new Uint8Array([1])), true);
   await assertRejects(() => crypto.subtle.generateKey("ML-DSA-65", true, ["encrypt"]), "SyntaxError");
 });
+
+// ---- getPublicKey and SubtleCrypto.supports (D279) -------------------------
+
+test("getPublicKey: the public half of every asymmetric private key", async () => {
+  const rsa = { modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" };
+  const cases = [
+    [{ name: "ECDSA", namedCurve: "P-256" }, ["sign", "verify"], ["verify"], "spki"],
+    [{ name: "ECDH", namedCurve: "P-384" }, ["deriveBits"], [], "raw"],
+    ["Ed25519", ["sign", "verify"], ["verify"], "raw"],
+    ["X25519", ["deriveBits"], [], "raw"],
+    [{ name: "RSA-PSS", ...rsa }, ["sign", "verify"], ["verify"], "spki"],
+    [{ name: "RSA-OAEP", ...rsa }, ["encrypt", "decrypt"], ["encrypt"], "spki"],
+    ["ML-DSA-44", ["sign", "verify"], ["verify"], "raw-public"],
+    ["ML-KEM-512", ["encapsulateBits", "decapsulateBits"], ["encapsulateBits"], "raw-public"],
+  ];
+  for (const [algorithm, usages, publicUsages, format] of cases) {
+    // A private key that cannot be exported still yields an extractable public key.
+    const pair = await crypto.subtle.generateKey(algorithm, false, usages);
+    const derived = await crypto.subtle.getPublicKey(pair.privateKey, publicUsages);
+    const name = algorithm.name ?? algorithm;
+    assertEquals(derived.type, "public", name);
+    assertEquals(derived.extractable, true, name);
+    assertEquals(derived.usages.join(), publicUsages.join(), name);
+    assertEquals(JSON.stringify(derived.algorithm), JSON.stringify(pair.publicKey.algorithm), name);
+    assert(derived.algorithm !== pair.privateKey.algorithm, `${name}: the algorithm is a copy`);
+    assertEquals(
+      hex(await crypto.subtle.exportKey(format, derived)),
+      hex(await crypto.subtle.exportKey(format, pair.publicKey)),
+      name,
+    );
+  }
+});
+
+test("getPublicKey: what it refuses, and when", async () => {
+  const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  await assertRejects(() => crypto.subtle.getPublicKey(pair.publicKey, []), "InvalidAccessError");
+  await assertRejects(() => crypto.subtle.getPublicKey(pair.privateKey, ["sign"]), "SyntaxError");
+  const hmac = await crypto.subtle.generateKey({ name: "HMAC", hash: "SHA-256" }, true, ["sign"]);
+  await assertRejects(() => crypto.subtle.getPublicKey(hmac, []), "NotSupportedError");
+  await assertRejects(() => crypto.subtle.getPublicKey({}, []), "TypeError");
+  assertEquals(crypto.subtle.getPublicKey.length, 2);
+});
+
+test("SubtleCrypto.supports: what this runtime implements, as booleans", () => {
+  const S = SubtleCrypto;
+  const hkdf = { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: new Uint8Array() };
+  const yes = [
+    ["digest", "SHA-384"], ["sign", "Ed25519"], ["sign", "ML-DSA-87"], ["verify", { name: "ECDSA", hash: "SHA-256" }],
+    ["generateKey", { name: "AES-CBC", length: 192 }], ["generateKey", { name: "ECDH", namedCurve: "P-521" }],
+    ["generateKey", "ML-KEM-1024"], ["importKey", "X25519"], ["exportKey", "RSA-OAEP"],
+    ["encrypt", { name: "AES-GCM", iv: new Uint8Array(12) }], ["decrypt", { name: "RSA-OAEP" }],
+    ["deriveBits", hkdf, 256], ["wrapKey", "AES-KW"], ["unwrapKey", { name: "RSA-OAEP" }],
+    ["encapsulateBits", "ML-KEM-768"], ["decapsulateBits", "ML-KEM-512"], ["getPublicKey", "X25519"],
+  ];
+  const no = [
+    ["digest", "SHA3-256"], ["digest", "MD5"], ["sign", "AES-GCM"], ["sign", "X25519"], ["encrypt", "Ed25519"],
+    ["generateKey", { name: "AES-GCM", length: 192 }], ["generateKey", { name: "ECDSA", namedCurve: "secp256k1" }],
+    ["generateKey", "HKDF"], ["exportKey", "PBKDF2"], ["encrypt", { name: "AES-GCM", iv: new Uint8Array(12), tagLength: 96 }],
+    ["encrypt", { name: "AES-CBC", iv: new Uint8Array(8) }], ["deriveBits", hkdf], ["deriveBits", hkdf, 12],
+    ["sign", { name: "ML-DSA-44", context: new Uint8Array(256) }], ["encapsulateBits", "ML-DSA-44"],
+    ["getPublicKey", "HMAC"], ["getPublicKey", "AES-KW"], ["frobnicate", "SHA-256"], ["digest", null],
+  ];
+  for (const [op, algorithm, extra] of yes) {
+    assertEquals(S.supports(op, algorithm, extra), true, `${op} ${JSON.stringify(algorithm)}`);
+  }
+  for (const [op, algorithm, extra] of no) {
+    assertEquals(S.supports(op, algorithm, extra), false, `${op} ${JSON.stringify(algorithm)}`);
+  }
+  // The additional algorithm: what deriveKey and encapsulateKey make.
+  assertEquals(S.supports("deriveKey", hkdf, { name: "AES-GCM", length: 256 }), true);
+  assertEquals(S.supports("deriveKey", hkdf, { name: "AES-GCM", length: 100 }), false);
+  assertEquals(S.supports("deriveKey", hkdf, "Ed25519"), false);
+  assertEquals(S.supports("encapsulateKey", "ML-KEM-768", { name: "HMAC", hash: "SHA-256" }), true);
+  assertEquals(S.supports("encapsulateKey", "ML-KEM-768", "HKDF"), false);
+  assertEquals(S.supports("wrapKey", "AES-KW", "HKDF"), false);
+});
+
+test("SubtleCrypto.supports: WebIDL conversion, then a boolean; static, arity 2", () => {
+  const S = SubtleCrypto;
+  // An algorithm that throws while read, or makes no sense, is unsupported.
+  const hostile = { get name() { throw new Error("boom"); } };
+  for (const args of [["digest", hostile], ["digest", 42], ["sign", { name: "ECDSA" }], ["deriveKey", "HKDF", 256]]) {
+    assertEquals(S.supports(...args), false, `${args[0]} ${typeof args[1]}`);
+  }
+  // Argument conversion is WebIDL's, before the algorithm: DOMString refuses
+  // a Symbol, and [EnforceRange] a length out of range.
+  assertThrows(() => S.supports(Symbol(), "SHA-256"), "TypeError");
+  assertThrows(() => S.supports("deriveBits", "PBKDF2", -1), "TypeError");
+  assertThrows(() => S.supports("deriveBits", "PBKDF2", Infinity), "TypeError");
+  assertThrows(() => S.supports("digest"), "TypeError");
+  assertEquals(S.supports.length, 2);
+  assertEquals(typeof crypto.subtle.supports, "undefined");
+});
+
+test("SubtleCrypto.supports agrees with the operations it describes", async () => {
+  const enc = new TextEncoder();
+  const probes = [
+    ["generateKey", { name: "AES-GCM", length: 192 }, () => crypto.subtle.generateKey({ name: "AES-GCM", length: 192 }, true, ["encrypt"])],
+    ["generateKey", { name: "AES-CBC", length: 192 }, () => crypto.subtle.generateKey({ name: "AES-CBC", length: 192 }, true, ["encrypt"])],
+    ["generateKey", { name: "ECDSA", namedCurve: "P-192" }, () => crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-192" }, true, ["sign"])],
+    ["digest", "SHA-512", () => crypto.subtle.digest("SHA-512", enc.encode("x"))],
+    ["digest", "SHA-224", () => crypto.subtle.digest("SHA-224", enc.encode("x"))],
+  ];
+  for (const [op, algorithm, run] of probes) {
+    let worked = true;
+    try { await run(); } catch { worked = false; }
+    assertEquals(SubtleCrypto.supports(op, algorithm), worked, `${op} ${JSON.stringify(algorithm)}`);
+  }
+});
