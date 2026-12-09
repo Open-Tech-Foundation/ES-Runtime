@@ -19,13 +19,26 @@ name="${REDIS_CLUSTER_CONTAINER:-esrun-redis-cluster}"
 image="${REDIS_IMAGE:-redis:8}"
 docker rm -f "$name" >/dev/null 2>&1 || true
 
+# Only the client ports are published. The cluster bus (17001-17003) stays
+# inside the container, where the three nodes reach each other on loopback, so
+# nothing outside can join the cluster.
+#
+# Redis 8.12 refuses an unauthenticated bus unless told it is reachable by
+# trusted hosts only, which the unpublished bus is. Older Redis and Valkey do
+# not know the directive and refuse it as unknown, so each server is asked
+# first, listening on a throwaway socket: one that takes it keeps running (and
+# `timeout` stops it, 124); one that does not exits at once.
 docker run -d --name "$name" \
-  -p 7001-7003:7001-7003 -p 17001-17003:17001-17003 \
+  -p 7001-7003:7001-7003 \
   "$image" sh -c '
+    protect=""
+    timeout 1 redis-server --port 0 --unixsocket /tmp/probe.sock --save "" \
+      --cluster-bus-port-protected-mode no >/dev/null 2>&1
+    [ "$?" -eq 124 ] && protect="--cluster-bus-port-protected-mode no"
     for p in 7001 7002 7003; do
       redis-server --port "$p" --cluster-enabled yes \
         --cluster-config-file "nodes-$p.conf" --cluster-node-timeout 5000 \
-        --cluster-announce-ip 127.0.0.1 --appendonly no --daemonize yes
+        --cluster-announce-ip 127.0.0.1 --appendonly no --daemonize yes $protect
     done
     sleep 2
     redis-cli --cluster create 127.0.0.1:7001 127.0.0.1:7002 127.0.0.1:7003 --cluster-yes
