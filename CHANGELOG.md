@@ -13,6 +13,11 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Added
 
+- **Docs.** The crypto internals page records the hybrid KEMs' combiner as the
+  runtime's own construction and why `supports` is tested against the
+  operations; SPEC §2.10 lists the hybrid KEMs, `getPublicKey` and
+  `SubtleCrypto.supports`.
+
 - **Hybrid KEMs in `crypto.subtle` (D280):** `MLKEM768-X25519` (X-Wing),
   `MLKEM768-P256` and `MLKEM1024-P384`, as the WebCrypto Modern Algorithms
   draft and draft-irtf-cfrg-concrete-hybrid-kems-04 define them, matching Node

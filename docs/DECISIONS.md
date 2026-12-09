@@ -5580,3 +5580,44 @@ The site's WASI reference keeps its promises — preopens isolated from each oth
 - **`spki`/`pkcs8` for them:** the draft defines neither, and no OID is assigned.
 
 **Consequences:** while the drafts are drafts, a revision that changes the bytes means updating `hybrid_kem.rs` and its vectors together. The fetch script names the draft revision, and Node's vectors show when Node moves.
+
+### D281 — Spans carry the negotiated TLS: `tls.protocol.*`, `tls.cipher`, `tls.curve`, `tls.next_protocol` · *Proposed (2026-12-09)*
+
+**Context:** the NSA's post-quantum advisory asks operators to see which key exchange their traffic actually used, and D271/D278 made that a choice (`X25519MLKEM768` by default, `MLKEM1024` under `cnsa2`). Today nothing reports it: a span for an inbound request or a `fetch` says what was asked and what came back, never how the connection was protected. A deployment can only learn whether a peer fell back to classical X25519 by capturing packets.
+
+OpenTelemetry's TLS registry (all *Development*) defines `tls.protocol.name` (`tls`), `tls.protocol.version` (`1.3`), `tls.cipher` (the IANA cipher-suite name), `tls.curve` (example `secp256r1`) and `tls.next_protocol` (the ALPN id). It has no attribute for a key-exchange group. IANA's "TLS Supported Groups" registry is the one that was called "EC Named Curve" until the groups stopped being curves, and `tls.curve` is the attribute that maps to it. The stable HTTP span conventions name no `tls.*` attribute, so these are additions beside them, not a change to them.
+
+**Proposal:**
+
+- **Which attributes.** On every span for traffic that went over TLS:
+  - `tls.protocol.name` = `tls`;
+  - `tls.protocol.version` = `1.3` or `1.2`;
+  - `tls.cipher` = the IANA name (`TLS_AES_256_GCM_SHA384`);
+  - `tls.curve` = the IANA Supported Groups name (`X25519MLKEM768`, `MLKEM1024`, `x25519`, `secp256r1`), the field that shows a post-quantum exchange or a fallback;
+  - `tls.next_protocol` = the ALPN id when one was agreed.
+  
+  Plaintext traffic gets none of them, and no `tls.established: false`: a span over a plain connection is not a failed handshake. A handshake that fails is the span's error.
+- **Which spans:**
+  - **The server's request span** (`serve`, HTTP/1.1 and HTTP/2, and a WebSocket upgrade on it), from the connection's handshake. Every request on one connection reports the same values.
+  - **`fetch`'s op span,** from the connection that carried the request, whether new or pooled.
+  - **`runtime:net`'s TLS `connect`, `accept` and `startTls`** op spans, and **`WebSocket` (`wss:`)** client op spans.
+- **Where the facts come from.** rustls reports them after the handshake: `protocol_version()`, `negotiated_cipher_suite()`, `negotiated_key_exchange_group()`, `alpn_protocol()`. They are read once per connection into one `TlsFacts` value in `es-runtime-providers`, holding `&'static str` names plus the ALPN bytes, shared by `Arc` with every request and response that rides on that connection. The rustls names map to IANA's in a table with a test per entry: rustls says `TLS13_AES_256_GCM_SHA384`, IANA says `TLS_AES_256_GCM_SHA384`.
+- **How they reach a span:**
+  - **Server request span (JavaScript):** `inRequestSpan` asks for them with one op, `http_request_tls(id)`, only when a span is recording. A program with no telemetry pays nothing.
+  - **Op spans (Rust):** the engine gains one call, `diagnostics::annotate_op_span(key, value)`, which an async op makes while its result is converted on the JavaScript thread. It records only into the span of the op being completed, and only when that op has a span. When nothing is subscribed it is a thread-local check and returns.
+- **Visibility.** These follow every other span attribute: collected for a subscription with `diagnostics:detail`, which `--otel` always holds. They name no secret, only algorithms.
+
+**Compared:**
+- Envoy's access log has `%DOWNSTREAM_TLS_VERSION%` and `%DOWNSTREAM_TLS_CIPHER%`.
+- nginx has `$ssl_protocol`, `$ssl_cipher` and `$ssl_curve` (the group, including hybrids).
+- Go's `crypto/tls` exposes `ConnectionState.CurveID`.
+
+None of them puts these on OpenTelemetry spans by default. Elastic's ECS, from which the OTel TLS registry came, names the group `tls.curve` too.
+
+**Rejected:**
+- **A custom `tls.group` attribute:** an exporter's dashboards understand the registry's names, and `tls.curve` already means this registry.
+- **Certificates and fingerprints (`tls.server.certificate`, `tls.client.ja3`, ...):** PEM per span is a payload cost on every request, and a JA3 is a client fingerprint the application did not ask to collect.
+- **A per-request op in every case:** the facts are per connection. Reading them only for a recording span keeps the request path as it is.
+- **`network.protocol.version` (HTTP `1.1`/`2`) in the same change:** a different convention (stable HTTP spans). It belongs in its own entry, even if it reuses this plumbing.
+
+**Consequences:** an operator can count requests by `tls.curve` and see how much traffic is post-quantum. Under `cnsa2` that should be all of it, and a dashboard can prove it. The engine gains one annotation call for op spans, which later conventions can use. The attributes are *Development* in OpenTelemetry, so a rename there would be followed in a later entry.

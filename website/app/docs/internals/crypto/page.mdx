@@ -19,6 +19,19 @@ crates. The JavaScript layer is surface and bookkeeping: it normalizes
 algorithms, enforces the rules below, holds key material, and assembles JWK.
 Nothing cryptographic is implemented in the prelude.
 
+One construction is the runtime's own: the hybrid KEMs' combiner
+(MLKEM768-X25519, MLKEM768-P256, MLKEM1024-P384), because no crate implements
+all three. It composes RustCrypto primitives and implements nothing below them:
+SHAKE256 expands a 32-byte seed into the ML-KEM seed and the group's, and
+SHA3-256 hashes the two shared secrets with the traditional ciphertext, public
+key and a label. It is checked against the IETF draft's own test vectors and
+against Node 26's output (D280).
+
+`SubtleCrypto.supports` answers from the same checks the operations make before
+they touch a key or data. Each refusal therefore lives in two places, so a
+conformance test runs the real operation beside `supports` and fails if the two
+disagree (D279).
+
 Key material crosses the boundary in standard serializations rather than as an
 opaque handle — **private keys as PKCS#8 DER, public keys as SEC1 uncompressed
 points or SPKI**. JWK is assembled on the JavaScript side from the raw
