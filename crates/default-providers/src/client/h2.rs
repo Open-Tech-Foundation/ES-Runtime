@@ -942,7 +942,11 @@ mod tests {
             max_concurrent_streams: 4,
             ..Config::default()
         };
-        let s = server(config, Duration::from_millis(100), &["h2"]).await;
+        // Each answer is held long enough that all ten are in flight at once
+        // on any runner: with a shorter hold a slow one (Windows CI) started the
+        // last requests after the first had finished, and the client rightly
+        // reused the freed streams, opening two connections, not three.
+        let s = server(config, Duration::from_millis(1000), &["h2"]).await;
         let client = HttpClient::new(&s.ca.trust());
         let answers = burst(&client, s.port, 10).await;
         assert!(answers.iter().all(|(st, ..)| *st == StatusCode::OK));
