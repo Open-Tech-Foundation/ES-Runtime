@@ -88,6 +88,12 @@
   const RSA_ALGS = new Set(["RSASSA-PKCS1-v1_5", "RSA-PSS", "RSA-OAEP"]);
   // Post-quantum (D270), per the W3C "Modern Algorithms in WebCrypto" draft.
   const ML_KEM = new Set(["ML-KEM-512", "ML-KEM-768", "ML-KEM-1024"]);
+  // The draft's hybrid KEMs (D280): ML-KEM with a traditional group, a 32-byte
+  // seed for a private key, and this much randomness per encapsulation
+  // (ML-KEM's 32 bytes, then the group's).
+  const HYBRID_RANDOM = { "MLKEM768-X25519": 64, "MLKEM768-P256": 160, "MLKEM1024-P384": 80 };
+  const HYBRID_KEM = new Set(Object.keys(HYBRID_RANDOM));
+  const KEMS = new Set([...ML_KEM, ...HYBRID_KEM]);
   const ML_DSA = new Set(["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]);
   const KEM_PUBLIC = ["encapsulateKey", "encapsulateBits"];
   const KEM_PRIVATE = ["decapsulateKey", "decapsulateBits"];
@@ -144,7 +150,7 @@
       private: ["decrypt", "unwrapKey"],
     },
   };
-  for (const name of ML_KEM) KEY_USAGES[name] = { public: KEM_PUBLIC, private: KEM_PRIVATE };
+  for (const name of KEMS) KEY_USAGES[name] = { public: KEM_PUBLIC, private: KEM_PRIVATE };
   for (const name of ML_DSA) KEY_USAGES[name] = { public: ["verify"], private: ["sign"] };
 
   /// The usages `algorithmName` recognises for a key of `keyType`, or `null`
@@ -436,20 +442,31 @@
   // "AKP" key with `pub` (and `priv`, the seed).
 
   const pqSeedBytes = (name) => (ML_KEM.has(name) ? 64 : 32);
+  // Every algorithm whose keys this section handles.
+  const isPq = (name) => KEMS.has(name) || ML_DSA.has(name);
 
   function pqKeyPair(name, seed, extractable, usages) {
     const alg = { name };
     const publicKey = ops.pq_public(name, seed);
-    const [pubOps, privOps] = ML_KEM.has(name) ? [KEM_PUBLIC, KEM_PRIVATE] : [["verify"], ["sign"]];
+    const [pubOps, privOps] = KEMS.has(name) ? [KEM_PUBLIC, KEM_PRIVATE] : [["verify"], ["sign"]];
     return {
       privateKey: new CryptoKey("private", extractable, alg, usages.filter((u) => privOps.includes(u)), seed),
       publicKey: new CryptoKey("public", true, alg, usages.filter((u) => pubOps.includes(u)), publicKey),
     };
   }
 
+  // A hybrid KEM has no `spki`/`pkcs8` (and no `raw` alias): the draft defines
+  // `raw-public`, `raw-seed` and `jwk` only.
+  function hybridFormat(name, format) {
+    if (HYBRID_KEM.has(name) && !["raw-public", "raw-seed", "jwk"].includes(format)) {
+      throw new DOMException(`${name} keys have no ${format} format`, "NotSupportedError");
+    }
+  }
+
   function importPqKey(format, keyData, algo, extractable, usages) {
     const name = algo.name;
     const alg = { name };
+    hybridFormat(name, format);
     if (format === "raw-public" || format === "raw") {
       const data = toBytes(keyData).slice();
       ops.pq_check_public(name, data);
@@ -473,7 +490,7 @@
       if (jwk == null || typeof jwk !== "object") throw new DOMException("JWK must be an object", "DataError");
       if (jwk.kty !== "AKP") throw new DOMException("JWK kty must be AKP", "DataError");
       if (jwk.alg !== name) throw new DOMException(`JWK alg must be ${name}`, "DataError");
-      const use = ML_KEM.has(name) ? "enc" : "sig";
+      const use = KEMS.has(name) ? "enc" : "sig";
       if (usages.length > 0 && jwk.use !== undefined && jwk.use !== use) {
         throw new DOMException(`JWK use must be ${use}`, "DataError");
       }
@@ -505,6 +522,7 @@
   function exportPqKey(format, key) {
     if (!key.extractable) throw new DOMException("key is not extractable", "InvalidAccessError");
     const name = key.algorithm.name;
+    hybridFormat(name, format);
     const isPrivate = key.type === "private";
     const onlyPublic = () => {
       if (isPrivate) throw new DOMException(`${format} export is public-only`, "InvalidAccessError");
@@ -554,7 +572,7 @@
   // The checks every encapsulate/decapsulate makes before it runs.
   function kemKey(algorithm, key, usage, type) {
     const algo = normalizeAlgorithm(algorithm);
-    if (!ML_KEM.has(algo?.name)) {
+    if (!KEMS.has(algo?.name)) {
       throw new DOMException(`${algo?.name} does not support ${usage}`, "NotSupportedError");
     }
     if (!(key instanceof CryptoKey) || key.algorithm.name !== algo.name) {
@@ -567,7 +585,8 @@
 
   async function encapsulate(algorithm, key, usage) {
     const algo = kemKey(algorithm, key, usage, "public");
-    const [ciphertext, shared] = await ops.pq_encapsulate(algo.name, key[KEY], ops.random_bytes(32));
+    const random = ops.random_bytes(HYBRID_RANDOM[algo.name] ?? 32);
+    const [ciphertext, shared] = await ops.pq_encapsulate(algo.name, key[KEY], random);
     return { ciphertext, shared };
   }
 
@@ -837,7 +856,7 @@
           publicKey: new CryptoKey("public", true, alg, usages.filter((u) => pubOps.includes(u)), publicKey),
         };
       }
-      if (ML_KEM.has(algo.name) || ML_DSA.has(algo.name)) {
+      if (isPq(algo.name)) {
         // The seed is the key: drawn from the injected entropy, like Ed25519's.
         return pqKeyPair(algo.name, ops.random_bytes(pqSeedBytes(algo.name)), extractable, usages);
       }
@@ -881,7 +900,7 @@
 
   async function importKeyInner(format, keyData, algorithm, extractable, usages) {
       const algo = normalizeAlgorithm(algorithm, "importKey");
-      if (ML_KEM.has(algo.name) || ML_DSA.has(algo.name)) {
+      if (isPq(algo.name)) {
         return importPqKey(format, keyData, algo, extractable, usages);
       }
       // "raw-secret" is the draft's name for a symmetric key's "raw".
@@ -956,7 +975,7 @@
     },
 
     async exportKey(format, key) {
-      if (ML_KEM.has(key.algorithm.name) || ML_DSA.has(key.algorithm.name)) {
+      if (isPq(key.algorithm.name)) {
         return exportPqKey(format, key);
       }
       if (format === "raw-secret" && key.type === "secret") format = "raw";
@@ -1349,7 +1368,7 @@
     PUBLIC_FROM_PRIVATE[name] = (key) => ops.ec_public_point(key.algorithm.namedCurve, key[KEY]);
   }
   for (const name of RSA_ALGS) PUBLIC_FROM_PRIVATE[name] = (key) => ops.rsa_public_spki(key[KEY]);
-  for (const name of [...ML_KEM, ...ML_DSA]) {
+  for (const name of [...KEMS, ...ML_DSA]) {
     PUBLIC_FROM_PRIVATE[name] = (key) => ops.pq_public(name, key[KEY]);
   }
 
@@ -1398,7 +1417,7 @@
   const CIPHERS = new Set([...AES_ALGS, "RSA-OAEP"]);
   const DERIVERS = new Set(["ECDH", "X25519", ...KDF_ALGS]);
   const KEY_ALGS = new Set([
-    "HMAC", ...ALL_AES, ...KDF_ALGS, ...EC_ALGS, ...OKP_ALGS, ...RSA_ALGS, ...ML_KEM, ...ML_DSA,
+    "HMAC", ...ALL_AES, ...KDF_ALGS, ...EC_ALGS, ...OKP_ALGS, ...RSA_ALGS, ...KEMS, ...ML_DSA,
   ]);
   const REGISTERED = {
     digest: DIGESTS,
@@ -1412,8 +1431,8 @@
     deriveBits: DERIVERS,
     wrapKey: new Set([AES_KW]),
     unwrapKey: new Set([AES_KW]),
-    encapsulate: ML_KEM,
-    decapsulate: ML_KEM,
+    encapsulate: KEMS,
+    decapsulate: KEMS,
     keyLength: new Set(["HMAC", ...ALL_AES]),
   };
   const OPERATIONS = new Set([

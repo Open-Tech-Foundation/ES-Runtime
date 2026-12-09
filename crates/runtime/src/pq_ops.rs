@@ -23,6 +23,7 @@ use ml_kem::{Decapsulate as _, MlKem512, MlKem768, MlKem1024};
 use crate::Result;
 use crate::blocking::blocking_op;
 use crate::crypto_ops::{arg_bytes, arg_str, data_error, not_supported, operation_error};
+use crate::hybrid_kem::{self, Hybrid};
 
 /// The longest context string ML-DSA takes (FIPS 204 §5.2).
 const MAX_CONTEXT: usize = 255;
@@ -95,19 +96,32 @@ pub(crate) fn install(
     engine: &mut dyn Engine,
     spawner: Option<Arc<dyn TaskSpawner>>,
 ) -> Result<()> {
+    // The ML-KEM ops also serve the hybrid KEMs (D280), by name: a hybrid's
+    // seed is 32 bytes and its randomness `Hybrid::random_len()`.
+    //
     // `(name, seed)` → the encoded public key.
     engine.register_op(OpDecl::sync("pq_public", |args| {
-        let alg = Alg::parse(&arg_str(&args, 0)?)?;
+        let name = arg_str(&args, 0)?;
+        if let Some(hybrid) = Hybrid::parse(&name) {
+            return Ok(Value::Bytes(hybrid_kem::public_key(
+                hybrid,
+                &arg_bytes(&args, 1)?,
+            )?));
+        }
+        let alg = Alg::parse(&name)?;
         let seed = arg_bytes(&args, 1)?;
         Ok(Value::Bytes(public_key(alg, &seed)?))
     }))?;
 
     // `(name, public key, m)` → `[ciphertext, shared key]`.
     engine.register_op(blocking_op("pq_encapsulate", &spawner, |args| {
-        let alg = Alg::parse(&arg_str(&args, 0)?)?;
+        let name = arg_str(&args, 0)?;
         let public = arg_bytes(&args, 1)?;
         let m = arg_bytes(&args, 2)?;
-        let (ciphertext, shared) = encapsulate(alg, &public, &m)?;
+        let (ciphertext, shared) = match Hybrid::parse(&name) {
+            Some(hybrid) => hybrid_kem::encapsulate(hybrid, &public, &m)?,
+            None => encapsulate(Alg::parse(&name)?, &public, &m)?,
+        };
         Ok(Value::Array(vec![
             Value::Bytes(ciphertext),
             Value::Bytes(shared),
@@ -116,10 +130,21 @@ pub(crate) fn install(
 
     // `(name, seed, ciphertext)` → the shared key.
     engine.register_op(blocking_op("pq_decapsulate", &spawner, |args| {
-        let alg = Alg::parse(&arg_str(&args, 0)?)?;
+        let name = arg_str(&args, 0)?;
         let seed = arg_bytes(&args, 1)?;
         let ciphertext = arg_bytes(&args, 2)?;
-        Ok(Value::Bytes(decapsulate(alg, &seed, &ciphertext)?))
+        if let Some(hybrid) = Hybrid::parse(&name) {
+            return Ok(Value::Bytes(hybrid_kem::decapsulate(
+                hybrid,
+                &seed,
+                &ciphertext,
+            )?));
+        }
+        Ok(Value::Bytes(decapsulate(
+            Alg::parse(&name)?,
+            &seed,
+            &ciphertext,
+        )?))
     }))?;
 
     // `(name, seed, message, context, rnd)` → the signature.
@@ -166,7 +191,12 @@ pub(crate) fn install(
     }))?;
     // `(name, public key)` → nothing, or a DataError for a malformed key.
     engine.register_op(OpDecl::sync("pq_check_public", |args| {
-        let alg = Alg::parse(&arg_str(&args, 0)?)?;
+        let name = arg_str(&args, 0)?;
+        if let Some(hybrid) = Hybrid::parse(&name) {
+            hybrid_kem::check_public(hybrid, &arg_bytes(&args, 1)?)?;
+            return Ok(Value::Undefined);
+        }
+        let alg = Alg::parse(&name)?;
         check_public(alg, &arg_bytes(&args, 1)?)?;
         Ok(Value::Undefined)
     }))?;

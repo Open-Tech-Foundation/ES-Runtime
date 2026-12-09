@@ -21,6 +21,7 @@ AES-256, SHA-384/512, and LMS/XMSS for signing software.
 | `crypto.subtle` `deriveBits` / `deriveKey` | ECDH (P-256/384/521), X25519 | RustCrypto `p256` `p384` `p521` `x25519-dalek` | No (classical) |
 | `crypto.subtle` `encrypt` / `wrapKey` | RSA-OAEP | RustCrypto `rsa` | No (classical) |
 | `crypto.subtle` `encapsulateBits` / `encapsulateKey` | ML-KEM-512, ML-KEM-768, ML-KEM-1024 | RustCrypto `ml-kem` | ML-KEM-1024 |
+| `crypto.subtle` hybrid KEMs | MLKEM768-X25519 (X-Wing), MLKEM768-P256, MLKEM1024-P384: SHAKE256 to expand the seed, SHA3-256 to combine | RustCrypto `ml-kem`, `x25519-dalek`, `p256`, `p384`, `sha3`; the combiner is ours | No (hybrids are outside CNSA 2.0) |
 
 No finite-field Diffie-Hellman and no static-RSA key exchange is offered
 anywhere.

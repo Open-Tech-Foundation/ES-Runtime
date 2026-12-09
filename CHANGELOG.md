@@ -13,6 +13,11 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Added
 
+- **Hybrid KEMs in `crypto.subtle` (D280):** `MLKEM768-X25519` (X-Wing),
+  `MLKEM768-P256` and `MLKEM1024-P384`, as the WebCrypto Modern Algorithms
+  draft and draft-irtf-cfrg-concrete-hybrid-kems-04 define them, matching Node
+  26. They pass the draft's test vectors (`tsr test:hybrid-kem-vectors`).
+
 - **`crypto.subtle.getPublicKey` and `SubtleCrypto.supports` (D279),** from the
   WICG "Modern Algorithms in WebCrypto" draft, as in Node 24.7+.
   `getPublicKey(privateKey, usages)` returns the extractable public half of an

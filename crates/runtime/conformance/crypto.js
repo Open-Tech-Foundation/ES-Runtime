@@ -616,3 +616,63 @@ test("SubtleCrypto.supports agrees with the operations it describes", async () =
     assertEquals(SubtleCrypto.supports(op, algorithm), worked, `${op} ${JSON.stringify(algorithm)}`);
   }
 });
+
+// ---- Hybrid KEMs (D280) ------------------------------------------------------
+
+test("hybrid KEMs: keys from a seed match Node's, and every format round-trips", async () => {
+  // SHA-256 of the public key Node 26 derives from the all-zero seed.
+  const expected = {
+    "MLKEM768-X25519": ["3bb0b003f553f49f38bab31546b7f4fdd323c74cbf4aaf97d9703ede4e83eff7", 1216],
+    "MLKEM768-P256": ["2627712d7aa5b010d292dfaef982ff9dd66ccdadb35804780b9d891c7fe29526", 1249],
+    "MLKEM1024-P384": ["9275d0f9dfe19bd24a15364a9e010baf1ec4b78211c03263c3d6a94025de98f8", 1665],
+  };
+  for (const [name, [digest, length]] of Object.entries(expected)) {
+    const priv = await crypto.subtle.importKey("raw-seed", new Uint8Array(32), name, true, ["decapsulateBits"]);
+    const pub = await crypto.subtle.getPublicKey(priv, ["encapsulateBits"]);
+    const raw = await crypto.subtle.exportKey("raw-public", pub);
+    assertEquals(raw.byteLength, length, name);
+    assertEquals(hex(await crypto.subtle.digest("SHA-256", raw)), digest, name);
+    const jwk = await crypto.subtle.exportKey("jwk", priv);
+    assertEquals(jwk.kty, "AKP", name);
+    assertEquals(jwk.alg, name);
+    const again = await crypto.subtle.importKey("jwk", jwk, name, true, ["decapsulateBits"]);
+    assertEquals(hex(await crypto.subtle.exportKey("raw-seed", again)), hex(new Uint8Array(32)), name);
+    const pubAgain = await crypto.subtle.importKey("raw-public", raw, name, true, ["encapsulateBits"]);
+    assertEquals(hex(await crypto.subtle.exportKey("raw-public", pubAgain)), hex(raw), name);
+  }
+});
+
+test("hybrid KEMs: encapsulate to decapsulate, bits and keys", async () => {
+  for (const name of ["MLKEM768-X25519", "MLKEM768-P256", "MLKEM1024-P384"]) {
+    const pair = await crypto.subtle.generateKey(name, true, ["encapsulateBits", "decapsulateBits", "encapsulateKey", "decapsulateKey"]);
+    const { sharedKey, ciphertext } = await crypto.subtle.encapsulateBits(name, pair.publicKey);
+    assertEquals(sharedKey.byteLength, 32, name);
+    const back = await crypto.subtle.decapsulateBits(name, pair.privateKey, ciphertext);
+    assertEquals(hex(back), hex(sharedKey), name);
+    // A different key pair recovers a different secret, not an error.
+    const other = await crypto.subtle.generateKey(name, false, ["decapsulateBits"]);
+    assert(hex(await crypto.subtle.decapsulateBits(name, other.privateKey, ciphertext)) !== hex(sharedKey), name);
+    const made = await crypto.subtle.encapsulateKey(name, pair.publicKey, "AES-GCM", true, ["encrypt"]);
+    const recovered = await crypto.subtle.decapsulateKey(name, pair.privateKey, made.ciphertext, "AES-GCM", true, ["encrypt"]);
+    assertEquals(hex(await crypto.subtle.exportKey("raw", recovered)), hex(await crypto.subtle.exportKey("raw", made.sharedKey)), name);
+  }
+});
+
+test("hybrid KEMs: what they refuse", async () => {
+  const name = "MLKEM768-P256";
+  const pair = await crypto.subtle.generateKey(name, true, ["encapsulateBits", "decapsulateBits"]);
+  await assertRejects(() => crypto.subtle.exportKey("spki", pair.publicKey), "NotSupportedError");
+  await assertRejects(() => crypto.subtle.exportKey("pkcs8", pair.privateKey), "NotSupportedError");
+  await assertRejects(() => crypto.subtle.exportKey("raw", pair.publicKey), "NotSupportedError");
+  await assertRejects(() => crypto.subtle.importKey("raw-seed", new Uint8Array(64), name, true, ["decapsulateBits"]), "DataError");
+  const raw = new Uint8Array(await crypto.subtle.exportKey("raw-public", pair.publicKey));
+  await assertRejects(() => crypto.subtle.importKey("raw-public", raw.subarray(1), name, true, ["encapsulateBits"]), "DataError");
+  raw[raw.length - 1] ^= 1; // the P-256 point leaves the curve
+  await assertRejects(() => crypto.subtle.importKey("raw-public", raw, name, true, ["encapsulateBits"]), "DataError");
+  await assertRejects(() => crypto.subtle.decapsulateBits(name, pair.privateKey, new Uint8Array(1153 - 1)), "OperationError");
+  await assertRejects(() => crypto.subtle.generateKey(name, true, ["sign"]), "SyntaxError");
+  assertEquals(SubtleCrypto.supports("encapsulateBits", name), true);
+  assertEquals(SubtleCrypto.supports("encapsulateKey", "MLKEM1024-P384", "AES-GCM"), true);
+  assertEquals(SubtleCrypto.supports("getPublicKey", "MLKEM768-X25519"), true);
+  assertEquals(SubtleCrypto.supports("sign", "MLKEM768-X25519"), false);
+});

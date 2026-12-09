@@ -14,7 +14,7 @@ a focused, gateable suite over the surface we actually ship, and it is meant to
 
 | | |
 | --- | --- |
-| Assertions passing | **440 / 440** (100%) |
+| Assertions passing | **443 / 443** (100%) |
 | Known deviations (`todo`) | **0** |
 | Files | 25 |
 | Last updated | 2026-12-09 |
@@ -38,7 +38,7 @@ every known deviation an executable, self-retiring entry rather than prose.
 | `structured-clone.js` | structuredClone §2.1 | 25 | — |
 | `events.js` | Event/EventTarget, ErrorEvent, global failure events §2.7 | 27 | — |
 | `abort.js` | AbortController/Signal §2.6 | 8 | — |
-| `crypto.js` | crypto/subtle, key wrapping, secure curves, ML-KEM/ML-DSA, `getPublicKey`, `SubtleCrypto.supports` §2.10 | 38 | — |
+| `crypto.js` | crypto/subtle, key wrapping, secure curves, ML-KEM/ML-DSA, hybrid KEMs, `getPublicKey`, `SubtleCrypto.supports` §2.10 | 41 | — |
 | `streams.js` | Readable/Writable/Transform + byte/BYOB §2.8 | 26 | — |
 | `performance.js` | performance, User Timing §2.11/§2.1 | 11 | — |
 | `exceptions.js` | DOMException / error classes §2.1 | 4 | — |

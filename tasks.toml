@@ -391,3 +391,8 @@ run = "bun scripts/site-versions.mjs"
 # Sequential by design: test:unit reads what build wrote.
 [tasks.ci]
 deps = ["lint", "typecheck", "build", "test:unit", "docs:parity-check"]
+
+# The hybrid KEMs against draft-irtf-cfrg-concrete-hybrid-kems-04's own
+# vectors (D280), fetched, not committed.
+[tasks."test:hybrid-kem-vectors"]
+run = "./scripts/fetch-hybrid-kem-vectors.sh && cargo test -p es-runtime --lib hybrid_kem -- --include-ignored"

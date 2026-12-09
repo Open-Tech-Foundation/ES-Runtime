@@ -722,7 +722,7 @@ fn conformance_suite_passes() {
     );
     // Non-regression floor; bump alongside conformance/RESULTS.md as the
     // suite grows so removed/skipped assertions are caught.
-    const BASELINE: u32 = 440;
+    const BASELINE: u32 = 443;
 
     assert!(
         pass >= BASELINE,

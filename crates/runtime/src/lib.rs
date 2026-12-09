@@ -40,6 +40,7 @@ pub mod glob;
 mod handles;
 mod hashing_ops;
 mod http_ops;
+mod hybrid_kem;
 mod image_ops;
 mod js_number;
 mod module_ops;
