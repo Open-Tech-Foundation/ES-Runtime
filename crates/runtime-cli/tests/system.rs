@@ -597,3 +597,47 @@ try {
     );
     assert!(s.contains("ERR_MAX_BUFFER true"), "{s}");
 }
+
+/// An allowed program the program could change is refused (D277, F3): with
+/// `--allow-write` reaching the program's directory, `esrun` stops before
+/// running anything, naming both flags; with writes narrowed elsewhere, the
+/// program runs.
+#[test]
+fn an_allowed_program_inside_the_write_scope_is_refused_at_startup() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let base = temp("sys_run_writable");
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("bin")).unwrap();
+    std::fs::create_dir_all(base.join("data")).unwrap();
+    let tool = base.join("bin").join("tool");
+    std::fs::write(&tool, "#!/bin/sh\necho ran\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        base.join("app.mjs"),
+        r#"import { Command } from "runtime:system";
+           const out = await new Command("./bin/tool").output();
+           console.log(new TextDecoder().decode(out.stdout).trim());"#,
+    )
+    .unwrap();
+    let run = |write: &str| {
+        Command::new(common::esrun_bin())
+            .current_dir(&base)
+            .args(["--allow-run=./bin/tool", write, "app.mjs"])
+            .output()
+            .unwrap()
+    };
+
+    let refused = run("--allow-write");
+    assert!(!refused.status.success(), "stdout: {}", stdout(&refused));
+    let message = stderr(&refused);
+    assert!(
+        message.contains("--allow-run admits") && message.contains("--allow-write reaches"),
+        "{message}"
+    );
+    assert!(!stdout(&refused).contains("ran"), "nothing runs");
+
+    let narrowed = run("--allow-write=./data");
+    assert!(narrowed.status.success(), "stderr: {}", stderr(&narrowed));
+    assert_eq!(stdout(&narrowed).trim(), "ran");
+}

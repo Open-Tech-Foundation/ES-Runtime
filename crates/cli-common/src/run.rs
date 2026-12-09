@@ -1085,10 +1085,29 @@ async fn execute(bin: &'static str, config: Config) -> Result<(), RunError> {
     let web_socket = web_socket
         .with_trust(trust.clone())
         .with_proxy(proxies.clone());
-    let commands = match config.scopes.get(&Capability::Run) {
+    let mut commands = match config.scopes.get(&Capability::Run) {
         Some(programs) => SystemCommands::new().with_allowlist(programs.clone()),
         None => SystemCommands::new(),
     };
+    // An allowed program the program could rewrite, or re-link, between the
+    // check and the exec is not a boundary (D277): refused here, by name,
+    // rather than at its first spawn. Not under esdev's whole-filesystem
+    // default (D233): a program that may write anywhere the user can is not
+    // kept from its own tools by this, and every program would be refused.
+    let writes_everywhere =
+        config.paths_everywhere && !config.scopes.contains_key(&Capability::FileWrite);
+    if config.capabilities.contains(Capability::FileWrite) && !writes_everywhere {
+        commands = commands.with_guest_writable(jail.clone());
+        if let Some((program, place)) = commands.writable_programs().into_iter().next() {
+            return Err(RunError::from(format!(
+                "--allow-run admits {}, but --allow-write reaches {} — a program this one can \
+                 change is not one it should be allowed to run; keep allowed programs out of \
+                 writable directories",
+                program.display(),
+                place.display()
+            )));
+        }
+    }
     let console: Arc<dyn es_runtime_providers::Console> = config
         .console
         .clone()

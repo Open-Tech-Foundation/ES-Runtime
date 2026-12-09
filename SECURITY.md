@@ -122,7 +122,8 @@ esrun --allow-imports --allow-env=PORT,DATABASE_URL \
   separate capabilities.
 - `--allow-env=<names>` narrows the environment to those variables — every other
   one is *absent*, so a guest can neither read it nor learn its name.
-- `--allow-run=<programs>` refuses to spawn anything else.
+- `--allow-run=<programs>` refuses to spawn anything else, and refuses to start
+  at all if `--allow-write` reaches an allowed program or its directory (D277).
 - `--allow-read=<paths>` / `--allow-write=<paths>` refuse every other path.
   Entries are resolved against the working directory and cover their subtree
   (an entry naming a file covers that file alone),

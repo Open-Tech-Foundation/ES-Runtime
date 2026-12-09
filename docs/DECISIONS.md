@@ -5514,3 +5514,15 @@ The site's WASI reference keeps its promises — preopens isolated from each oth
 **Rejected:**
 - **Joining the open transaction:** the inner call's "rolls back when it throws" would then depend on whether the outer one catches; a caller reading the inner call alone could not tell what it does.
 - **Savepoints,** as `runtime:db` nests: without an async context the runtime cannot tell a nested call from two started together in the same call, and two interleaved savepoints are not a nesting.
+
+### D277 — An allowed program must be out of the write scope · *Accepted (2026-12-09)* · *extends D37*
+
+**Context:** review F3 (0.50.0). `--allow-run` resolves a program, checks the real file and the name it is invoked by against the allowlist, then executes it by path: two lookups. A link or file swapped between them runs something else. The code said so, and that an allowlist entry should not name a directory the guest can write — but nothing enforced it, and the guest's only way to write is its own write scope.
+
+**Decision (maintainer, 2026-12-09):**
+- With `FileWrite` granted, an allowed program is refused if the write scope admits its real file, the directory that holds it, or the directory that holds the name it is invoked by (a link there could be re-pointed). Checked at startup — `esrun` exits naming the program and where `--allow-write` reaches — and again at every spawn, for a link created later.
+- Not under esdev's development default, where an unscoped write grant is the whole filesystem (D233): every program would be refused, and a program that may write anywhere the user can is not kept from its tools by this.
+
+**Rejected:**
+- **Executing through the descriptor that was checked** (`fexecve`, or `/proc/self/fd/N`): Linux only (macOS has none); a `#!` script then receives `/dev/fd/N` as `$0`, and with close-on-exec cannot open it at all; and it guards against writers outside the sandbox, whom no permission here describes either.
+- **Documenting it only:** the boundary would then rest on every operator reading a footnote.

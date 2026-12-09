@@ -103,6 +103,15 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **An allowed program must be out of `--allow-write`'s reach (D277, F3).**
+  `--allow-run` checks a program and then executes it by path, so a program
+  able to rewrite or re-link an allowed tool between the two could run
+  anything. `esrun` now exits at startup when the write scope reaches an
+  allowed program, its directory or the directory of the name it is run by,
+  and each spawn checks again. **Breaking** for a project that keeps an
+  allowed script inside its own writable tree: narrow `--allow-write`, or move
+  the script.
+
 - **PostgreSQL and MySQL require TLS by default (D274, F24).** The default
   `sslmode` was `prefer`, which went on in plaintext, password included, when
   a server, or anyone between, declined TLS, even with `sslRootCert` set. The

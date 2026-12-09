@@ -71,6 +71,9 @@ struct Inner {
     allow: Option<HashSet<Program>>,
     /// Cap on children alive at once. `None` ⇒ unlimited.
     max_children: Option<usize>,
+    /// The filesystem the guest may write, when it may write at all: an
+    /// allowed program it could change is refused (D277).
+    writable: Option<Arc<crate::Jail>>,
 }
 
 /// A [`CommandProvider`] over real OS processes (tokio). Cloning is cheap and
@@ -90,7 +93,7 @@ impl Default for SystemCommands {
 impl SystemCommands {
     /// A provider that will start any program the host user can.
     pub fn new() -> Self {
-        SystemCommands::build(None, None)
+        SystemCommands::build(None, None, None)
     }
 
     /// Restricts spawning to `programs` — the policy seam for an embedder that
@@ -112,25 +115,73 @@ impl SystemCommands {
             .into_iter()
             .filter_map(|program| real_program(&program.into()))
             .collect();
-        SystemCommands::build(Some(allow), self.inner.max_children)
+        SystemCommands::build(
+            Some(allow),
+            self.inner.max_children,
+            self.inner.writable.clone(),
+        )
+    }
+
+    /// Tells the provider what the guest can write (D277): `jail`'s write
+    /// scope, for a guest that holds `FileWrite`. An allowed program the guest
+    /// could change — the file, the directory it is in, or the directory of the
+    /// name it is invoked by — is refused, at [`writable_programs`] and at
+    /// every spawn. Checking a program and then executing it are two lookups;
+    /// this keeps the guest from being the one who changes it between them.
+    ///
+    /// [`writable_programs`]: Self::writable_programs
+    #[must_use]
+    pub fn with_guest_writable(self, jail: Arc<crate::Jail>) -> Self {
+        SystemCommands::build(
+            self.inner.allow.clone(),
+            self.inner.max_children,
+            Some(jail),
+        )
+    }
+
+    /// The allowed programs the guest could change, as `(entry, why)` — for a
+    /// host to refuse at startup rather than at the first spawn. Empty without
+    /// an allowlist or without [`with_guest_writable`](Self::with_guest_writable).
+    pub fn writable_programs(&self) -> Vec<(PathBuf, PathBuf)> {
+        let (Some(allow), Some(jail)) = (&self.inner.allow, &self.inner.writable) else {
+            return Vec::new();
+        };
+        let mut found: Vec<(PathBuf, PathBuf)> = allow
+            .iter()
+            .filter_map(|program| {
+                guest_can_change(jail, &program.real, &program.real)
+                    .map(|why| (program.real.clone(), why))
+            })
+            .collect();
+        found.sort();
+        found
     }
 
     /// Caps how many children may be alive at once — a spawn past the cap
     /// fails rather than fork-bombing the host.
     #[must_use]
     pub fn with_max_children(self, max: usize) -> Self {
-        SystemCommands::build(self.inner.allow.clone(), Some(max))
+        SystemCommands::build(
+            self.inner.allow.clone(),
+            Some(max),
+            self.inner.writable.clone(),
+        )
     }
 
     /// The builders each produce a fresh registry, so they are only meaningful
     /// before anything has been spawned — which is where policy belongs.
-    fn build(allow: Option<HashSet<Program>>, max_children: Option<usize>) -> Self {
+    fn build(
+        allow: Option<HashSet<Program>>,
+        max_children: Option<usize>,
+        writable: Option<Arc<crate::Jail>>,
+    ) -> Self {
         SystemCommands {
             inner: Arc::new(Inner {
                 children: Arc::new(Mutex::new(HashMap::new())),
                 next_id: AtomicU64::new(0),
                 allow,
                 max_children,
+                writable,
             }),
         }
     }
@@ -284,6 +335,19 @@ impl Program {
         let name = std::ffi::OsString::from(name.to_string_lossy().to_lowercase());
         Some(Program { real, name })
     }
+}
+
+/// The first of the places a guest would write to change the program that
+/// runs, if `jail`'s write scope admits it: the real file, the directory that
+/// holds it, and the directory that holds `invoked` — the name the program is
+/// executed by, which may be a link (D277).
+fn guest_can_change(jail: &crate::Jail, invoked: &Path, real: &Path) -> Option<PathBuf> {
+    let access = crate::path_allowlist::Access::Write;
+    [Some(real), real.parent(), invoked.parent()]
+        .into_iter()
+        .flatten()
+        .find(|place| jail.admit(place, access).is_ok())
+        .map(Path::to_path_buf)
 }
 
 /// `program`, resolved the way a spawn resolves one, for comparing a policy
@@ -516,13 +580,26 @@ impl CommandProvider for SystemCommands {
                 // The spawn below still names `resolved`, not the real path:
                 // a `#!` script receives the exec path as `$0`, and one
                 // installed under a linked name dispatches on it. What that
-                // leaves is a link swapped between this line and the exec by
-                // another thread — in a directory the guest can write, which
-                // an allowlist entry should not name.
-                if !Program::of(&resolved).is_some_and(|program| allow.contains(&program)) {
+                // leaves is a link or file swapped between this line and the
+                // exec.
+                let Some(program) = Program::of(&resolved).filter(|p| allow.contains(p)) else {
                     return Err(coded(
                         ErrorCode::PermissionDenied,
                         &format!("{} is not an allowed program", spec.program),
+                    ));
+                };
+                // That swap needs a write to one of these places; the guest
+                // may make none of them (D277).
+                if let Some(jail) = &this.inner.writable
+                    && guest_can_change(jail, &resolved, &program.real).is_some()
+                {
+                    return Err(coded(
+                        ErrorCode::PermissionDenied,
+                        &format!(
+                            "{} is where this program may write (--allow-write), so it cannot \
+                             be an allowed program: keep allowed programs out of writable directories",
+                            spec.program
+                        ),
                     ));
                 }
             }
@@ -865,6 +942,67 @@ mod tests {
         assert_eq!(err.code(), Some(ErrorCode::PermissionDenied));
         // The absolute path to an allowed program is still that program.
         assert!(commands.spawn(spec("/bin/echo", &["fine"])).await.is_ok());
+    }
+
+    /// An allowed program the guest could change — the file, its directory, or
+    /// the directory of a link it is invoked through — is refused, at startup
+    /// and at the spawn (D277). Outside the write scope, it runs.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_allowed_program_the_guest_can_write_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::Arc;
+
+        let project = tempfile::tempdir().unwrap();
+        let root = crate::path::canonicalize(project.path()).unwrap();
+        let bin = root.join("bin");
+        let data = root.join("data");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        let tool = bin.join("tool");
+        std::fs::write(&tool, "#!/bin/sh\necho ran\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let echo = crate::path::canonicalize(Path::new("/bin/echo")).unwrap();
+        let linked = data.join("echo");
+        std::os::unix::fs::symlink(&echo, &linked).unwrap();
+
+        // The whole project writable: the tool and the link are both reachable.
+        let everything = Arc::new(crate::Jail::new(&root, &root));
+        let commands = SystemCommands::new()
+            .with_allowlist([tool.to_string_lossy().into_owned(), "echo".into()])
+            .with_guest_writable(everything.clone());
+        assert_eq!(
+            commands.writable_programs().len(),
+            1,
+            "the tool, not /bin/echo"
+        );
+        let err = commands
+            .spawn(spec(tool.to_str().unwrap(), &[]))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Some(ErrorCode::PermissionDenied));
+        assert!(err.to_string().contains("--allow-write"), "{err}");
+        // /bin/echo itself runs, but not through a link the guest could re-point.
+        assert!(commands.spawn(spec("echo", &["fine"])).await.is_ok());
+        let err = commands
+            .spawn(spec(linked.to_str().unwrap(), &[]))
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Some(ErrorCode::PermissionDenied));
+
+        // Writes narrowed to ./data: the tool is out of reach and runs.
+        let narrowed = Arc::new(crate::Jail::new(&root, &root).with_write_allowlist(
+            crate::PathAllowlist::parse([data.to_string_lossy()], &root).unwrap(),
+        ));
+        let commands = SystemCommands::new()
+            .with_allowlist([tool.to_string_lossy().into_owned()])
+            .with_guest_writable(narrowed);
+        assert!(commands.writable_programs().is_empty());
+        let (id, _) = commands
+            .spawn(spec(tool.to_str().unwrap(), &[]))
+            .await
+            .unwrap();
+        assert_eq!(collect(&commands, id, ChildStream::Stdout).await, "ran\n");
     }
 
     #[cfg(unix)]
