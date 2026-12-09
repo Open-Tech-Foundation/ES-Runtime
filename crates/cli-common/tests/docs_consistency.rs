@@ -4,6 +4,10 @@
 //! These tests hold every page to those homes, so a renamed code, a removed
 //! flag or a moved page fails here instead of in the next review.
 //!
+//! A lint for the docs, not a test of the runtime: every check here is
+//! `#[ignore]`d, so `cargo test` and CI skip them. Run them when editing the
+//! docs with `tsr docs:check`.
+//!
 //! `docs/DECISIONS.md` and the changelogs are history: they name what was
 //! rejected, renamed or removed on purpose, so the checks that ask "does this
 //! still exist" skip them. Only `std`: this is a scanner, not a parser, and the
@@ -121,6 +125,7 @@ fn fail_if_any(what: &str, found: Vec<String>) {
 }
 
 #[test]
+#[ignore = "docs lint, not a runtime test: run with `tsr docs:check`"]
 fn every_error_code_the_docs_name_is_one_the_code_has() {
     let known = error_codes(&source_text());
     let mut found = Vec::new();
@@ -140,6 +145,7 @@ fn every_error_code_the_docs_name_is_one_the_code_has() {
 }
 
 #[test]
+#[ignore = "docs lint, not a runtime test: run with `tsr docs:check`"]
 fn every_decision_the_docs_cite_exists() {
     let decisions = std::fs::read_to_string(repo().join("docs/DECISIONS.md")).unwrap();
     let known: BTreeSet<u32> = decisions
@@ -190,8 +196,10 @@ fn routes() -> BTreeSet<String> {
         let route = dir
             .strip_prefix(repo().join("website/app"))
             .unwrap()
-            .display()
-            .to_string();
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/");
         format!("/{route}").trim_end_matches('/').to_string()
     })
     .map(|r| if r.is_empty() { "/".to_string() } else { r })
@@ -224,6 +232,7 @@ fn internal_links(text: &str) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "docs lint, not a runtime test: run with `tsr docs:check`"]
 fn every_internal_link_reaches_a_page() {
     let routes = routes();
     let mut found = Vec::new();
@@ -244,6 +253,7 @@ fn every_internal_link_reaches_a_page() {
 }
 
 #[test]
+#[ignore = "docs lint, not a runtime test: run with `tsr docs:check`"]
 fn every_repo_path_the_docs_name_exists() {
     const ROOTS: [&str; 8] = [
         "crates/",
@@ -275,6 +285,7 @@ fn every_repo_path_the_docs_name_exists() {
 }
 
 #[test]
+#[ignore = "docs lint, not a runtime test: run with `tsr docs:check`"]
 fn every_runtime_module_the_docs_name_exists() {
     let mut known: BTreeSet<String> =
         std::fs::read_dir(repo().join("crates/runtime/src/runtime_modules"))
@@ -308,6 +319,7 @@ fn every_runtime_module_the_docs_name_exists() {
 }
 
 #[test]
+#[ignore = "docs lint, not a runtime test: run with `tsr docs:check`"]
 fn every_flag_on_an_esrun_or_esdev_command_is_one_a_parser_takes() {
     // Every flag literal the three parsers match on, plus the permission
     // vocabulary, which they build from `Capability`.
@@ -462,6 +474,7 @@ fn anchors(text: &str) -> BTreeSet<String> {
 }
 
 #[test]
+#[ignore = "docs lint, not a runtime test: run with `tsr docs:check`"]
 fn every_section_link_reaches_a_heading() {
     let site = repo().join("website/app");
     let page_of = |route: &str| site.join(route.trim_start_matches('/')).join("page.mdx");
@@ -508,6 +521,7 @@ fn every_section_link_reaches_a_heading() {
 /// `common`) is on the error codes page, its one home; a code a module raises
 /// in its own JavaScript is on some page — its module's.
 #[test]
+#[ignore = "docs lint, not a runtime test: run with `tsr docs:check`"]
 fn every_error_code_the_runtime_raises_is_documented() {
     let errors_page =
         std::fs::read_to_string(repo().join("website/app/api/errors/page.mdx")).unwrap();

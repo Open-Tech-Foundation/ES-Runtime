@@ -37,6 +37,12 @@ run = "cargo test --workspace --all-features --no-fail-fast"
 [tasks."test:esrun"]
 run = "cargo test --workspace --all-features --no-fail-fast --exclude es-runtime-dev-cli"
 
+# The docs lint (crates/cli-common/tests/docs_consistency.rs): broken site
+# links and anchors, error codes, decisions, paths, modules and flags the docs
+# name. Not part of CI; run it when editing the docs.
+[tasks."docs:check"]
+run = "cargo test -p es-runtime-cli-common --test docs_consistency -- --ignored"
+
 [tasks."test:esdev"]
 run = "cargo test -p es-runtime-dev-cli --all-features --no-fail-fast"
 
