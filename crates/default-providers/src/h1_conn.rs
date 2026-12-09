@@ -767,6 +767,13 @@ fn websocket_accept(
     };
     // A request that is not a well-formed upgrade (§4.2.1) is served as the
     // ordinary request it also is; the guest's `upgrade()` then refuses it.
-    let key = es_runtime_http::ws::check_upgrade(method.as_bytes(), field).ok()?;
+    let repeated = |name: &[u8]| {
+        fields
+            .iter()
+            .filter(|f| f.name.of(buf).eq_ignore_ascii_case(name))
+            .nth(1)
+            .is_some()
+    };
+    let key = es_runtime_http::ws::check_upgrade(method.as_bytes(), field, repeated).ok()?;
     Some(crate::ws_conn::accept_key(key))
 }

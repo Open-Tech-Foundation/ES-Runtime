@@ -505,7 +505,14 @@ where
             .find(|f| f.name.of(&buf).eq_ignore_ascii_case(name))
             .map(|f| f.value.of(&buf))
     };
-    let key = match check_upgrade(head.method.of(&buf), field) {
+    let repeated = |name: &[u8]| {
+        fields
+            .iter()
+            .filter(|f| f.name.of(&buf).eq_ignore_ascii_case(name))
+            .nth(1)
+            .is_some()
+    };
+    let key = match check_upgrade(head.method.of(&buf), field, repeated) {
         Ok(key) => key,
         Err(UpgradeRefusal::Version) => {
             let _ = io
@@ -712,8 +719,15 @@ mod tests {
 
     #[tokio::test]
     async fn the_standalone_handshake_refuses_what_is_not_a_websocket_request() {
-        let cases: [(&[u8], &str); 3] = [
+        let cases: [(&[u8], &str); 4] = [
             (b"GET / HTTP/1.1\r\nhost: x\r\n\r\n", "HTTP/1.1 400 "),
+            // Two keys: one handshake, two answers to choose from.
+            (
+                b"GET / HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: upgrade\r\n\
+                  sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                  Sec-WebSocket-Key: AQIDBAUGBwgJCgsMDQ4PEA==\r\nsec-websocket-version: 13\r\n\r\n",
+                "HTTP/1.1 400 ",
+            ),
             (
                 b"GET / HTTP/1.1\r\nhost: x\r\nupgrade: websocket\r\nconnection: upgrade\r\n\
                   sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 8\r\n\r\n",

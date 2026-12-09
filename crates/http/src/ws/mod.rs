@@ -443,17 +443,21 @@ pub enum UpgradeRefusal {
     /// `Connection: upgrade`, or not a `GET`. An HTTP server serves it as an
     /// ordinary request.
     NotWebSocket,
-    /// A WebSocket request that is malformed: a missing or malformed
-    /// `Sec-WebSocket-Key` (base64 of 16 bytes). Answered `400`.
+    /// A WebSocket request that is malformed: a missing, repeated or
+    /// malformed `Sec-WebSocket-Key` (base64 of 16 bytes). Answered `400`.
     BadKey,
     /// A `Sec-WebSocket-Version` other than 13. Answered `426` with
     /// `Sec-WebSocket-Version: 13` (§4.4).
     Version,
 }
 
-/// Checks an opening handshake request (§4.2.1) given its method and a
-/// lookup of its header fields (case-insensitive names, first value), and
-/// returns its `Sec-WebSocket-Key`.
+/// Checks an opening handshake request (§4.2.1) given its method, a lookup of
+/// its header fields (case-insensitive names, first value) and whether a field
+/// appears more than once, and returns its `Sec-WebSocket-Key`.
+///
+/// A repeated key is malformed: §4.2.1 asks for one, and a server answering
+/// the first while a proxy in front read the last would disagree about which
+/// handshake was accepted.
 ///
 /// # Errors
 ///
@@ -461,6 +465,7 @@ pub enum UpgradeRefusal {
 pub fn check_upgrade<'a>(
     method: &[u8],
     field: impl Fn(&[u8]) -> Option<&'a [u8]>,
+    repeated: impl Fn(&[u8]) -> bool,
 ) -> Result<&'a [u8], UpgradeRefusal> {
     let has_token = |name: &[u8], token: &[u8]| {
         field(name).is_some_and(|v| {
@@ -476,6 +481,9 @@ pub fn check_upgrade<'a>(
     }
     if field(b"sec-websocket-version").map(crate::fields::trim_ows) != Some(b"13") {
         return Err(UpgradeRefusal::Version);
+    }
+    if repeated(b"sec-websocket-key") {
+        return Err(UpgradeRefusal::BadKey);
     }
     let key = field(b"sec-websocket-key")
         .map(crate::fields::trim_ows)

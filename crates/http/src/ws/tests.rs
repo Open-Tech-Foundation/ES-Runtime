@@ -300,11 +300,11 @@ fn the_opening_handshake_is_checked_as_rfc_6455_4_2_1_says() {
     };
     let fields: &'static [(&[u8], &[u8])] = Box::leak(ok.to_vec().into_boxed_slice());
     assert_eq!(
-        check_upgrade(b"GET", lookup(fields)),
+        check_upgrade(b"GET", lookup(fields), |_| false),
         Ok(&b"dGhlIHNhbXBsZSBub25jZQ=="[..])
     );
     assert_eq!(
-        check_upgrade(b"POST", lookup(fields)),
+        check_upgrade(b"POST", lookup(fields), |_| false),
         Err(UpgradeRefusal::NotWebSocket)
     );
     let with =
@@ -317,20 +317,29 @@ fn the_opening_handshake_is_checked_as_rfc_6455_4_2_1_says() {
             Box::leak(v.into_boxed_slice())
         };
     assert_eq!(
-        check_upgrade(b"GET", lookup(with(b"upgrade", b"h2c"))),
+        check_upgrade(b"GET", lookup(with(b"upgrade", b"h2c")), |_| false),
         Err(UpgradeRefusal::NotWebSocket)
     );
     assert_eq!(
-        check_upgrade(b"GET", lookup(with(b"connection", b"close"))),
+        check_upgrade(b"GET", lookup(with(b"connection", b"close")), |_| false),
         Err(UpgradeRefusal::NotWebSocket)
     );
     assert_eq!(
-        check_upgrade(b"GET", lookup(with(b"sec-websocket-version", b"8"))),
+        check_upgrade(b"GET", lookup(with(b"sec-websocket-version", b"8")), |_| {
+            false
+        }),
         Err(UpgradeRefusal::Version)
     );
     assert_eq!(
-        check_upgrade(b"GET", lookup(with(b"sec-websocket-version", b""))),
+        check_upgrade(b"GET", lookup(with(b"sec-websocket-version", b"")), |_| {
+            false
+        }),
         Err(UpgradeRefusal::Version)
+    );
+    // Two keys, even two good ones, are one handshake too many.
+    assert_eq!(
+        check_upgrade(b"GET", lookup(fields), |name| name == b"sec-websocket-key"),
+        Err(UpgradeRefusal::BadKey)
     );
     for key in [
         &b""[..],
@@ -344,7 +353,7 @@ fn the_opening_handshake_is_checked_as_rfc_6455_4_2_1_says() {
             Box::leak(key.to_vec().into_boxed_slice()),
         );
         assert_eq!(
-            check_upgrade(b"GET", lookup(fields)),
+            check_upgrade(b"GET", lookup(fields), |_| false),
             Err(UpgradeRefusal::BadKey),
             "{:?}",
             String::from_utf8_lossy(key)

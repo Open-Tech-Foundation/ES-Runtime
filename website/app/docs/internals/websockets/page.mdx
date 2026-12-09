@@ -254,7 +254,7 @@ problem from the other end.
 `serve()` binds a listener of its own and answers the handshake itself, on the
 HTTP/1.1 parser the HTTP server uses: a request that is not a well-formed
 upgrade (RFC 6455 §4.2.1: `GET`, `Upgrade: websocket`, `Connection: upgrade`,
-`Sec-WebSocket-Version: 13`, a key that is base64 of 16 bytes) is answered
+`Sec-WebSocket-Version: 13`, one key that is base64 of 16 bytes) is answered
 `400`, or `426` for another version.
 The other way is an **upgrade** off the HTTP server (D55), which is how every
 peer runtime does it and the only way to get `wss:` today: TLS terminates on the

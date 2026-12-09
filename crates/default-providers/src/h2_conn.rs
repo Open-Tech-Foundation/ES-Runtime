@@ -431,6 +431,14 @@ impl Driver {
             self.refuse(stream, b"204", end_stream);
             return;
         }
+        // An HTTP server serves `http` and `https` URLs. Any other `:scheme`
+        // also escapes the origin-form check on `:path`, which only those two
+        // get (RFC 9113 §8.3.1). `https` over cleartext stays: it is what a
+        // TLS-terminating proxy speaking h2c to its backend sends.
+        if !matches!(pseudo.scheme.as_deref(), Some(b"http" | b"https")) {
+            self.refuse(stream, b"400", end_stream);
+            return;
+        }
         let host = fields
             .iter()
             .find(|(n, _)| n == b"host")
@@ -1034,6 +1042,49 @@ mod driver_tests {
 
         let mut fields = get(b"/y");
         fields.push((b"host", b"EXAMPLE.test"));
+        peer.client.open_stream(fields, true).unwrap();
+        peer.exchange().await;
+        let (request, _answer, _delivered, _upgrade) = rx.recv().await.unwrap();
+        assert_eq!(request.url, "http://example.test/y");
+    }
+
+    /// A `:scheme` an HTTP server does not serve is refused before the guest
+    /// sees it; `https` on a cleartext listener — a TLS-terminating proxy's
+    /// h2c — reaches it (review 3, hardening).
+    #[tokio::test]
+    async fn only_an_http_or_https_scheme_is_served() {
+        let (mut peer, mut rx, _drain) = start(Config::default(), Config::default());
+        let fields: Vec<(&[u8], &[u8])> = get(b"/x")
+            .into_iter()
+            .map(|(n, v)| {
+                if n == b":scheme" {
+                    (n, &b"ftp"[..])
+                } else {
+                    (n, v)
+                }
+            })
+            .collect();
+        let stream = peer.client.open_stream(fields, true).unwrap();
+        let events = peer.exchange().await;
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::Headers { stream: s, pseudo, .. }
+            if *s == stream && pseudo.status == Some(400))),
+            "{events:?}"
+        );
+        assert!(rx.try_recv().is_err(), "the guest saw the request");
+
+        let fields: Vec<(&[u8], &[u8])> = get(b"/y")
+            .into_iter()
+            .map(|(n, v)| {
+                if n == b":scheme" {
+                    (n, &b"https"[..])
+                } else {
+                    (n, v)
+                }
+            })
+            .collect();
         peer.client.open_stream(fields, true).unwrap();
         peer.exchange().await;
         let (request, _answer, _delivered, _upgrade) = rx.recv().await.unwrap();

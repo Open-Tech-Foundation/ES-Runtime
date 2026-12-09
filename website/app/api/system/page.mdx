@@ -54,7 +54,7 @@ argument list is never silently dropped.
 | `signal` | `AbortSignal` | — | Aborting stops the child (`killSignal`, then `SIGKILL` 2 s later if it is still running); `output()` rejects with the reason. |
 | `timeout` | `number` (ms) | — | Stop the child this long after each spawn, as an abort does; `output()` rejects with a `TimeoutError`. At most `2147483647`; leave it out for none. A child that exits first leaves no timer running. |
 | `killSignal` | `SignalName` | `"SIGTERM"` | Signal used by `kill()`, a timeout, an abort or `maxBuffer`. Unless it is `"SIGKILL"`, a child still running 2 s after a timeout, an abort or `maxBuffer` sent it is sent `SIGKILL`. |
-| `maxBuffer` | `number` (bytes) | `16777216` | `output()` only: past this the child is stopped and the call throws `ERR_MAX_BUFFER`. A positive integer. |
+| `maxBuffer` | `number` (bytes) | `16777216` | `output()` only: past this on stdout or on stderr — each stream has its own — the child is stopped and the call throws `ERR_MAX_BUFFER`. A positive integer. |
 
 | Method | Type | Description |
 | --- | --- | --- |

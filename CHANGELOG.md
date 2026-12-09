@@ -103,6 +103,12 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **Protocol hardening (review 3).** A WebSocket handshake with two
+  `Sec-WebSocket-Key` fields is `400`, so a proxy and the server cannot answer
+  different keys. An HTTP/2 request whose `:scheme` is neither `http` nor
+  `https` is `400`; `https` on a cleartext listener, what a TLS-terminating
+  proxy speaking h2c sends, is still served.
+
 - **An allowed program must be out of `--allow-write`'s reach (D277, F3).**
   `--allow-run` checks a program and then executes it by path, so a program
   able to rewrite or re-link an allowed tool between the two could run

@@ -79,9 +79,9 @@ declare module "runtime:system" {
      */
     killSignal?: SignalName;
     /**
-     * `output()` only: past this many bytes the child is stopped and the call
-     * throws with `code === "ERR_MAX_BUFFER"`. A positive integer; defaults to
-     * 16 MiB.
+     * `output()` only: past this many bytes on stdout or on stderr (each has
+     * its own) the child is stopped and the call throws with
+     * `code === "ERR_MAX_BUFFER"`. A positive integer; defaults to 16 MiB.
      */
     maxBuffer?: number;
   }
