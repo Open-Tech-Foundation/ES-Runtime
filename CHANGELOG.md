@@ -11,6 +11,8 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-09
+
 ### Added
 
 - **TLS details on spans (D281):** request, `fetch`, `runtime:net` TLS and

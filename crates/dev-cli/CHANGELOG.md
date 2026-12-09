@@ -26,6 +26,8 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-09
+
 ### Added
 
 - **`test.domSetup` (D267).** Setup modules imported after `test.setup`, only

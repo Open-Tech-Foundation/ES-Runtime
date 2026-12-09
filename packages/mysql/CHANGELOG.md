@@ -11,6 +11,8 @@ pace of the MySQL protocol rather than the runtime's. See the root
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
 ### Changed
 
 - **TLS is required by default (esrun D274).** The README now documents
