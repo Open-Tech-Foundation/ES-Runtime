@@ -18,14 +18,20 @@ Dev tooling lives in [`esdev`](/esdev), never in production.
 **Runtimes measured** — unless a section names its own versions, as the later
 ones do, each was checked against:
 
-- esrun 0.49.0
+- esrun 0.51.0
 - Node.js 26.13.0 (LTS)
 - Bun 1.4.5
 - Deno 2.9.7
-- esdev 0.29.0 (development binary)
+- esdev 0.32.0 (development binary)
+
+All on Linux x86-64, 2026-12-10.
 
 Rows marked **probed** are produced by `bench/compare/features.sh`, which calls
-each API on each runtime (2026-11-25); the rest cite the runtime's own docs.
+each API on each runtime; the rest are read from each runtime's own
+documentation. A probed row shows what the API did when called: a runtime that
+has the feature only through a separate package, such as Deno's `@std/http`
+cookies, is marked <Partial /> and the note under the table says so. The images
+and Redis tables each come from their own script, named in their sections.
 
 **Legend**
 
@@ -258,8 +264,8 @@ Deno's `createImageBitmap`, and [sharp](https://sharp.pixelplumbing.com) for
 Node, which has none. Every cell was produced by **running** the operation,
 not by reading docs.
 
-`bench/images/features/features.py`, Linux x86-64: esrun 0.49.0, sharp 0.35.5
-on Node 26.13.0, Bun 1.4.5, Deno 2.9.7 (2026-11-25). Bun's AVIF/TIFF follow
+`bench/images/features/features.py`, Linux x86-64: esrun 0.51.0, sharp 0.35.5
+on Node 26.13.0, Bun 1.4.5, Deno 2.9.7 (2026-12-10). Bun's AVIF/TIFF follow
 the OS codecs, so macOS/Windows differ.
 
 ### Decoding
@@ -272,7 +278,7 @@ the OS codecs, so macOS/Windows differ.
 | Decode AVIF | <Yes /> | <Yes /> | <No /> | <No /> |
 | Decode GIF | <Yes /> | <Yes /> | <Yes /> | <Yes /> |
 | Decode TIFF | <Yes /> | <Yes /> | <No /> | <No /> |
-| Decode HEIC | <No /> | <No /> | <Partial /> | <No /> |
+| Decode HEIC | <No /> | <No /> | <No /> | <No /> |
 | Decode JPEG XL | <Yes /> | <No /> | <No /> | <No /> |
 | Decode progressive JPEG | <Yes /> | <Yes /> | <Yes /> | <Yes /> |
 
@@ -286,7 +292,7 @@ the OS codecs, so macOS/Windows differ.
 | Encode AVIF | <Yes /> | <Yes /> | <No /> | <No /> |
 | Encode GIF | <Yes /> | <Yes /> | <No /> | <No /> |
 | Encode TIFF | <Yes /> | <Yes /> | <No /> | <No /> |
-| Encode HEIC | <No /> | <No /> | <Partial /> | <No /> |
+| Encode HEIC | <No /> | <No /> | <No /> | <No /> |
 | Encode JPEG XL | <Yes /> | <No /> | <No /> | <No /> |
 
 ### Transforms
@@ -325,7 +331,7 @@ the OS codecs, so macOS/Windows differ.
 | Event loop runs while decoding | <Yes /> | <Yes /> | <Yes /> | <No /> |
 
 - **Formats:** the six everywhere on esrun/sharp; JPEG XL in and out on esrun only (sharp's prebuilt libvips has no libjxl); Bun follows the OS; Deno writes PNG/JPEG only (WebP/AVIF/JXL requests return PNG per spec).
-- **HEIC:** esrun `ERR_IMAGE_FORMAT_UNSUPPORTED` — convert to AVIF/JPEG; Bun <Partial />, `img.heic({ quality: 80 })` on macOS/Windows; sharp here lacks the HEVC plugin; Deno none.
+- **HEIC:** esrun `ERR_IMAGE_FORMAT_UNSUPPORTED` — convert to AVIF/JPEG; Bun fails on Linux, and its docs say `img.heic({ quality: 80 })` works through the OS codecs on macOS and Windows, which were not run; sharp here lacks the HEVC plugin; Deno none.
 - **Operations:** sharp's compositing with its blend modes, `extend`/`trim`, `convolve`, any-angle `rotate` and `affine`, animated GIF/WebP/JPEG XL in and out, raw pixels in and out, blank canvases, `stats()`, encoder options and metadata keeping — no text overlay. For that, use sharp.
 - **Safety:** 400 MP bomb refused at header by all but Deno; sharp skips EXIF unless asked and its errors carry no code; Deno decode blocks the loop.
 - **Speed:** [Benchmarks](/docs/benchmarks#images).
@@ -337,8 +343,8 @@ was produced by **running** the client. Node/Deno show both npm clients —
 `redis` (official) and `ioredis` (~2× downloads) — because they differ enough
 to misreport Node alone.
 
-`bench/db/redis/features.mjs` vs Redis 8.10.2: node-redis 6.2.1, ioredis 6.0.0,
-Bun 1.4.2, esrun 0.32.0 (2026-09-26). Cluster/Sentinel/private-CA rows check
+`bench/db/redis/features.mjs` vs Redis 8.12.2: node-redis 6.2.1, ioredis 6.0.0,
+Bun 1.4.5, esrun 0.51.0 (2026-12-10). Cluster/Sentinel/private-CA rows check
 API presence — one server cannot exercise them.
 
 | | esrun<br/>`@opentf/esrun-redis` | Node/Deno<br/>node-redis 6 | Node/Deno<br/>ioredis 6 | Bun<br/>built-in |
@@ -383,6 +389,49 @@ repeated `HGETALL`**, a fixable map-decoding cost in this driver.
   Same behavior core.
 - **WASI is enforced, not advisory.** Preopen + capability + jail — Node's own
   docs call `node:wasi` not a secure sandbox. See [WebAssembly & WASI](/docs/wasm).
+
+## Reproduce the probes
+
+```sh
+bash bench/compare/features.sh                 # every row marked probed
+python3 bench/images/features/features.py      # the image tables
+node bench/db/redis/features.mjs node-redis    # the Redis table; the script
+                                               # header names the other clients
+```
+
+`features.sh` prints one answer per row and runtime. This is its output for the
+versions above, 2026-12-10:
+
+| Row | esrun | Node.js | Bun | Deno |
+| --- | --- | --- | --- | --- |
+| `temporal` | yes | yes | yes | yes |
+| `jsonImport` | yes | yes | yes | yes |
+| `wasmImport` | yes | experimental | no | yes |
+| `wasi` | yes | experimental | yes | experimental |
+| `cookieApi` | yes | no | yes | package |
+| `signedCookies` | yes | no | no | package |
+| `csrf` | yes | no | yes | no |
+| `webhooks` | yes | no | no | no |
+| `totp` | yes | no | no | no |
+| `udp` | yes | yes | yes | yes |
+| `quicApi` | no | no | no | experimental |
+| `workerUnref` | yes | yes | yes | no |
+| `nodeBuiltins` | no | yes | yes | yes |
+| `ffi` | no | experimental | yes | yes |
+| `napi` | no | yes | yes | yes |
+| `permissionQuery` | yes | yes | no | yes |
+| `permissionDrop` | no | yes | no | yes |
+
+**yes** means the call worked, **no** that the API is not there, **experimental**
+that the runtime said so while it ran, and **package** that it exists only in
+Deno's standard library (`@std/http` 1.1.4, `@std/crypto` 1.1.0, fetched from
+jsr.io). A page icon follows from the answer — yes is <Yes />, no is <No />,
+experimental and package are <Partial /> — with three rows where it does not,
+each from the runtime's own documentation, not from the probe:
+
+- **WASI:** Bun ran it, but its compatibility page lists `node:wasi` as partial.
+- **`worker.unref()`:** Deno's web `Worker` has none; `node:worker_threads` has it.
+- **`node:` builtins:** Bun and Deno load them, and both document the coverage as incomplete.
 
 Status reflects general availability at the time of writing and is a summary, not
 an exhaustive audit. See [Benchmarks](/docs/benchmarks) for measured performance.

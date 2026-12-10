@@ -3,8 +3,11 @@
 // not from reading documentation. Run by features.sh, which stages the files
 // this imports and runs it on esrun, Node.js, Bun and Deno.
 //
-// Prints one JSON object: row name → "yes", "no", or "experimental" when the
-// runtime said so while the probe ran (Node's ExperimentalWarning).
+// Prints one JSON object: row name → "yes", "no", "experimental" when the
+// runtime said so while the probe ran (Node's ExperimentalWarning), "package"
+// when the runtime has it only in its standard library package (Deno's @std,
+// fetched from jsr.io at a pinned version), or "unknown" when that registry
+// could not be reached — never "no" for a package that was not looked at.
 
 const rt = globalThis.Bun ? "bun" : globalThis.Deno ? "deno" : globalThis.process?.versions?.node ? "node" : "esrun";
 const out = { runtime: rt };
@@ -21,8 +24,27 @@ async function probe(name, fn) {
     ok = false;
   }
   await new Promise((done) => setTimeout(done, 0)); // warnings are emitted on a later tick
-  // A probe may answer "experimental" itself, for a flag the runtime does not warn about.
-  out[name] = ok === "experimental" ? ok : !ok ? "no" : warnings.length > before ? "experimental" : "yes";
+  // A probe may answer with a status itself: "experimental" for a flag the
+  // runtime does not warn about, "package" or "unknown" for a standard library.
+  out[name] = typeof ok === "string" ? ok : !ok ? "no" : warnings.length > before ? "experimental" : "yes";
+}
+
+// Deno's standard library, read from jsr.io at the versions the page names. A
+// module that cannot be fetched answers "unknown"; one that loads and has no
+// export matching `re` answers false, which is what "no" rests on.
+async function std(specs, re) {
+  let reached = false;
+  for (const spec of specs) {
+    let mod;
+    try {
+      mod = await import(`jsr:${spec}`);
+    } catch {
+      continue;
+    }
+    reached = true;
+    if (Object.keys(mod).some((key) => re.test(key))) return "package";
+  }
+  return reached ? false : "unknown";
 }
 
 const http = rt === "esrun" ? await import("runtime:http") : null;
@@ -45,13 +67,19 @@ await probe("wasi", async () => {
 
 // HTTP: the helpers a server needs, in the runtime itself
 await probe("cookieApi", () =>
-  rt === "esrun" ? typeof http.CookieMap === "function" : rt === "bun" ? typeof Bun.CookieMap === "function" : typeof globalThis.CookieMap === "function");
+  rt === "esrun" ? typeof http.CookieMap === "function" : rt === "bun" ? typeof Bun.CookieMap === "function"
+    : rt === "deno" ? std(["@std/http@1.1.4/cookie"], /^setCookie$/) : typeof globalThis.CookieMap === "function");
 await probe("signedCookies", () =>
   rt === "esrun" ? typeof http.CookieMap.prototype.setSigned === "function" && typeof http.CookieMap.prototype.setSealed === "function"
-    : rt === "bun" ? /sign|seal/i.test(Object.getOwnPropertyNames(Bun.CookieMap.prototype).join(" ")) : false);
-await probe("csrf", () => (rt === "esrun" ? typeof http.CSRF.generate === "function" : rt === "bun" ? typeof Bun.CSRF?.generate === "function" : false));
-await probe("webhooks", () => (rt === "esrun" ? typeof http.Webhook === "function" : /webhook/i.test(bunKeys)));
-await probe("totp", () => (rt === "esrun" ? typeof hashing.totp.generate === "function" : /totp|otp\b/i.test(bunKeys)));
+    : rt === "bun" ? /sign|seal/i.test(Object.getOwnPropertyNames(Bun.CookieMap.prototype).join(" "))
+      : rt === "deno" ? std(["@std/http@1.1.4/unstable-signed-cookie"], /^signCookie$/) : false);
+await probe("csrf", () =>
+  rt === "esrun" ? typeof http.CSRF.generate === "function" : rt === "bun" ? typeof Bun.CSRF?.generate === "function"
+    : rt === "deno" ? std(["@std/http@1.1.4"], /csrf/i) : false);
+await probe("webhooks", () =>
+  rt === "esrun" ? typeof http.Webhook === "function" : rt === "deno" ? std(["@std/http@1.1.4", "@std/crypto@1.1.0"], /webhook/i) : /webhook/i.test(bunKeys));
+await probe("totp", () =>
+  rt === "esrun" ? typeof hashing.totp.generate === "function" : rt === "deno" ? std(["@std/crypto@1.1.0", "@std/encoding@1.0.11"], /totp|otp\b/i) : /totp|otp\b/i.test(bunKeys));
 await probe("udp", async () => {
   if (rt === "esrun") {
     const sock = (await import("runtime:net")).bind({ hostname: "127.0.0.1", port: 0 });

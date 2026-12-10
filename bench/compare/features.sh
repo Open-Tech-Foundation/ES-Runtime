@@ -6,7 +6,9 @@
 # Runs probe.mjs on esrun (a release build), Node.js, Bun and Deno from a
 # scratch directory holding the modules it imports. Node runs twice: plainly,
 # and under --permission, since process.permission exists only there. A
-# runtime that is missing is left out.
+# runtime that is missing is left out. Deno's standard-library rows import
+# @std from jsr.io, so they need the network; an unreachable registry prints
+# "unknown" for them, never "no".
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
