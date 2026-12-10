@@ -10,7 +10,7 @@
 #   Variables           SKIP_DEPENDENCY_INSTALL=1   (this script installs)
 #                       GITHUB_TOKEN=<read-only>    (optional; see install.sh)
 #
-#   ESDEV_VERSION=0.23.0  build with that esdev release instead of the newest
+#   ESDEV_VERSION=0.32.0  build with that esdev release instead of the newest
 set -euo pipefail
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
