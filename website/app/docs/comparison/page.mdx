@@ -19,7 +19,7 @@ Dev tooling lives in [`esdev`](/esdev), never in production.
 ones do, each was checked against:
 
 - esrun 0.51.0
-- Node.js 26.13.0 (LTS)
+- Node.js 26.15.0 (LTS)
 - Bun 1.4.5
 - Deno 2.9.7
 - esdev 0.32.0 (development binary)
@@ -52,7 +52,7 @@ rows have no recorded decision either way.
 | | esrun | esdev | Node.js | Bun | Deno | Why esrun lacks it |
 | --- | --- | --- | --- | --- | --- | --- |
 | TypeScript, plain annotations | <No /> | <Yes /> | <Yes /> | <Yes /> | <Yes /> | In esdev: types are erased as files load, never checked |
-| TypeScript `enum` | <No /> | <Yes /> | <No /> | <Yes /> | <Yes /> | In esdev. Node 26.13 strips annotations only: an `enum` fails with "TypeScript enum is not supported in strip-only mode" |
+| TypeScript `enum` | <No /> | <Yes /> | <No /> | <Yes /> | <Yes /> | In esdev. Node 26.15 strips annotations only: an `enum` fails with "TypeScript enum is not supported in strip-only mode" |
 | JSX | <No /> | <Yes /> | <No /> | <Yes /> | <Yes /> | In esdev |
 | CommonJS package from `node_modules` | <No /> | <Yes /> | <Yes /> | <Yes /> | <Yes /> | By design: ES modules only; esdev converts the package on import and `esdev build` for the deployed artifact |
 | `require()` in your own file | <No /> | <No /> | <Yes /> | <Yes /> | <Yes /> | By design. esdev converts packages, not your own CommonJS files |
@@ -155,7 +155,9 @@ connection that sends nothing; Deno holds it open. Node is <Partial /> — its
 [HTTP server comparison](/docs/internals/http/comparison).
 
 **On the HTTP/3 row.** Only Bun serves it (experimental, hence <Partial />).
-Node 26 has no `node:quic`. Deno 2.9 has a raw QUIC API, `Deno.QuicEndpoint`,
+Node 26.15 lists `--experimental-quic` ("Active development") but documents no
+`node:quic` module, and its official binary is built without QUIC, so
+`require("node:quic")` fails with the flag set. Deno 2.9 has a raw QUIC API, `Deno.QuicEndpoint`,
 behind `--unstable-net`, but `Deno.serve` does not speak HTTP/3. QUIC is a new
 UDP transport with its own TLS stack — a new listener, not a flag — so esrun
 has none yet.
