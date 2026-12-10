@@ -284,16 +284,22 @@ Node's suite).
 | Restricted by default | <Yes /> | <No /> | <No /> | <Yes /> |
 | Turned on by | always on (`-A` off) | `--permission` | — | always on (`-A` off) |
 | Direction | allow-list, or `--allow-all` + `--deny-*` | allow-list | — | allow-list + `--deny-*` |
-| Scoped to paths / hosts | <Yes /> | <Yes /> | — | <Yes /> |
+| Scoped to paths | <Yes /> | <Yes /> | — | <Yes /> |
+| Scoped to hosts | <Yes /> | <No /> | — | <Yes /> |
+| Network permission | `net`, `listen` | `--allow-net`, all or nothing | — | `--allow-net`, by host and port |
+| Permissions from a config file | <No /> | <Yes /> | — | <Yes /> |
+| Audit without enforcing | in esdev: `--trace-permissions` | `--permission-audit` | — | `DENO_AUDIT_PERMISSIONS` |
 | Interactive prompt | <No /> | <No /> | — | <Yes /> |
 | Entry file readable | <Yes /> | <Yes /> | — | <Yes /> |
 | Local imports readable | `--allow-imports` | <No /> | — | <Yes /> |
 | Query from JS | `permissions.has()` | `process.permission.has()` | — | `Deno.permissions.query()` |
 | Drop privileges at runtime | <No /> | `.drop()` | — | `.revoke()` |
 | Filesystem root jail | always on | <No /> | <No /> | <No /> |
-| Status | alpha | stable (v22.13+) | [requested](https://github.com/oven-sh/bun/issues/6617) | stable |
+| Status | alpha | stable (v22.13+); `--allow-net` still warns that it is experimental | [requested](https://github.com/oven-sh/bun/issues/6617) | stable |
 
-- **Rows 6–7:** entry file runs, second file needs a grant (Deno exempts analysable imports). Which packages may ship is decided at build time by esdev's [dependency policy](/docs/security/dependency-policy); Deno's `--allow-import` scopes remote hosts, and Node removed its policy.
+- **Entry file and local imports:** the entry file runs, second file needs a grant (Deno exempts analysable imports). Which packages may ship is decided at build time by esdev's [dependency policy](/docs/security/dependency-policy); Deno's `--allow-import` scopes remote hosts, and Node removed its policy.
+- **Node's network permission:** `--allow-net` gates `fetch`, `net`, `dns` and `dgram` as a whole, and takes no host list. In Node 26.15, `--allow-net=127.0.0.1` is accepted and a request to `127.0.0.2` still goes out. Node's own page says the model "does not protect against malicious code" and calls it a seat belt. A permission section in `node.config.json` turns the model on by itself, and `process.permission.drop()` is irreversible.
+- **Config file:** esrun is configured by flags only. Node reads a `permission` object from `node.config.json`; Deno loads a named permission set with `--permission-set`.
 - **Names:** `read`, `write`, `imports`, `net`, `listen`, `env`, `run`, `signals`, `workers`, `diagnostics`, `diagnostics-detail` — flags, `permissions.has()`, Worker options. See [Security model](/docs/security/permissions#granting-capabilities-in-esrun).
 
 ## Images, feature by feature
