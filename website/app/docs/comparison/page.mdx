@@ -440,6 +440,7 @@ repeated `HGETALL`**, a fixable map-decoding cost in this driver.
 ```sh
 bash bench/compare/features.sh                 # every row marked probed
 bash bench/compare/gaps.sh                     # "What esrun does not do"
+bash bench/compare/permissions.sh              # network gating and scoping
 python3 bench/images/features/features.py      # the image tables
 node bench/db/redis/features.mjs node-redis    # the Redis table; the script
                                                # header names the other clients
