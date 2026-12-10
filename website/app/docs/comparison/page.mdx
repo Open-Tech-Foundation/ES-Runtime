@@ -27,7 +27,8 @@ ones do, each was checked against:
 All on Linux x86-64, 2026-12-10.
 
 Rows marked **probed** are produced by `bench/compare/features.sh`, which calls
-each API on each runtime; the rest are read from each runtime's own
+each API on each runtime, and the table below by `bench/compare/gaps.sh`, which
+runs one small program on each; the rest are read from each runtime's own
 documentation. A probed row shows what the API did when called: a runtime that
 has the feature only through a separate package, such as Deno's `@std/http`
 cookies, is marked <Partial /> and the note under the table says so. The images
@@ -38,6 +39,42 @@ and Redis tables each come from their own script, named in their sections.
 - <Yes /> Supported
 - <Partial /> Partial / flagged / experimental
 - <No /> Not supported
+
+## What esrun does not do
+
+The same small program, run on each runtime by `bench/compare/gaps.sh`. esrun
+trails on every row below; the last column says whether that is a decision or
+a gap. **By design** rows are listed on [Scope & non-goals](/docs/scope).
+**In esdev** rows are the division of labour the same page describes: the
+development binary has them, the production binary does not. **Not built**
+rows have no recorded decision either way.
+
+| | esrun | esdev | Node.js | Bun | Deno | Why esrun lacks it |
+| --- | --- | --- | --- | --- | --- | --- |
+| TypeScript, plain annotations | <No /> | <Yes /> | <Yes /> | <Yes /> | <Yes /> | In esdev: types are erased as files load, never checked |
+| TypeScript `enum` | <No /> | <Yes /> | <No /> | <Yes /> | <Yes /> | In esdev. Node 26.13 strips annotations only: an `enum` fails with "TypeScript enum is not supported in strip-only mode" |
+| JSX | <No /> | <Yes /> | <No /> | <Yes /> | <Yes /> | In esdev |
+| CommonJS package from `node_modules` | <No /> | <Yes /> | <Yes /> | <Yes /> | <Yes /> | By design: ES modules only; esdev converts the package on import and `esdev build` for the deployed artifact |
+| `require()` in your own file | <No /> | <No /> | <Yes /> | <Yes /> | <Yes /> | By design. esdev converts packages, not your own CommonJS files |
+| Import over `https:` | <No /> | <No /> | <No /> | <No /> | <Yes /> | By design: code stays locally verified, against supply-chain hijacking |
+| Test runner | <No /> | <Yes /> | <Yes /> | <Yes /> | <Yes /> | In esdev |
+| `--watch` | <No /> | <Yes /> | <Yes /> | <Yes /> | <Yes /> | In esdev: a restart is a SIGTERM, so it drains |
+| `--inspect` | <No /> | <Yes /> | <Yes /> | <Yes /> | <Yes /> | In esdev, deliberately: an inspector port bypasses the capability model. The shipped esdev has it; a build made without it refuses the flag |
+| Single-file executable | <No /> | <No /> | <Yes /> | <Yes /> | <Yes /> | Not built. `esdev build` makes one ES module that `esrun` runs, not a self-contained binary |
+| Package installer | <No /> | <No /> | <Yes /> | <Yes /> | <Yes /> | By design: use npm, pnpm or bun |
+| Formatter | <No /> | <No /> | <No /> | <No /> | <Yes /> | By design: `oxfmt` already does it |
+| Linter | <No /> | <No /> | <No /> | <No /> | <Yes /> | By design: `oxlint` already does it |
+| REPL | <No /> | <No /> | <Yes /> | <Yes /> | <Yes /> | Not built |
+
+The later tables show more of the same: no `node:` builtins, FFI or native
+addons (all by design), no QUIC API, and no way to drop a permission at run time
+from JavaScript. The others have gaps in this table too: Node runs neither JSX
+nor an `enum`, and only Deno runs a module from a URL or ships a formatter and a
+linter.
+
+This page does not measure maturity: how long each project has run, how many
+packages are known to work on it, or how many production systems depend on it.
+On that axis esrun is the youngest of the four.
 
 ## Language, modules and Web standards
 
@@ -394,6 +431,7 @@ repeated `HGETALL`**, a fixable map-decoding cost in this driver.
 
 ```sh
 bash bench/compare/features.sh                 # every row marked probed
+bash bench/compare/gaps.sh                     # "What esrun does not do"
 python3 bench/images/features/features.py      # the image tables
 node bench/db/redis/features.mjs node-redis    # the Redis table; the script
                                                # header names the other clients
