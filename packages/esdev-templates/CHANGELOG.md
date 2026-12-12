@@ -11,6 +11,14 @@ here, without an esdev release.
 
 ## [Unreleased]
 
+### Added
+
+- **An `h3` project template.** `esdev create my-app --template=h3` scaffolds
+  an HTTP app on h3 v2 with routes, query validation, a server-rendered page
+  and tests, in the same shape as the Hono and Elysia templates. h3's `app.fetch`
+  is a Web-standard handler, so the generated `src/server.ts` hands it to
+  `runtime:http` directly.
+
 ## [0.3.0] - 2026-11-19
 
 ### Changed

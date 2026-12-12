@@ -26,6 +26,12 @@ export default {
       "bun": 90754,
       "deno": 72439,
       "esrun": 63023
+    },
+    "h3": {
+      "node": 20968,
+      "bun": 73704,
+      "deno": 62016,
+      "esrun": 53322
     }
   },
   "rps_method": {
@@ -91,6 +97,22 @@ export default {
         "bun": 11.5,
         "deno": 0.4,
         "esrun": 0.9
+      }
+    },
+    "h3": {
+      "server": "scripts/h3.js",
+      "tool": "oha",
+      "connections": 100,
+      "requests": 500000,
+      "duration": null,
+      "reps": 3,
+      "aggregate": "max",
+      "cpu_pinning": "server on CPUs 0-5, load generator on CPUs 6-11",
+      "spread_pct": {
+        "node": 5.5,
+        "bun": 3.9,
+        "deno": 3.2,
+        "esrun": 1.7
       }
     }
   },
@@ -210,6 +232,12 @@ export default {
       "bun": 54,
       "deno": 64,
       "esrun": 56
+    },
+    "h3": {
+      "node": 155,
+      "bun": 58,
+      "deno": 63,
+      "esrun": 55
     }
   },
   "dev_server": {

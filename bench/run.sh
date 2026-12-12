@@ -251,7 +251,7 @@ RSS_ROWS="${RSS_ROWS:-$ALL_ROWS}"
 # rps.sh/http2.sh, the OOM probes memory-safety.sh runs, and the module builder
 # the wasm rows import. Listed explicitly so that anything *else* unclaimed is a
 # real oversight rather than noise a reader learns to scroll past.
-NON_ROW_SCRIPTS="helloserver hono staticserver mem_large_string mem_nested_json mem_promise_leak wasm-mod"
+NON_ROW_SCRIPTS="helloserver hono h3 elysia staticserver mem_large_string mem_nested_json mem_promise_leak wasm-mod"
 
 # --list: print the groups and exit. Also reports any scripts/*.js that no group
 # claims, which is how a new workload gets noticed instead of silently never

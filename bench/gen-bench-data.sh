@@ -34,8 +34,9 @@ TMP12="$(mktemp)"
 TMP13="$(mktemp)"
 TMP14="$(mktemp)"
 TMP15="$(mktemp)"
+TMP16="$(mktemp)"
 TMP_COMBINED="$(mktemp)"
-trap 'rm -f "$TMP1" "$TMP2" "$TMP3" "$TMP4" "$TMP5" "$TMP6" "$TMP7" "$TMP8" "$TMP9" "$TMP10" "$TMP11" "$TMP12" "$TMP13" "$TMP14" "$TMP15" "$TMP_COMBINED"' EXIT
+trap 'rm -f "$TMP1" "$TMP2" "$TMP3" "$TMP4" "$TMP5" "$TMP6" "$TMP7" "$TMP8" "$TMP9" "$TMP10" "$TMP11" "$TMP12" "$TMP13" "$TMP14" "$TMP15" "$TMP16" "$TMP_COMBINED"' EXIT
 
 # Scoped or full, one code path.
 #
@@ -50,7 +51,7 @@ trap 'rm -f "$TMP1" "$TMP2" "$TMP3" "$TMP4" "$TMP5" "$TMP6" "$TMP7" "$TMP8" "$TM
 # `workloads` is bench/run.sh and owns every charted row; the others own one
 # section each. Note the row-level workload update is the argument form above
 # (`gen-bench-data.sh regex strings`), which is cheaper still.
-ALL_SECTIONS="workloads rps rps_sustained rps_static rps_elysia devserver buildtime pg_qps mysql_qps websocket http2 memory_safety images pdf"
+ALL_SECTIONS="workloads rps rps_sustained rps_static rps_elysia rps_h3 devserver buildtime pg_qps mysql_qps websocket http2 memory_safety images pdf"
 # Row names as arguments scope the `workloads` section to those rows. They used
 # to be a separate mode that could not be combined with anything, so adding a
 # row and a section in one pass was impossible: each failed validation waiting
@@ -173,6 +174,11 @@ run_workloads() {
   else BENCH_JSON=1 bash run.sh; fi
 }
 run_rps_hono() { SERVER=scripts/hono.js BENCH_RESPONSE_MODE=json BENCH_JSON=1 bash rps.sh; }
+# The same hello-world shape through h3 v2, the framework underneath
+# Nitro/Nuxt. Unlike Elysia it runs from source on every runtime — h3 v2 is
+# pure ESM and esrun resolves its `default` export condition — so every runtime
+# serves the same fixture with no bundle step.
+run_rps_h3() { SERVER=scripts/h3.js SERVER_KEY=h3 BENCH_RESPONSE_MODE=json BENCH_JSON=1 bash rps.sh; }
 # The same hello-world shape through Elysia instead of Hono — the framework
 # comparison the home page charts. Elysia cannot run on esrun from source (a
 # transitive dependency is CommonJS and esrun is ESM-only), so the section
@@ -247,6 +253,7 @@ else
 fi
 run_section rps "$TMP2" run_rps_hono
 run_section rps_elysia "$TMP8" run_rps_elysia
+run_section rps_h3 "$TMP16" run_rps_h3
 run_section rps_sustained "$TMP7" run_rps_sustained
 run_section websocket "$TMP3" run_websocket
 run_section http2 "$TMP4" run_http2

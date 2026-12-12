@@ -24,13 +24,13 @@ function temporary(fn) {
 const publisher = read("gen-bench-data.sh");
 const merge = publisher.match(/bun -e '(\n  const fs = require\("fs"\);[\s\S]*?)' "\$TMP_COMBINED"/)[1];
 
-for (const name of ["run_rps_hono", "run_rps_elysia", "run_rps_sustained"]) {
+for (const name of ["run_rps_hono", "run_rps_h3", "run_rps_elysia", "run_rps_sustained"]) {
   test(`${name} publishes JSON even when text is requested by the caller`, () => {
     temporary((dir) => {
       const esdev = join(dir, "esdev");
       writeFileSync(esdev, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-      const fn = name === "run_rps_hono"
-        ? publisher.match(/run_rps_hono\(\) \{[^\n]+/)[0]
+      const fn = ["run_rps_hono", "run_rps_h3"].includes(name)
+        ? publisher.match(new RegExp(`${name}\\(\\) \\{[^\\n]+`))[0]
         : publisher.match(new RegExp(`${name}\\(\\) \\{[\\s\\S]*?\\n\\}`))[0];
       const result = spawnSync("bash", ["-c", `${fn}\nbash() { printf '%s' "$BENCH_RESPONSE_MODE"; }\n${name}`], {
         encoding: "utf8",
@@ -174,7 +174,7 @@ test("generated launch fixtures are created within the benchmark sandbox", () =>
   });
 });
 
-for (const framework of ["hono", "elysia"]) {
+for (const framework of ["hono", "elysia", "h3"]) {
   for (const mode of ["json", "text"]) {
     test(`${framework} serves the expected ${mode} response`, { timeout: 15000 }, async (t) => {
       const probe = createServer();

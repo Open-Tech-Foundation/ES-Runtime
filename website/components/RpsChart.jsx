@@ -1,11 +1,12 @@
 // Companion chart displaying side-by-side horizontal comparison of Throughput
-// and Memory footprint for HTTP servers (Hono / static file).
+// and Memory footprint for HTTP servers (Hono / Elysia / h3 / static file).
 //
 // NOTE: the @opentf/afw compiler rewrites `.map()` into a reactive list helper,
 // so non-render computations must use plain loops, and dynamic styles must be
 // objects (a style string becomes Object.assign(..., str)).
 import bench from "../src/benchmarks.js";
 import { LABELS, ORDER } from "../src/runtimes.js";
+import FrameworkIcon from "./FrameworkIcon.jsx";
 import RuntimeIcon from "./RuntimeIcon.jsx";
 
 const BRAND_COLORS = {
@@ -120,7 +121,7 @@ function getFormattedRss(server, rt) {
   return typeof v === "number" ? v + " MB" : "n/a";
 }
 
-export default function RpsChart({ server = "hono", title = "Hono hello-world · Speed & Memory", large = false, sort = null }) {
+export default function RpsChart({ server = "hono", title = "Hono hello-world", large = false, sort = null, icon = null }) {
   let mode = $state("burst");
 
   const httpRpsSource = bench.results_rps ? bench.results_rps[server] : null;
@@ -158,7 +159,8 @@ export default function RpsChart({ server = "hono", title = "Hono hello-world ·
     <div>
       {/* Title & Mode Switcher */}
       <div className="mb-3 flex items-center justify-between">
-        <span className={titleCls}>
+        <span className={(large ? "flex items-center gap-2 " : "flex items-center gap-1.5 ") + titleCls}>
+          {icon ? <FrameworkIcon name={icon} size={large ? "size-6" : "size-5"} /> : null}
           {title}
         </span>
         {sustainedRps && runtimes.some((rt) => typeof sustainedRps[rt] === "number") ? (

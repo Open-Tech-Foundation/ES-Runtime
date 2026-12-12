@@ -1,0 +1,18 @@
+{
+  "$schema": "https://esrun.opentechf.org/esdev.schema.json",
+  "build": {
+    "targets": {
+      "server": {
+        "entry": "src/server.ts",
+        "out": "dist/server.js"
+      }
+    }
+  },
+  "dev": {
+    "servers": {
+      "server": {
+        "port": 3000
+      }
+    }
+  }
+}

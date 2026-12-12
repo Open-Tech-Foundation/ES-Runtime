@@ -135,6 +135,7 @@ if (runtimes.includes("esrun") && esrunRows.length === 0) {
 const sections = [
   ["results_rps.hono", () => data.results_rps?.hono, "SECTIONS=rps"],
   ["results_rps.elysia", () => data.results_rps?.elysia, "SECTIONS=rps_elysia"],
+  ["results_rps.h3", () => data.results_rps?.h3, "SECTIONS=rps_h3"],
   ["dev_server", () => data.dev_server, "SECTIONS=devserver"],
   ["build_time", () => data.build_time, "SECTIONS=buildtime"],
   ["results_pg_qps", () => data.results_pg_qps, "SECTIONS=pg_qps"],

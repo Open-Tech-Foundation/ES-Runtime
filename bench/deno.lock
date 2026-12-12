@@ -44,6 +44,7 @@
         "npm:csv-parse@^7.0.3",
         "npm:elysia@^1.4.30",
         "npm:fast-xml-parser@^5.12.0",
+        "npm:h3@^2.1.1",
         "npm:hono@^4.13.19",
         "npm:ioredis@6",
         "npm:js-yaml@^4.2.0",

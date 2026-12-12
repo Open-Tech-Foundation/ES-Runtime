@@ -11,6 +11,17 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ## [Unreleased]
 
+### Added
+
+- **h3 in the HTTP benchmark, charted beside Hono and Elysia.** A third
+  framework fixture (`bench/scripts/h3.js`) serves the same JSON hello-world
+  through [h3](https://h3.dev) v2 — the engine underneath Nitro/Nuxt — on
+  Node, Bun, Deno and esrun. h3 v2 is pure ESM, so unlike Elysia it runs from
+  source on esrun with no bundle step, and every runtime is measured on the
+  same file. Published as the `h3` key by `SECTIONS=rps_h3`, charted on the
+  home page, and validated alongside the other rps sections. `esdev create`
+  also gains an `h3` template (see the templates package's changelog).
+
 ## [0.51.0] - 2026-12-09
 
 ### Added

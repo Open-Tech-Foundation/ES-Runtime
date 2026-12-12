@@ -799,6 +799,27 @@ SECTIONS=rps_elysia bench/gen-bench-data.sh
 SERVER=dist/elysia.bundle.js SERVER_KEY=elysia bench/rps.sh   # by hand
 ```
 
+### Through a third framework (h3)
+
+The same JSON hello-world through [h3] v2 (`scripts/h3.js`) — the framework
+underneath Nitro/Nuxt — published as the `h3` key beside `hono` and `elysia`,
+and charted beside them on the home page. h3 v2 is Web-standard
+(`app.fetch(request) -> Response`), so every runtime's native server serves it
+directly. Unlike Elysia it is pure ESM and esrun resolves its `default` export
+condition, which imports no `node:` builtins, so the fixture runs from source
+on every runtime with no bundle step; each runtime loads the entry h3 publishes
+for it (`node`, `deno`, `bun`, and the generic `default`), and Node uses the
+same `@hono/node-server` glue as the other two.
+
+```sh
+cd bench && pnpm install              # h3
+SECTIONS=rps_h3 bench/gen-bench-data.sh
+SERVER=scripts/h3.js SERVER_KEY=h3 bench/rps.sh   # by hand
+```
+
+It also accepts `BENCH_RESPONSE_MODE=text`, matching the other framework
+fixtures; its default, and the published number, use JSON.
+
 ### Dev server: startup and rebuild (vite vs oj vs esdev vs bun)
 
 `bench/dev-server/` boots the same generated React app — 10,000 components in
@@ -1057,6 +1078,7 @@ measurement.
 [bombardier]: https://github.com/codesenberg/bombardier
 [Hono]: https://hono.dev
 [Elysia]: https://elysiajs.com
+[h3]: https://h3.dev
 
 ### Sustained load
 

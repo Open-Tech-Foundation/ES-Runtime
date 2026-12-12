@@ -1,5 +1,5 @@
 // Tab switcher for the homepage Benchmarks section: request throughput
-// (Hono vs Elysia per runtime), dev-server startup (vite vs oj vs esdev vs
+// (Hono vs Elysia vs h3 per runtime), dev-server startup (vite vs oj vs esdev vs
 // bun), production build time (same four tools plus esbuild), and database
 // queries/sec
 // (Postgres and MySQL, side by side in one tab). Every panel reads the
@@ -41,19 +41,23 @@ export default function FrameworkTabs() {
 
       {tab === "req" ? (
         <div>
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="grid gap-6">
             <div className="rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-              <RpsChart server="hono" title="Hono hello-world · Speed & Memory" large sort="rps" />
+              <RpsChart server="hono" icon="hono" title="Hono hello-world" large sort="rps" />
             </div>
             <div className="rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-              <RpsChart server="elysia" title="Elysia hello-world · Speed & Memory" large sort="rps" />
+              <RpsChart server="elysia" icon="elysia" title="Elysia hello-world" large sort="rps" />
+            </div>
+            <div className="rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+              <RpsChart server="h3" icon="h3" title="h3 hello-world" large sort="rps" />
             </div>
           </div>
           <p className="mx-auto mt-8 max-w-3xl text-center text-sm text-zinc-500 dark:text-zinc-400">
-            Plaintext hello-world over loopback, driven by oha at 100
-            connections — best of three runs. Elysia is measured on the esdev
-            bundle every runtime serves (esrun is ESM-only), and Node serves
-            both frameworks through the same{" "}
+            The same plaintext hello-world through three frameworks over
+            loopback, driven by oha at 100 connections — best of three runs.
+            Hono and h3 run from source; Elysia is measured on the esdev bundle
+            every runtime serves (esrun is ESM-only), and Node serves all three
+            through the same{" "}
             <code className="font-mono">@hono/node-server</code> glue, so the
             delta is route handling, not the adapter.{" "}
             <a
