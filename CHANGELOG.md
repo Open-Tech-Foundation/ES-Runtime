@@ -26,7 +26,9 @@ namespace) is unstable and may change between minor releases until the API freez
   suite through `bun test`, `deno test`, `esdev test` and the third-party
   baseline `vitest run`: one test, one file with 25, one file with 1 000, and
   1 000 spread over 40 files, that last both with each runner's shipped
-  parallelism and one file at a time. Wall time is measured around each process, so
+  parallelism and one file at a time — plus 40 TypeScript files in
+  `describe`/`beforeEach` importing a 200-module graph, and 1 000 async
+  cases. Wall time is measured around each process, so
   discovery, module loading, execution and reporting are all included. Each
   runner reads its users' own API (`bun:test`, `Deno.test` with
   `@std/assert`, `vitest`, `runtime:test`), with otherwise identical cases;
@@ -44,7 +46,7 @@ namespace) is unstable and may change between minor releases until the API freez
   tree's peak (workers and per-file processes included) as
   `results_test_runner_rss`, and the largest single process as
   `results_test_runner_rss_largest`. The host's core count and each runner's
-  shipped parallelism are in `test_runner_method`.
+  shipped parallelism and file isolation are in `test_runner_method`.
   Failure-output and control-surface observations are in
   `bench/test-runner/DX.md`.
 

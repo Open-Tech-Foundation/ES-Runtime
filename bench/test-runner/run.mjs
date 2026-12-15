@@ -76,7 +76,28 @@ export const SCENARIOS = [
     serial: true,
     label: "40 files · one at a time",
   },
+  // Closer to a real suite: TypeScript test files, each in a `describe` with a
+  // `beforeEach`, importing a 200-module TypeScript graph — the module loading
+  // and type stripping a runner does for every file it isolates.
+  {
+    id: "ts_graph",
+    files: 40,
+    tests: 1000,
+    ts: true,
+    bdd: true,
+    graph: 200,
+    label: "40 .ts files · 200-module graph",
+  },
+  // Every case is an async function, so what the runner does to await one is
+  // in the number. Only resolved promises are awaited: a timer would measure
+  // each runtime's timer clamping, not its test runner.
+  { id: "async_tests", files: 1, tests: 1000, async: true, label: "1 file · 1000 async tests" },
 ];
+
+/// The name of a scenario's `index`th test file (from 0).
+export function testFileName(scenario, index) {
+  return `case_${String(index + 1).padStart(2, "0")}.test.${scenario.ts ? "ts" : "js"}`;
+}
 
 const REPS = Number(process.env.REPS || 15);
 const NOISE = Number(process.env.TEST_RUNNER_NOISE || 0.1);
@@ -123,8 +144,14 @@ export const RUNNERS = [
     // Bun runs every file in one process unless `--parallel` is passed.
     serial: [],
     parallelism: "one process, files one after another (--parallel is opt-in)",
+    // From `bun test --help`: files share one global object and module
+    // registry unless `--isolate` is passed, so a module graph that every file
+    // imports is loaded once, not once per file.
+    isolation: "none by default: files share one global and module registry (--isolate is opt-in)",
     dialect: {
       head: 'import { test, expect } from "bun:test";',
+      bddHead: 'import { describe, test, expect, beforeEach } from "bun:test";',
+      bddTest: "test",
       test: "test",
       eq: (a, b) => `expect(${a}).toBe(${b});`,
     },
@@ -148,15 +175,25 @@ export const RUNNERS = [
     // `deno test` runs files one at a time unless `--parallel` is passed.
     serial: [],
     parallelism: "files one at a time (--parallel is opt-in)",
+    // `deno test --help` documents no file-isolation setting; nothing is
+    // claimed rather than something guessed.
+    isolation: null,
     dialect: {
       head: 'import { assertEquals } from "jsr:@std/assert@1";',
+      // `describe` in Deno is `@std/testing/bdd`, its tests are `it`.
+      bddHead:
+        'import { describe, it, beforeEach } from "jsr:@std/testing@1/bdd";\nimport { assertEquals } from "jsr:@std/assert@1";',
+      bddTest: "it",
       test: "Deno.test",
       eq: (a, b) => `assertEquals(${a}, ${b});`,
     },
     parse(output) {
-      const all = [...output.matchAll(/(\d+) passed \| (\d+) failed/g)];
-      if (!all.length || Number(all.at(-1)[2]) > 0) return null;
-      return Number(all.at(-1)[1]);
+      // A `describe` is one Deno test whose `it`s are steps, so a summary with
+      // steps counts the steps.
+      const all = [...output.matchAll(/(\d+) passed(?: \((\d+) steps?\))? \| (\d+) failed/g)];
+      if (!all.length || Number(all.at(-1)[3]) > 0) return null;
+      const last = all.at(-1);
+      return Number(last[2] ?? last[1]);
     },
   },
   {
@@ -169,8 +206,11 @@ export const RUNNERS = [
     args: ["run"],
     serial: ["--no-file-parallelism"],
     parallelism: "files in parallel in a worker pool",
+    isolation: "each file isolated (isolate: true by default), forks pool",
     dialect: {
       head: 'import { test, expect } from "vitest";',
+      bddHead: 'import { describe, test, expect, beforeEach } from "vitest";',
+      bddTest: "test",
       test: "test",
       eq: (a, b) => `expect(${a}).toBe(${b});`,
     },
@@ -187,8 +227,11 @@ export const RUNNERS = [
     args: ["test"],
     serial: ["--jobs=1"],
     parallelism: "files in parallel, one process each, up to min(cores, 8)",
+    isolation: "each file in its own process",
     dialect: {
       head: 'import { test, expect } from "runtime:test";',
+      bddHead: 'import { describe, test, expect, beforeEach } from "runtime:test";',
+      bddTest: "test",
       test: "test",
       eq: (a, b) => `expect(${a}).toBe(${b});`,
     },
@@ -210,22 +253,75 @@ export const RUNNERS = [
 // spelling of the assertion. The last test guards the count: if a runner
 // skipped cases inside a file, it fails instead of producing a fast, wrong
 // number.
-export function fixtureSource(dialect, tests) {
-  return `${dialect.head}
-
-let seen = 0;
-for (let i = 0; i < ${tests - 1}; i++) {
-  ${dialect.test}(\`case \${i}\`, () => {
-    const row = [i, i + 1, i + 2].map((n) => n * 3);
+export function fixtureSource(dialect, tests, scenario = {}) {
+  const t = scenario.bdd ? dialect.bddTest : dialect.test;
+  const body = scenario.async ? "async () =>" : "() =>";
+  const wait = scenario.async ? "\n    await null;\n    await Promise.resolve(i);" : "";
+  const typed = (name) => (scenario.ts ? `${name}: number` : name);
+  const lines = [scenario.bdd ? dialect.bddHead : dialect.head];
+  if (scenario.graph) lines.push('import { f as graph } from "./src/m_000.ts";');
+  lines.push("", `let seen${scenario.ts ? ": number" : ""} = 0;`);
+  // With a graph, each case also checks a value computed by every module in
+  // it, so a runner cannot leave the graph unloaded.
+  const graphCheck = scenario.graph ? `\n    ${dialect.eq("graph({ n: i })", `${scenario.graph} * i`)}` : "";
+  const cases = `for (let i = 0; i < ${tests - 1}; i++) {
+  ${t}(\`case \${i}\`, ${body} {${wait}
+    const row = [i, i + 1, i + 2].map((${typed("n")}) => n * ${scenario.bdd ? "base" : "3"});
     ${dialect.eq("row.length", "3")}
-    ${dialect.eq("row[2]", "(i + 2) * 3")}
+    ${dialect.eq("row[2]", "(i + 2) * 3")}${graphCheck}
     seen++;
   });
 }
-${dialect.test}("ran every case", () => {
+${t}("ran every case", () => {
   ${dialect.eq("seen", String(tests - 1))}
-});
+});`;
+  if (scenario.bdd) {
+    const indented = cases.replace(/^(?=.)/gm, "  ");
+    lines.push(
+      `describe("suite", () => {
+  let base${scenario.ts ? ": number" : ""} = 0;
+  beforeEach(() => {
+    base = 3;
+  });
+${indented}
+});`,
+    );
+  } else {
+    lines.push(cases);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/// The modules of a generated TypeScript graph: a binary tree of `size`
+/// modules, `m_000.ts` its root, each exporting `f` that adds its children's
+/// `f` to `row.n` — so the root returns `size * row.n`, and every module must
+/// have been loaded and run for that to hold. A shared `types.ts` gives each
+/// module types to strip.
+export function graphModules(size) {
+  const name = (k) => `m_${String(k).padStart(3, "0")}.ts`;
+  const files = {
+    "types.ts": `export interface Row {
+  n: number;
+}
+
+export type Weighted<T extends Row> = { item: T; weight: number };
+`,
+  };
+  for (let k = 0; k < size; k++) {
+    const children = [2 * k + 1, 2 * k + 2].filter((c) => c < size);
+    const imports = children.map((c, j) => `import { f as c${j} } from "./${name(c)}";`).join("\n");
+    const sum = children.map((_, j) => ` + c${j}(row)`).join("");
+    files[name(k)] = `import type { Row, Weighted } from "./types.ts";
+${imports}
+
+export const weight: Weighted<Row> = { item: { n: ${k} }, weight: ${k % 7} };
+
+export function f(row: Row): number {
+  return row.n${sum};
+}
 `;
+  }
+  return files;
 }
 
 // Writes one tree per scenario and runner under `root`; returns a map the
@@ -239,6 +335,7 @@ export function writeFixtures(root = FIXTURES, runners = RUNNERS) {
     if (!Number.isInteger(perFile)) {
       throw new Error(`${scenario.id}: ${scenario.tests} tests do not split over ${scenario.files} files`);
     }
+    const graph = scenario.graph ? graphModules(scenario.graph) : null;
     for (const runner of runners) {
       const dir = join(root, scenario.id, runner.id);
       mkdirSync(dir, { recursive: true });
@@ -251,9 +348,12 @@ export function writeFixtures(root = FIXTURES, runners = RUNNERS) {
             "\n",
         );
       }
+      if (graph) {
+        mkdirSync(join(dir, "src"));
+        for (const [file, source] of Object.entries(graph)) writeFileSync(join(dir, "src", file), source);
+      }
       for (let file = 0; file < scenario.files; file++) {
-        const name = `case_${String(file + 1).padStart(2, "0")}.test.js`;
-        writeFileSync(join(dir, name), fixtureSource(runner.dialect, perFile));
+        writeFileSync(join(dir, testFileName(scenario, file)), fixtureSource(runner.dialect, perFile, scenario));
       }
       layout[scenario.id][runner.id] = dir;
     }
@@ -279,7 +379,7 @@ export function childEnv(parent, denoDir) {
 /// Fetches Deno's one remote import into the benchmark's own DENO_DIR, so the
 /// timed runs can require the cache. Returns an error message, or null.
 function primeDeno(runner, layout, env) {
-  const files = SCENARIOS.map((s) => join(layout[s.id].deno, "case_01.test.js"));
+  const files = SCENARIOS.map((s) => join(layout[s.id].deno, testFileName(s, 0)));
   const result = spawnSync(runner.bin, ["cache", "--no-lock", ...files], { env, encoding: "utf8" });
   return result.status === 0 ? null : `deno cache failed: ${(result.stderr || "").trim()}`;
 }
@@ -554,6 +654,7 @@ function main() {
             noise_limit: NOISE,
             warm: "one discarded run per cell; Deno's dependency cached before timing",
             parallelism: Object.fromEntries(runners.map((r) => [r.id, r.parallelism])),
+            isolation: Object.fromEntries(runners.map((r) => [r.id, r.isolation])),
             output: "discarded (stdout and stderr are captured only to count tests)",
             memory: `MB, median of ${MEM_REPS} untimed passes, each in a cgroup of its own: results_test_runner_rss is the cgroup's memory.peak (the whole process tree, workers and per-file processes included, shared pages once; page cache an earlier run brought in is not counted), results_test_runner_rss_largest the largest single process (getrusage ru_maxrss)`,
           },
@@ -567,13 +668,13 @@ function main() {
 
   const width = 12;
   console.log(`Test runner speed — wall time, median of ${REPS}, lower is better`);
-  console.log(`${"suite".padEnd(26)}${runners.map((r) => r.label.padStart(width)).join("")}`);
+  console.log(`${"suite".padEnd(32)}${runners.map((r) => r.label.padStart(width)).join("")}`);
   for (const scenario of SCENARIOS) {
     const cells = runners.map((r) => {
       const v = results[scenario.id][r.id];
       return (v == null ? "n/a" : `${Math.round(v)} ms`).padStart(width);
     });
-    console.log(`${scenario.label.padEnd(26)}${cells.join("")}`);
+    console.log(`${scenario.label.padEnd(32)}${cells.join("")}`);
   }
 
   for (const [title, table] of [
@@ -582,13 +683,13 @@ function main() {
   ]) {
     if (!Object.values(table).some((row) => Object.keys(row).length > 0)) continue;
     console.log(`\n${title}`);
-    console.log(`${"suite".padEnd(26)}${runners.map((r) => r.label.padStart(width)).join("")}`);
+    console.log(`${"suite".padEnd(32)}${runners.map((r) => r.label.padStart(width)).join("")}`);
     for (const scenario of SCENARIOS) {
       const cells = runners.map((r) => {
         const v = table[scenario.id][r.id];
         return (v == null ? "n/a" : `${v} MB`).padStart(width);
       });
-      console.log(`${scenario.label.padEnd(26)}${cells.join("")}`);
+      console.log(`${scenario.label.padEnd(32)}${cells.join("")}`);
     }
   }
   console.log(`\nhost: ${where.cpu}, ${where.cores} cores`);

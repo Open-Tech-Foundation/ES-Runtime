@@ -13,10 +13,12 @@ import {
   SCENARIOS,
   argsFor,
   childEnv,
+  graphModules,
   memoryKb,
   memoryWrapper,
   runOne,
   summarise,
+  testFileName,
   writeFixtures,
 } from "./test-runner/run.mjs";
 
@@ -253,6 +255,9 @@ test("test-runner parsers read each runner's summary", () => {
   const parse = (id, output) => RUNNERS.find((runner) => runner.id === id).parse(output);
   assert.equal(parse("bun", " 2 pass\n 0 fail\nRan 2 tests across 1 file. [10.00ms]\n"), 2);
   assert.equal(parse("deno", "ok | 2 passed | 0 failed (8ms)\n"), 2);
+  // A describe is one Deno test with its cases as steps; the steps count.
+  assert.equal(parse("deno", "ok | 40 passed (1000 steps) | 0 failed (1s)\n"), 1000);
+  assert.equal(parse("deno", "FAILED | 39 passed (999 steps) | 1 failed (1 step) (1s)\n"), null);
   assert.equal(parse("vitest", "\n Test Files  1 passed (1)\n      Tests  2 passed (2)\n   Duration  120ms\n"), 2);
   assert.equal(
     parse("esrun", "a.test.js\n  10 passed, 0 failed\n\nb.test.js\n  5 passed, 0 failed\n\n2 files passed\n"),
@@ -320,6 +325,44 @@ test("the serial 40-file shape runs every runner one file at a time", () => {
   for (const runner of RUNNERS) assert.deepEqual(argsFor(runner, parallel), runner.args, runner.id);
 });
 
+test("the TypeScript graph shape: describe, beforeEach and a 200-module graph in every runner", () => {
+  temporary((dir) => {
+    const layout = writeFixtures(join(dir, "fixtures"));
+    const shape = SCENARIOS.find((s) => s.id === "ts_graph");
+    assert.equal(testFileName(shape, 0), "case_01.test.ts");
+    for (const runner of RUNNERS) {
+      const root = layout.ts_graph[runner.id];
+      const files = readdirSync(root).filter((f) => f.endsWith(".test.ts"));
+      assert.equal(files.length, 40, runner.id);
+      assert.equal(readdirSync(join(root, "src")).length, 201, runner.id); // 200 modules + types.ts
+      const source = readFileSync(join(root, "case_01.test.ts"), "utf8");
+      assert.match(source, /describe\("suite"/, runner.id);
+      assert.match(source, /beforeEach\(/, runner.id);
+      assert.match(source, /from "\.\/src\/m_000\.ts"/, runner.id);
+      assert.match(source, /graph\(\{ n: i \}\)/, runner.id);
+    }
+    // Deno's describe comes from @std/testing, and its cases are `it`.
+    const deno = readFileSync(join(layout.ts_graph.deno, "case_01.test.ts"), "utf8");
+    assert.match(deno, /from "jsr:@std\/testing@1\/bdd"/);
+    assert.match(deno, /\bit\(`case/);
+    // The async shape awaits in every case, and only promises, never a timer.
+    const async = readFileSync(join(layout.async_tests.bun, "case_01.test.js"), "utf8");
+    assert.match(async, /test\(`case \$\{i\}`, async \(\) =>/);
+    assert.doesNotMatch(async, /setTimeout/);
+  });
+});
+
+test("the generated graph returns size * n only when every module ran", { timeout: 30000 }, () => {
+  temporary((dir) => {
+    for (const [file, source] of Object.entries(graphModules(200))) writeFileSync(join(dir, file), source);
+    // Node strips the types itself; the root's value proves all 200 loaded.
+    const probe = `import { f } from ${JSON.stringify(join(dir, "m_000.ts"))}; console.log(f({ n: 7 }));`;
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", probe], { encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout.trim(), String(200 * 7));
+  });
+});
+
 test("test-runner children get a fixed environment", () => {
   const env = childEnv(
     { PATH: "/bin", HOME: "/home/x", CI: "1", FORCE_COLOR: "3", NODE_TEST_CONTEXT: "child", SECRET: "s" },
@@ -348,20 +391,20 @@ test("test-runner cells are the median, with quartiles and relative spread", () 
 // arguments and environment the benchmark uses.
 for (const runner of RUNNERS) {
   const bin = runner.command();
-  test(`test-runner fixture runs under ${runner.label}`, { skip: !bin, timeout: 120000 }, () => {
+  test(`test-runner fixtures run under ${runner.label}, every shape`, { skip: !bin, timeout: 300000 }, () => {
     temporary((dir) => {
       const layout = writeFixtures(join(dir, "fixtures"));
       const env = childEnv(process.env, join(dir, "deno"));
       if (runner.id === "deno") {
-        const cached = spawnSync(bin, ["cache", "--no-lock", join(layout.boot.deno, "case_01.test.js")], {
-          env,
-          encoding: "utf8",
-        });
-        if (cached.status !== 0) return; // offline: nothing to check against
+        const files = SCENARIOS.map((s) => join(layout[s.id].deno, testFileName(s, 0)));
+        // Offline: nothing to check against.
+        if (spawnSync(bin, ["cache", "--no-lock", ...files], { env }).status !== 0) return;
       }
-      const run = spawnSync(bin, runner.args, { cwd: layout.boot[runner.id], env, encoding: "utf8" });
-      assert.equal(run.status, 0, run.stdout + run.stderr);
-      assert.equal(runner.parse((run.stdout + run.stderr).replace(/\x1b\[[0-9;]*m/g, "")), 1);
+      // Every shape, through runOne, which checks the exit and the count.
+      for (const scenario of SCENARIOS) {
+        const run = runOne({ ...runner, bin }, scenario, layout, env);
+        assert.equal(run.error, undefined, `${scenario.id}: ${run.error}`);
+      }
     });
   });
 }

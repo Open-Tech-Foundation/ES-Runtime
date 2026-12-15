@@ -895,7 +895,12 @@ loading, execution and reporting, timed around the process
 (`bench/test-runner/run.mjs`, published as `results_test_runner`). Four shapes
 separate what a runner costs: one test (start-up), one file with 25, one file
 with 1 000 (per-test cost), and 40 files with 1 000 (discovery and file
-isolation), the last also run one file at a time.
+isolation), the last also run one file at a time. Two more come closer to a
+real suite: `ts_graph`, 40 TypeScript files, each a `describe` with a
+`beforeEach`, importing a generated 200-module TypeScript graph whose root
+returns a value only every module together can produce; and `async_tests`,
+1 000 async cases that each await resolved promises (a timer would measure
+each runtime's timer clamping instead).
 
 Each runner reads the API its own users write: `bun:test` for Bun, `Deno.test`
 with `jsr:@std/assert` for Deno, `vitest` for Vitest (the third-party
@@ -942,6 +947,16 @@ the 40-file suite is also run one file at a time (`many_files_serial`):
 Deno unchanged because that is already their default. That row takes the
 scheduler and the core count out and leaves what a file costs each runner;
 the flags are recorded in `test_runner_method.serial_flags`.
+
+Isolation differs as well, and is recorded in `test_runner_method.isolation`
+from each runner's own `--help`: Vitest isolates every file (`isolate: true`,
+in a `forks` pool) and esdev runs each file in its own process, while Bun's
+files share one global object and module registry unless `--isolate` is
+passed — so in `ts_graph` Bun loads the 200-module graph once, where the
+others load it per file. That is each runner's shipped behaviour and what its
+users wait for, which is why it is measured as shipped and disclosed rather
+than evened out. Deno's help documents no isolation setting, so nothing is
+recorded for it.
 Output is discarded; each runner's own reporter still runs, as it does for a
 user, but nothing is ranked by what it printed. LLRT ships no test runner, so
 it is absent rather than null.
