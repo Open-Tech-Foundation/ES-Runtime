@@ -148,13 +148,7 @@ export default function FrameworkTabs() {
         </div>
       ) : (
         <div>
-          <div className="mx-auto max-w-5xl rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-            <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
-                Test-runner wall time &amp; peak memory
-              </h3>
-              <span className="text-sm text-zinc-500 dark:text-zinc-400">lower is better</span>
-            </div>
+          <div className="mx-auto max-w-4xl rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 sm:p-8">
             <TestRunnerChart large />
           </div>
           <p className="mx-auto mt-8 max-w-3xl text-center text-sm text-zinc-500 dark:text-zinc-400">

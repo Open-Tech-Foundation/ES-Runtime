@@ -1,22 +1,26 @@
-// Test-runner speed and memory as small multiples: one panel of runners per
-// suite shape. Wall time is the ranking column — rows are ordered fastest
-// first and numbered — and peak RSS sits beside it, because a runner that wins
-// on time can still cost the most RAM. Each panel is scaled to its own slowest
-// runner in each column: a 40-file run is seconds while a one-test run is
-// milliseconds, so bars compare runners within a shape, not shapes with each
-// other. `large` is the home-page card sizing.
+// Test-runner speed and memory as one matrix: a row per suite shape, a column
+// per runner, and a toggle between wall time and peak memory.
+//
+// A matrix rather than a panel of bars per shape, because the shapes span
+// three orders of magnitude (5 ms to 4 s): bars scaled per panel shrank the
+// fastest runner to a dot, and seven panels re-ranked the runners seven times,
+// so no runner could be followed down the page. Here the columns are ranked
+// once per measure and hold that order in every row, the number is the
+// figure itself, and each cell says how far it is from the best in its row.
+// The best cell is drawn in its runner's colour. The thin bar is
+// scaled within its row only, and never carries identity on its own: the
+// column header names the runner.
 //
 // Data comes from bench/test-runner/run.mjs via bench.results_test_runner
-// (median wall time), bench.test_runner_spread (its quartiles, shown on
-// hover), bench.results_test_runner_rss (peak memory of the whole process
-// tree) and bench.test_runner_method. Memory is hidden when it was not
-// measured, so the chart degrades to the wall-time comparison rather than
-// inventing bars.
+// (median wall time), bench.test_runner_spread (its quartiles, on hover),
+// bench.results_test_runner_rss (peak memory of the whole process tree) and
+// bench.test_runner_method. The memory toggle is hidden when memory was not
+// measured.
 //
 // NOTE: same compiler constraint as the other charts — non-render computations
 // use plain loops, dynamic styles are objects.
 import bench from "../src/benchmarks.js";
-import { LABELS, ORDER } from "../src/runtimes.js";
+import { LABELS } from "../src/runtimes.js";
 import RuntimeIcon from "./RuntimeIcon.jsx";
 
 const SHAPES = [
@@ -28,95 +32,91 @@ const SHAPES = [
   "ts_graph",
   "async_tests",
 ];
-// Vitest is a third-party runner, not a runtime, so it follows the runtimes.
-const RUNNER_LABELS = { vitest: "Vitest" };
-const META = {
-  bun: {
-    bar: "bg-rose-500 dark:bg-rose-400",
-    win: "text-rose-700 dark:text-rose-400 font-bold",
-  },
-  deno: {
-    bar: "bg-zinc-900 dark:bg-zinc-100",
-    win: "text-zinc-900 dark:text-zinc-100 font-bold",
-  },
-  esrun: {
-    bar: "bg-orange-500 dark:bg-orange-400",
-    win: "text-orange-700 dark:text-orange-400 font-bold",
-  },
-  vitest: {
-    bar: "bg-lime-600 dark:bg-lime-400",
-    win: "text-lime-700 dark:text-lime-400 font-bold",
-  },
+// What each shape isolates, so a row says why it is there.
+const HINTS = {
+  boot: "start-up",
+  one_file: "a small file",
+  one_file_large: "per-test cost",
+  many_files: "files, as each runner ships",
+  many_files_serial: "files, scheduling taken out",
+  ts_graph: "closest to a real suite",
+  async_tests: "awaiting each case",
 };
-const PLAIN = "text-zinc-600 dark:text-zinc-400 font-medium";
-const RANK = "text-zinc-400 dark:text-zinc-500";
-
-// The harness publishes each shape's label; the counts are the fallback.
-function shape(scenario) {
-  if (scenario.label) return scenario.label;
-  const files = scenario.files + " file" + (scenario.files === 1 ? "" : "s");
-  const tests =
-    scenario.tests.toLocaleString("en-US") + " test" + (scenario.tests === 1 ? "" : "s");
-  return files + " · " + tests;
-}
+// Every runner this chart knows. Columns are ranked per measure (see
+// `ranked`), so this order only decides ties. The esrun column is `esdev test`.
+const RUNNERS = ["bun", "deno", "esrun", "vitest"];
+const NAMES = { esrun: "esdev", vitest: "Vitest" };
+const BAR = {
+  bun: "bg-rose-500 dark:bg-rose-400",
+  deno: "bg-zinc-700 dark:bg-zinc-300",
+  esrun: "bg-orange-500 dark:bg-orange-400",
+  vitest: "bg-lime-600 dark:bg-lime-400",
+};
+// The best cell in a row is drawn in its runner's own colour, as the rest of
+// the site's charts mark a winner, so Bun stays rose wherever it leads.
+const WIN = {
+  bun: "font-semibold text-rose-600 dark:text-rose-400",
+  deno: "font-semibold text-zinc-900 dark:text-zinc-100",
+  esrun: "font-semibold text-orange-600 dark:text-orange-400",
+  vitest: "font-semibold text-lime-700 dark:text-lime-400",
+};
+const PLAIN = "font-medium text-zinc-800 dark:text-zinc-200";
+const MUTED = "text-zinc-400 dark:text-zinc-500";
+// The suite column stays put while a narrow screen scrolls the runners, so a
+// number is never read without its row. Its background matches the card's.
+const STICKY = "sticky left-0 z-10 bg-white dark:bg-zinc-900";
 
 function fmtMs(v) {
-  return typeof v === "number" ? v.toLocaleString("en-US") + " ms" : "n/a";
+  if (v >= 1000) return (v / 1000).toFixed(2) + " s";
+  if (v >= 100) return Math.round(v) + " ms";
+  return v.toFixed(1) + " ms";
 }
 
 function fmtMb(v) {
-  return typeof v === "number" ? v + " MB" : "n/a";
+  return v + " MB";
 }
 
-// Fastest first, so each panel is its own ranking. A runner with no number
-// sinks to the bottom rather than sorting as zero.
-function ranked(data, id, runners) {
-  const out = runners.slice();
-  out.sort((a, b) => {
-    const va = data[id]?.[a];
-    const vb = data[id]?.[b];
-    if (typeof va !== "number") return 1;
-    if (typeof vb !== "number") return -1;
-    return va - vb;
-  });
-  return out;
+function factor(v, best) {
+  const f = v / best;
+  return (f < 10 ? f.toFixed(1) : Math.round(f).toLocaleString("en-US")) + "×";
 }
 
-function maxOf(data, id, runners) {
-  let max = 0;
-  for (const rt of runners) {
-    const v = data[id]?.[rt];
-    if (typeof v === "number" && v > max) max = v;
-  }
-  return max;
-}
-
-// Lower is better in both columns, so the bar is the share of the slowest —
-// not the best — runner. A floor keeps the fastest bar visible when the spread
-// is 18×.
-function pct(data, id, rt, runners) {
-  const v = data[id]?.[rt];
-  const max = maxOf(data, id, runners);
-  if (typeof v !== "number" || !max) return 0;
-  return Math.max((v / max) * 100, 2) + "%";
-}
-
-function fastest(data, id, runners) {
+function rowStats(row) {
   let best = Infinity;
-  let winner = null;
-  for (const rt of runners) {
-    const v = data[id]?.[rt];
-    if (typeof v === "number" && v < best) {
-      best = v;
-      winner = rt;
-    }
+  let max = 0;
+  for (const rt of RUNNERS) {
+    const v = row?.[rt];
+    if (typeof v !== "number") continue;
+    if (v < best) best = v;
+    if (v > max) max = v;
   }
-  return winner;
+  return { best, max };
+}
+
+// Columns ranked best first by the geometric mean of a runner's figures over
+// the shapes: one order for every row, so a runner can be followed down the
+// table, and a mean that a single slow shape cannot dominate the way a sum
+// of milliseconds would.
+function ranked(runners, data, shapes) {
+  const score = {};
+  for (const rt of runners) {
+    let logs = 0;
+    let n = 0;
+    for (const id of shapes) {
+      const v = data[id]?.[rt];
+      if (typeof v === "number" && v > 0) {
+        logs += Math.log(v);
+        n++;
+      }
+    }
+    score[rt] = n === shapes.length ? logs / n : Infinity;
+  }
+  return runners.slice().sort((a, b) => score[a] - score[b]);
 }
 
 // The hover text: the command, and how firm the median is.
 function detail(command, cell) {
-  if (!cell) return command;
+  if (!cell) return command || "";
   return (
     command +
     " — median of " +
@@ -129,143 +129,153 @@ function detail(command, cell) {
   );
 }
 
-function runnersOf(data, id) {
-  const row = data[id] || {};
-  const out = [];
-  for (const rt of [...ORDER, "vitest"]) {
-    if (typeof row[rt] === "number") out.push(rt);
-  }
-  return out;
-}
-
-export default function TestRunnerChart({ large = false }) {
-  const data = bench.results_test_runner || {};
-  const rss = bench.results_test_runner_rss || {};
-  const spread = bench.test_runner_spread || {};
-  const method = bench.test_runner_method || {};
-  const shapes = SHAPES.filter((id) => method.scenarios?.[id] && data[id]);
-  const runners = runnersOf(data, shapes[0]);
-  const hasMemory = shapes.some((id) => maxOf(rss, id, runners) > 0);
-
-  const nameCls = large
-    ? "text-sm font-medium text-zinc-700 dark:text-zinc-300"
-    : "text-[11px] font-medium text-zinc-700 dark:text-zinc-300";
-  const headCls = large
-    ? "text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400"
-    : "text-[10px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400";
-  const timeCls = large ? "w-20 text-sm" : "w-16 text-[11px]";
-  const memCls = large ? "w-16 text-sm" : "w-12 text-[10px]";
-  const trackCls = large
-    ? "h-2.5 flex-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800"
-    : "h-2 flex-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800";
-  const rankCls = large
-    ? "hidden w-4 shrink-0 text-right text-sm tabular-nums sm:inline"
-    : "hidden w-3 shrink-0 text-right text-[10px] tabular-nums sm:inline";
-  // Two columns below sm — memory drops under the name — three from sm up.
-  const rowCls =
-    "grid items-center gap-x-2 gap-y-0.5 " +
-    (hasMemory
-      ? "grid-cols-[minmax(0,3fr)_minmax(0,5fr)] sm:grid-cols-[minmax(0,3fr)_minmax(0,5fr)_minmax(0,4fr)]"
-      : "grid-cols-[minmax(0,3fr)_minmax(0,5fr)]");
-  const pad = large
-    ? ""
-    : "mt-3 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900 sm:p-6";
-
-  return shapes.length > 0 ? (
-    <div className={pad}>
-      <div className={"mb-4 " + headCls + " " + rowCls}>
-        <div>Runner</div>
-        <div>Wall time (lower ↓)</div>
-        {hasMemory ? (
-          <div className="hidden sm:block">Peak memory, all processes (lower ↓)</div>
-        ) : null}
-      </div>
-      <div className="space-y-6">
+// One matrix: a row per shape, a column per runner. Rendered once per measure
+// and switched by visibility, because a list renders its rows once — a value
+// computed inside a row would not follow a toggle.
+function Matrix({ data, fmt, spread, bestWord, shapes, runners: all, method, large }) {
+  const runners = ranked(all, data, shapes);
+  // A grid rather than a <table>: the docs article styles every table inside
+  // it, and this one carries its own look. The roles keep it a table to
+  // assistive technology.
+  const grid = { gridTemplateColumns: "minmax(9.5rem, 1.6fr) repeat(" + runners.length + ", minmax(6.25rem, 1fr))" };
+  const cell = "border-t border-zinc-100 py-3 pl-3 text-right dark:border-zinc-800 sm:pl-4";
+  return (
+    <div className="-mx-1 overflow-x-auto px-1">
+      <div role="table" className="grid min-w-[520px]" style={grid}>
+        <div role="row" className="contents">
+          <div
+            role="columnheader"
+            className={STICKY + " pb-3 pr-4 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400"}
+          >
+            Suite
+          </div>
+          {runners.map((rt) => (
+            <div role="columnheader" className="pb-3 pl-3 text-right sm:pl-4" title={method.commands?.[rt]}>
+              <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-zinc-800 dark:text-zinc-200">
+                <RuntimeIcon name={rt} />
+                {NAMES[rt] || LABELS[rt] || rt}
+              </span>
+            </div>
+          ))}
+        </div>
         {shapes.map((id) => {
-          const order = ranked(data, id, runners);
-          const timeWin = fastest(data, id, runners);
-          const memWin = hasMemory ? fastest(rss, id, runners) : null;
+          const row = data[id] || {};
+          const { best, max } = rowStats(row);
           return (
-            <div>
-              <div className={"mb-3 " + (large ? "text-sm" : "text-[11px]") + " font-semibold text-zinc-700 dark:text-zinc-300"}>
-                {shape(method.scenarios[id])}
+            <div role="row" className="contents">
+              <div role="rowheader" className={STICKY + " border-t border-zinc-100 py-3 pr-4 dark:border-zinc-800"}>
+                <div className={(large ? "text-sm" : "text-[13px]") + " font-medium text-zinc-800 dark:text-zinc-200"}>
+                  {method.scenarios[id].label || id}
+                </div>
+                <div className={"text-xs " + MUTED}>{HINTS[id] || ""}</div>
               </div>
-              <div className={large ? "space-y-3" : "space-y-2"}>
-                {order.map((rt, index) => {
-                  const meta = META[rt] || { bar: "bg-zinc-400", win: "font-bold" };
-                  const t = data[id]?.[rt];
-                  const m = rss[id]?.[rt];
-                  const timeWon = rt === timeWin;
-                  const memWon = hasMemory && rt === memWin;
-                  return (
-                    <div className={rowCls} title={detail(method.commands?.[rt], spread[id]?.[rt])}>
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className={rankCls + " " + (timeWon ? meta.win : RANK)}>
-                          {index + 1}
-                        </span>
-                        <RuntimeIcon name={rt} />
-                        <span className="min-w-0">
-                          <span className={nameCls + " block truncate"}>
-                            {LABELS[rt] || RUNNER_LABELS[rt] || rt}
-                          </span>
-                          {hasMemory ? (
-                            <span
-                              className={
-                                "block truncate tabular-nums sm:hidden " +
-                                (memWon ? meta.win : PLAIN)
-                              }
-                            >
-                              {fmtMb(m)}
-                            </span>
-                          ) : null}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <div className={trackCls}>
-                          <div
-                            className={"h-full rounded-full " + meta.bar}
-                            style={{ width: pct(data, id, rt, runners) }}
-                          />
-                        </div>
-                        <span
-                          className={
-                            timeCls + " shrink-0 text-right tabular-nums " + (timeWon ? meta.win : PLAIN)
-                          }
-                        >
-                          {fmtMs(t)}
-                        </span>
-                      </div>
-                      {hasMemory ? (
-                        <div className="hidden items-center gap-1.5 sm:flex">
-                          <div className={trackCls}>
-                            <div
-                              className={"h-full rounded-full opacity-80 " + meta.bar}
-                              style={{ width: pct(rss, id, rt, runners) }}
-                            />
-                          </div>
-                          <span
-                            className={
-                              memCls + " shrink-0 text-right tabular-nums " + (memWon ? meta.win : PLAIN)
-                            }
-                          >
-                            {fmtMb(m)}
-                          </span>
-                        </div>
+              {runners.map((rt) => {
+                const v = row[rt];
+                const has = typeof v === "number";
+                const won = has && v === best;
+                return (
+                  <div
+                    role="cell"
+                    className={cell}
+                    title={spread ? detail(method.commands?.[rt], spread[id]?.[rt]) : method.commands?.[rt]}
+                  >
+                    <div className={"text-sm tabular-nums " + (won ? WIN[rt] : has ? PLAIN : MUTED)}>
+                      {has ? fmt(v) : "n/a"}
+                    </div>
+                    <div className="mt-1.5 ml-auto h-1 w-full max-w-[7rem] overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
+                      {has ? (
+                        <div
+                          className={"ml-auto h-full rounded-full " + BAR[rt]}
+                          style={{ width: Math.max((v / max) * 100, 3) + "%" }}
+                        />
                       ) : null}
                     </div>
-                  );
-                })}
-              </div>
+                    <div className={"mt-1 text-[11px] tabular-nums " + (won ? WIN[rt] : MUTED)}>
+                      {has ? (won ? bestWord : factor(v, best)) : ""}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           );
         })}
       </div>
-      <p className="mt-5 text-xs text-zinc-500 dark:text-zinc-400">
-        Rows are ranked by median wall time, fastest first; hover a row for its
-        spread. Each shape is scaled to its own slowest runner, so shorter is
-        faster. Memory is the peak of the whole process tree — workers and
-        per-file processes included, shared pages once — measured on separate
-        runs; the runtime's own code, already in the page cache, is not counted.
+    </div>
+  );
+}
+
+export default function TestRunnerChart({ large = false }) {
+  let metric = $state("time");
+  const times = bench.results_test_runner || {};
+  const rss = bench.results_test_runner_rss || {};
+  const spread = bench.test_runner_spread || {};
+  const method = bench.test_runner_method || {};
+  const shapes = SHAPES.filter((id) => method.scenarios?.[id] && times[id]);
+  const runners = RUNNERS.filter((rt) => shapes.some((id) => typeof times[id]?.[rt] === "number"));
+  const hasMemory = shapes.some((id) => rowStats(rss[id]).max > 0);
+  // Derived, so the header and toggle follow it; the tables are both
+  // rendered and shown by it.
+  const memory = $derived(metric === "memory" && hasMemory);
+
+  const pad = large
+    ? ""
+    : "mt-3 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900 sm:p-6";
+  const toggle = (active) =>
+    "rounded-full px-3 py-1 text-xs font-medium transition-colors " +
+    (active
+      ? "bg-white text-zinc-900 shadow-xs dark:bg-zinc-700 dark:text-zinc-100"
+      : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200");
+
+  return shapes.length > 0 ? (
+    <div className={pad}>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          {memory ? "Peak memory, all processes" : "Wall time, median of " + (method.reps || 15) + " runs"} ·
+          lower is better
+        </div>
+        {hasMemory ? (
+          <div role="group" aria-label="Measure" className="flex rounded-full bg-zinc-100 p-0.5 dark:bg-zinc-800">
+            <button type="button" aria-pressed={!memory} onclick={() => (metric = "time")} className={toggle(!memory)}>
+              Wall time
+            </button>
+            <button type="button" aria-pressed={memory} onclick={() => (metric = "memory")} className={toggle(memory)}>
+              Memory
+            </button>
+          </div>
+        ) : null}
+      </div>
+      <div className={memory ? "hidden" : ""}>
+        <Matrix
+          data={times}
+          fmt={fmtMs}
+          spread={spread}
+          bestWord="fastest"
+          shapes={shapes}
+          runners={runners}
+          method={method}
+          large={large}
+        />
+      </div>
+      {hasMemory ? (
+        <div className={memory ? "" : "hidden"}>
+          <Matrix
+            data={rss}
+            fmt={fmtMb}
+            spread={null}
+            bestWord="least"
+            shapes={shapes}
+            runners={runners}
+            method={method}
+            large={large}
+          />
+        </div>
+      ) : null}
+      <p className="mt-4 text-xs text-zinc-500 dark:text-zinc-400">
+        {memory
+          ? "Peak of every process the runner starts — workers and per-file processes included, shared pages once — measured on separate runs. The runtime's own code, already in the page cache, is not counted. "
+          : "Hover a cell for its spread. "}
+        Columns are ranked by each runner's geometric mean over every suite. Each row's bars are scaled to that
+        row; × is how far a cell is from the best in its row.
       </p>
     </div>
   ) : null;
