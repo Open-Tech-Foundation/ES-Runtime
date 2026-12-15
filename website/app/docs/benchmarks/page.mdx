@@ -378,7 +378,7 @@ Reproduce with `bench/pdf/run.sh`; see [Internals: PDF](/docs/internals/pdf).
 
 ## Test runner speed
 
-The same generated suite through `bun test`, `deno test`, `esdev test` and — the third-party baseline — `vitest run`. Wall time is measured around the process, so it includes discovery, module loading, execution and reporting; each figure is the median of 15 interleaved runs, and a run whose spread is too wide is re-measured rather than published. Memory is the peak of every process the runner starts, measured on separate runs in a cgroup of their own. Lower is better in both columns.
+The same generated suite through `bun test`, `deno test`, `esdev test` and — the third-party baseline — `vitest run`. Wall time is measured around the process, so it includes discovery, module loading, execution and reporting; each figure is the median of 15 interleaved runs, and a run whose spread is too wide is re-measured rather than published. Memory is shown two ways, measured on separate runs in a cgroup of their own: resident, the peak RSS of the runner's largest process, and total, the peak of memory the run allocated across every process it starts. Lower is better throughout.
 
 Each runner reads the API its own users write: `bun:test`, `Deno.test` with `@std/assert`, `vitest`, and [`runtime:test`](/api/test) for esdev. The cases are otherwise the same, and the last test in every file counts the ones before it, so a runner cannot look fast by doing less. Deno runs with `--no-check`: it type-checks by default and the others do not, and a type-checker is not a test runner. Node.js's built-in `node --test` is not compared: this chart is about the dedicated test runners a project adopts.
 
@@ -395,7 +395,7 @@ The shapes separate what a runner costs. One test is start-up; 1 000 tests in on
 
 <TestRunnerChart />
 
-The cases are deliberately small — a few operations and assertions each — so the number is the runner's overhead, not the cost of real test bodies. Memory leaves out the runtime's own code, which an earlier run already brought into the page cache; a runtime whose resident set is mostly mapped code therefore shows a small figure. The method, the quartiles and each runner's version are published with the data.
+The cases are deliberately small — a few operations and assertions each — so the number is the runner's overhead, not the cost of real test bodies. Resident memory includes the runtime's own code but counts one process, so it understates a runner that isolates files in workers or processes. Total counts every process, but not code an earlier run already brought into the page cache, so a runtime whose resident set is mostly its own binary — Bun's is about 26 of its 29 MB — shows a total well below its resident figure. Read the two together. The method, the quartiles and each runner's version are published with the data.
 
 ## Reproduce
 

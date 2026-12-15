@@ -13,7 +13,11 @@
 //
 // Data comes from bench/test-runner/run.mjs via bench.results_test_runner
 // (median wall time), bench.test_runner_spread (its quartiles, on hover),
-// bench.results_test_runner_rss (peak memory of the whole process tree) and
+// bench.results_test_runner_rss_largest (resident: peak RSS of the largest
+// process — the figure people mean by "how much RAM"), under it
+// bench.results_test_runner_rss (total: the peak of memory the run allocated
+// across all its processes, workers included, code already in the page cache
+// not counted, so it can be below resident), and
 // bench.test_runner_method. The memory toggle is hidden when memory was not
 // measured.
 //
@@ -132,7 +136,7 @@ function detail(command, cell) {
 // One matrix: a row per shape, a column per runner. Rendered once per measure
 // and switched by visibility, because a list renders its rows once — a value
 // computed inside a row would not follow a toggle.
-function Matrix({ data, fmt, spread, bestWord, shapes, runners: all, method, large }) {
+function Matrix({ data, fmt, spread, bestWord, extra, extraLabel, shapes, runners: all, method, large }) {
   const runners = ranked(all, data, shapes);
   // A grid rather than a <table>: the docs article styles every table inside
   // it, and this one carries its own look. The roles keep it a table to
@@ -193,6 +197,11 @@ function Matrix({ data, fmt, spread, bestWord, shapes, runners: all, method, lar
                     <div className={"mt-1 text-[11px] tabular-nums " + (won ? WIN[rt] : MUTED)}>
                       {has ? (won ? bestWord : factor(v, best)) : ""}
                     </div>
+                    {extra && typeof extra[id]?.[rt] === "number" ? (
+                      <div className={"text-[11px] tabular-nums " + MUTED}>
+                        {fmt(extra[id][rt]) + " " + extraLabel}
+                      </div>
+                    ) : null}
                   </div>
                 );
               })}
@@ -207,12 +216,13 @@ function Matrix({ data, fmt, spread, bestWord, shapes, runners: all, method, lar
 export default function TestRunnerChart({ large = false }) {
   let metric = $state("time");
   const times = bench.results_test_runner || {};
-  const rss = bench.results_test_runner_rss || {};
+  const total = bench.results_test_runner_rss || {};
+  const resident = bench.results_test_runner_rss_largest || {};
   const spread = bench.test_runner_spread || {};
   const method = bench.test_runner_method || {};
   const shapes = SHAPES.filter((id) => method.scenarios?.[id] && times[id]);
   const runners = RUNNERS.filter((rt) => shapes.some((id) => typeof times[id]?.[rt] === "number"));
-  const hasMemory = shapes.some((id) => rowStats(rss[id]).max > 0);
+  const hasMemory = shapes.some((id) => rowStats(resident[id]).max > 0);
   // Derived, so the header and toggle follow it; the tables are both
   // rendered and shown by it.
   const memory = $derived(metric === "memory" && hasMemory);
@@ -230,7 +240,7 @@ export default function TestRunnerChart({ large = false }) {
     <div className={pad}>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-          {memory ? "Peak memory, all processes" : "Wall time, median of " + (method.reps || 15) + " runs"} ·
+          {memory ? "Peak memory, resident and total" : "Wall time, median of " + (method.reps || 15) + " runs"} ·
           lower is better
         </div>
         {hasMemory ? (
@@ -259,7 +269,9 @@ export default function TestRunnerChart({ large = false }) {
       {hasMemory ? (
         <div className={memory ? "" : "hidden"}>
           <Matrix
-            data={rss}
+            data={resident}
+            extra={total}
+            extraLabel="total"
             fmt={fmtMb}
             spread={null}
             bestWord="least"
@@ -272,7 +284,7 @@ export default function TestRunnerChart({ large = false }) {
       ) : null}
       <p className="mt-4 text-xs text-zinc-500 dark:text-zinc-400">
         {memory
-          ? "Peak of every process the runner starts — workers and per-file processes included, shared pages once — measured on separate runs. The runtime's own code, already in the page cache, is not counted. "
+          ? "Resident is the peak RSS of the runner's largest process — its code included — and is what bars, × and the ranking use. Total is the peak of memory the run allocated across every process it starts, workers and per-file processes included; code already in memory is not counted, so a runtime whose resident set is mostly its own binary shows a total below its resident figure. Both are measured on separate runs. "
           : "Hover a cell for its spread. "}
         Columns are ranked by each runner's geometric mean over every suite. Each row's bars are scaled to that
         row; × is how far a cell is from the best in its row.
