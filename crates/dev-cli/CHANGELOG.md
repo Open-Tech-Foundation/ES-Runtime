@@ -26,6 +26,14 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ## [Unreleased]
 
+### Added
+
+- **A failing test now shows the source line that failed**, with `>` on the
+  line and a caret under the column, as the other runners do. The location is
+  the first user frame already used for snapshots, so it is the file the
+  developer wrote rather than a generated one, and a failure with no frame (a
+  test that never finished) keeps its old report.
+
 ## [0.32.0] - 2026-12-09
 
 ### Added

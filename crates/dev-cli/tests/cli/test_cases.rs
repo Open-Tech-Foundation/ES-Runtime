@@ -118,6 +118,40 @@ fileTest("uses it again", ({ shared }) => { if (shared !== 1) throw new Error("n
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A failing assertion points at the source line, as the other runners do:
+/// the line is shown with `>` and the column is marked, not just buried in a
+/// stack whose first frames are the harness's own.
+#[test]
+fn test_failure_shows_the_source_line() {
+    let dir = build_dir("t_source_frame");
+    write_in(
+        &dir,
+        "frame.test.js",
+        r#"import { expect, test } from "runtime:test";
+
+test("shows where", () => {
+  expect(2).toBe(3);
+});
+"#,
+    );
+    let out = esdev_in(&dir)
+        .args(["test"])
+        .output()
+        .expect("spawn esdev test");
+    let text = stdout(&out);
+    assert!(!out.status.success(), "{text}");
+    assert!(
+        text.contains("> 4 |   expect(2).toBe(3);"),
+        "the failing source line is not shown:\n{text}"
+    );
+    assert!(
+        text.lines()
+            .any(|line| line.trim_start().starts_with("|") && line.contains('^')),
+        "the failing column is not marked:\n{text}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A fixture that cannot be set up says why, in the test that needed it.
 #[test]
 fn test_fixture_mistakes_are_named() {

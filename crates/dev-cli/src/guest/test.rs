@@ -778,6 +778,47 @@ fn caller(stack: &str) -> Option<(PathBuf, u32, u32)> {
     })
 }
 
+/// The source lines around a failure, with the failing line marked and its
+/// column pointed at — the part every other runner prints and a bare stack
+/// makes the reader reconstruct from an editor.
+///
+/// The location comes from the same first user frame [`caller`] uses for
+/// snapshots. A failure with no frame in a file (a test that never finished),
+/// or a file that is no longer there, gets no frame rather than a guessed one.
+fn code_frame(detail: &str) -> Option<String> {
+    use std::fmt::Write as _;
+    let (path, line, column) = caller(detail)?;
+    let source = std::fs::read_to_string(path).ok()?;
+    let lines: Vec<&str> = source.lines().collect();
+    let failed = (line as usize).checked_sub(1)?;
+    let current = *lines.get(failed)?;
+    let width = line.to_string().len();
+    let mut out = String::new();
+    let first = failed.saturating_sub(2);
+    for (number, text) in lines[first..=failed].iter().enumerate() {
+        let number = first + number;
+        let marker = if number == failed { ">" } else { " " };
+        let _ = writeln!(
+            out,
+            "  {marker} {:>width$} | {text}",
+            number + 1,
+            width = width
+        );
+    }
+    let column = (column as usize)
+        .saturating_sub(1)
+        .min(current.chars().count());
+    let _ = writeln!(
+        out,
+        "    {:>width$} | {:column$}^",
+        "",
+        "",
+        width = width,
+        column = column
+    );
+    Some(out)
+}
+
 fn text_snapshot(bytes: &[u8]) -> Option<&str> {
     let text = std::str::from_utf8(bytes).ok()?;
     // UTF-8 control bytes other than whitespace make a file snapshot binary.
@@ -1498,6 +1539,9 @@ fn render(cases: &[Case]) -> (String, bool) {
         for line in detail.lines() {
             let _ = writeln!(out, "    {line}");
         }
+        if let Some(frame) = code_frame(detail) {
+            out.push_str(&frame);
+        }
     }
     // Named on its own line, because it is the one that is easy to leave in a
     // commit: the tally underneath it is otherwise a small green number, and a
@@ -1785,6 +1829,34 @@ impl FileSnapshots {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The frame shows up to two lines before the failure, marks the failing
+    /// one, and puts the caret under the reported column.
+    #[test]
+    fn a_code_frame_marks_the_failing_line_and_column() {
+        let dir = std::env::temp_dir().join(format!("esdev-frame-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.test.js");
+        std::fs::write(&file, "one\ntwo\nthree\nfour\n").unwrap();
+        let url = format!("file://{}", file.display());
+        let stack =
+            format!("Error: boom\n    at assertEquals (runtime:test:1:1)\n    at {url}:3:4\n");
+        let frame = code_frame(&stack).expect("a frame for a file that exists");
+        assert_eq!(
+            frame,
+            "    1 | one\n    2 | two\n  > 3 | three\n      |    ^\n"
+        );
+        // The first line has no context above it.
+        let first = code_frame(&format!("Error\n    at {url}:1:1\n")).unwrap();
+        assert_eq!(first, "  > 1 | one\n      | ^\n");
+        // A line past the end of the file, a missing file, and a stack with no
+        // file frame all give no frame rather than a guessed one.
+        assert_eq!(code_frame(&format!("Error\n    at {url}:99:1\n")), None);
+        let gone = format!("file://{}", dir.join("gone.js").display());
+        assert_eq!(code_frame(&format!("Error\n    at {gone}:1:1\n")), None);
+        assert_eq!(code_frame("Error\n    at runtime:test:1:1\n"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A changed line is one removal and one addition, with its unchanged
     /// neighbours shown once each as context.
