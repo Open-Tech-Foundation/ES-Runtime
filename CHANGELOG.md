@@ -25,7 +25,8 @@ namespace) is unstable and may change between minor releases until the API freez
 - **Test runner speed, side by side.** A new section runs the same generated
   suite through `bun test`, `deno test`, `esdev test` and the third-party
   baseline `vitest run`: one test, one file with 25, one file with 1 000, and
-  1 000 spread over 40 files. Wall time is measured around each process, so
+  1 000 spread over 40 files, that last both with each runner's shipped
+  parallelism and one file at a time. Wall time is measured around each process, so
   discovery, module loading, execution and reporting are all included. Each
   runner reads its users' own API (`bun:test`, `Deno.test` with
   `@std/assert`, `vitest`, `runtime:test`), with otherwise identical cases;

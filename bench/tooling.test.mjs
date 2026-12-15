@@ -11,6 +11,7 @@ import test from "node:test";
 import {
   RUNNERS,
   SCENARIOS,
+  argsFor,
   childEnv,
   memoryKb,
   memoryWrapper,
@@ -302,6 +303,21 @@ test("test-runner fixtures carry the same cases in each runner's own API", () =>
     assert.equal(existsSync(join(layout.boot.deno, "package.json")), false);
     assert.equal(existsSync(join(layout.boot.bun, "package.json")), true);
   });
+});
+
+test("the serial 40-file shape runs every runner one file at a time", () => {
+  const serial = SCENARIOS.find((s) => s.id === "many_files_serial");
+  const parallel = SCENARIOS.find((s) => s.id === "many_files");
+  assert.equal(serial.files, parallel.files);
+  assert.equal(serial.tests, parallel.tests);
+  const args = (id, scenario) => argsFor(RUNNERS.find((r) => r.id === id), scenario);
+  assert.deepEqual(args("vitest", serial), ["run", "--no-file-parallelism"]);
+  assert.deepEqual(args("esrun", serial), ["test", "--jobs=1"]);
+  // Bun and Deno already run files one at a time by default; their serial
+  // run is the same command as their shipped one.
+  for (const id of ["bun", "deno"]) assert.deepEqual(args(id, serial), args(id, parallel), id);
+  // No other shape changes any runner's arguments.
+  for (const runner of RUNNERS) assert.deepEqual(argsFor(runner, parallel), runner.args, runner.id);
 });
 
 test("test-runner children get a fixed environment", () => {

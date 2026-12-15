@@ -60,11 +60,22 @@ const ROOT = join(HERE, "..", "..");
 // one test is dominated by the runner starting; 1000 tests in one file adds
 // per-test cost; the same 1000 spread over 40 files adds discovery and the
 // runner's file isolation.
+//
+// The 40-file shape is run twice: with each runner's shipped parallelism —
+// what a user waits for — and `serial`, one file at a time, which takes the
+// scheduler and the core count out and leaves what a file costs each runner.
 export const SCENARIOS = [
   { id: "boot", files: 1, tests: 1, label: "1 file · 1 test" },
   { id: "one_file", files: 1, tests: 25, label: "1 file · 25 tests" },
   { id: "one_file_large", files: 1, tests: 1000, label: "1 file · 1000 tests" },
   { id: "many_files", files: 40, tests: 1000, label: "40 files · 1000 tests" },
+  {
+    id: "many_files_serial",
+    files: 40,
+    tests: 1000,
+    serial: true,
+    label: "40 files · one at a time",
+  },
 ];
 
 const REPS = Number(process.env.REPS || 15);
@@ -109,6 +120,9 @@ export const RUNNERS = [
     label: "bun test",
     command: () => binary("bun"),
     args: ["test"],
+    // Bun runs every file in one process unless `--parallel` is passed.
+    serial: [],
+    parallelism: "one process, files one after another (--parallel is opt-in)",
     dialect: {
       head: 'import { test, expect } from "bun:test";',
       test: "test",
@@ -131,6 +145,9 @@ export const RUNNERS = [
     // `@std/assert`, about 0.5 s on every run, cache or not — and the other
     // runners do not; a type-checker is not a test runner.
     args: ["test", "--quiet", "--cached-only", "--no-lock", "--no-check"],
+    // `deno test` runs files one at a time unless `--parallel` is passed.
+    serial: [],
+    parallelism: "files one at a time (--parallel is opt-in)",
     dialect: {
       head: 'import { assertEquals } from "jsr:@std/assert@1";',
       test: "Deno.test",
@@ -150,6 +167,8 @@ export const RUNNERS = [
     command: () =>
       executable(process.env.VITEST || join(HERE, "..", "node_modules", ".bin", "vitest")),
     args: ["run"],
+    serial: ["--no-file-parallelism"],
+    parallelism: "files in parallel in a worker pool",
     dialect: {
       head: 'import { test, expect } from "vitest";',
       test: "test",
@@ -166,6 +185,8 @@ export const RUNNERS = [
     label: "esdev test",
     command: () => executable(process.env.ESDEV || join(ROOT, "target", "release", "esdev")),
     args: ["test"],
+    serial: ["--jobs=1"],
+    parallelism: "files in parallel, one process each, up to min(cores, 8)",
     dialect: {
       head: 'import { test, expect } from "runtime:test";',
       test: "test",
@@ -321,6 +342,12 @@ function host(dir) {
 
 // --- measurement ------------------------------------------------------------
 
+/// The arguments `runner` gets for `scenario`: its own, plus the flags that
+/// make it run one file at a time on a `serial` shape.
+export function argsFor(runner, scenario) {
+  return scenario.serial ? [...runner.args, ...runner.serial] : runner.args;
+}
+
 /// What memory.py writes to stderr, in KiB: `tree` is the cgroup's peak for
 /// the whole process tree, `largest` the biggest single process. Either is
 /// null when it was not reported.
@@ -344,7 +371,8 @@ export function memoryWrapper(python = PYTHON, systemdRun = SYSTEMD_RUN) {
 /// largest }` with memory in MB (null when not measured), or `{ error }`.
 export function runOne(runner, scenario, layout, env, wrapper = null) {
   const cwd = layout[scenario.id][runner.id];
-  const command = wrapper ? [...wrapper, runner.bin, ...runner.args] : [runner.bin, ...runner.args];
+  const own = argsFor(runner, scenario);
+  const command = wrapper ? [...wrapper, runner.bin, ...own] : [runner.bin, ...own];
   const started = performance.now();
   const result = spawnSync(command[0], command.slice(1), {
     cwd,
@@ -516,15 +544,16 @@ function main() {
             apis: Object.fromEntries(runners.map((r) => [r.id, r.dialect.head])),
             versions: Object.fromEntries(runners.map((r) => [r.id, version(r, env)])),
             scenarios: Object.fromEntries(
-              SCENARIOS.map((s) => [s.id, { files: s.files, tests: s.tests }]),
+              SCENARIOS.map((s) => [s.id, { files: s.files, tests: s.tests, serial: Boolean(s.serial) }]),
             ),
+            serial_flags: Object.fromEntries(runners.map((r) => [r.id, r.serial.join(" ")])),
             host: where,
             reps: REPS,
             aggregate: "median",
             spread: "test_runner_spread holds each cell's quartiles",
             noise_limit: NOISE,
             warm: "one discarded run per cell; Deno's dependency cached before timing",
-            parallelism: "each runner's shipped defaults",
+            parallelism: Object.fromEntries(runners.map((r) => [r.id, r.parallelism])),
             output: "discarded (stdout and stderr are captured only to count tests)",
             memory: `MB, median of ${MEM_REPS} untimed passes, each in a cgroup of its own: results_test_runner_rss is the cgroup's memory.peak (the whole process tree, workers and per-file processes included, shared pages once; page cache an earlier run brought in is not counted), results_test_runner_rss_largest the largest single process (getrusage ru_maxrss)`,
           },
@@ -538,13 +567,13 @@ function main() {
 
   const width = 12;
   console.log(`Test runner speed — wall time, median of ${REPS}, lower is better`);
-  console.log(`${"suite".padEnd(22)}${runners.map((r) => r.label.padStart(width)).join("")}`);
+  console.log(`${"suite".padEnd(26)}${runners.map((r) => r.label.padStart(width)).join("")}`);
   for (const scenario of SCENARIOS) {
     const cells = runners.map((r) => {
       const v = results[scenario.id][r.id];
       return (v == null ? "n/a" : `${Math.round(v)} ms`).padStart(width);
     });
-    console.log(`${scenario.label.padEnd(22)}${cells.join("")}`);
+    console.log(`${scenario.label.padEnd(26)}${cells.join("")}`);
   }
 
   for (const [title, table] of [
@@ -553,18 +582,18 @@ function main() {
   ]) {
     if (!Object.values(table).some((row) => Object.keys(row).length > 0)) continue;
     console.log(`\n${title}`);
-    console.log(`${"suite".padEnd(22)}${runners.map((r) => r.label.padStart(width)).join("")}`);
+    console.log(`${"suite".padEnd(26)}${runners.map((r) => r.label.padStart(width)).join("")}`);
     for (const scenario of SCENARIOS) {
       const cells = runners.map((r) => {
         const v = table[scenario.id][r.id];
         return (v == null ? "n/a" : `${v} MB`).padStart(width);
       });
-      console.log(`${scenario.label.padEnd(22)}${cells.join("")}`);
+      console.log(`${scenario.label.padEnd(26)}${cells.join("")}`);
     }
   }
   console.log(`\nhost: ${where.cpu}, ${where.cores} cores`);
   console.log("fixtures: bench/test-runner/.fixtures (generated)");
-  console.log("each runner uses its shipped parallelism; output is discarded");
+  console.log("each runner uses its shipped parallelism, except the one-at-a-time row; output is discarded");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
