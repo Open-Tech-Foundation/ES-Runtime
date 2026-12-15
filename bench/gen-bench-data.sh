@@ -91,7 +91,9 @@ preflight() {
     [ -x "$esdev" ] || problems+=("test_runner needs esdev at $esdev — cargo build --release -p es-runtime-dev-cli")
     [ -x node_modules/.bin/vitest ] || problems+=("test_runner needs vitest — (cd bench && pnpm install)")
     command -v python3 >/dev/null 2>&1 ||
-      problems+=("test_runner needs python3 to read peak RSS (getrusage)")
+      problems+=("test_runner needs python3 to read peak memory")
+    command -v systemd-run >/dev/null 2>&1 ||
+      problems+=("test_runner needs systemd-run (cgroup v2) to read whole-tree memory")
     for runner in bun deno; do
       command -v "$runner" >/dev/null 2>&1 || problems+=("test_runner needs $runner on PATH")
     done
@@ -322,6 +324,7 @@ bun -e '
     "groups",
     "results_test_runner",
     "results_test_runner_rss",
+    "results_test_runner_rss_largest",
     "test_runner_spread",
   ]);
   for (const f of fragments) {

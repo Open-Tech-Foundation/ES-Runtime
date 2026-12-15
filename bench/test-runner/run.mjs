@@ -34,10 +34,13 @@
 // published beside it, and a cell whose IQR is more than TEST_RUNNER_NOISE of
 // its median fails the run: a noisy publish is re-run, not published.
 //
-// Peak RSS is measured on the warm-up pass through maxrss.py, because a python
-// start-up around a timed 18 ms run would distort the number. It is the
-// runner process's own high-water mark, the same measure bench/run.sh uses;
-// workers the runner forks are not added to it.
+// Memory is measured on MEM_REPS passes of its own, never on a timed one,
+// because the wrapper's start-up would distort an 18 ms run. Each pass runs
+// in a cgroup of its own (`systemd-run --user --scope`) through memory.py,
+// which reports the cgroup's peak — the whole process tree, so a runner that
+// isolates files in processes or workers shows everything it occupies — and
+// the largest single process, the measure bench/run.sh uses. Both are the
+// median of the passes.
 //
 // Usage:
 //   node bench/test-runner/run.mjs                 # human table
@@ -68,8 +71,10 @@ const REPS = Number(process.env.REPS || 15);
 const NOISE = Number(process.env.TEST_RUNNER_NOISE || 0.1);
 const TIMEOUT_MS = Number(process.env.TEST_RUNNER_TIMEOUT_MS || 180000);
 const FIXTURES = join(HERE, ".fixtures");
-const MAXRSS = join(HERE, "maxrss.py");
+const MEM_REPS = Number(process.env.MEM_REPS || 5);
+const MEMORY = join(HERE, "memory.py");
 const PYTHON = binary("python3");
+const SYSTEMD_RUN = binary("systemd-run");
 
 // --- runners ----------------------------------------------------------------
 
@@ -316,22 +321,32 @@ function host(dir) {
 
 // --- measurement ------------------------------------------------------------
 
-/// The high-water mark `maxrss.py` writes to stderr, in KiB.
-export function maxRssKb(output) {
-  const m = output.match(/^MAXRSS_KB=(\d+)$/m);
-  return m ? Number(m[1]) : null;
+/// What memory.py writes to stderr, in KiB: `tree` is the cgroup's peak for
+/// the whole process tree, `largest` the biggest single process. Either is
+/// null when it was not reported.
+export function memoryKb(output) {
+  const tree = output.match(/^TREE_KB=(\d+)$/m);
+  const largest = output.match(/^MAXRSS_KB=(\d+)$/m);
+  return { tree: tree ? Number(tree[1]) : null, largest: largest ? Number(largest[1]) : null };
 }
 
-/// One run of one runner over one scenario. `withMemory` wraps it in
-/// maxrss.py, which is only done on the warm-up pass so that no python
-/// start-up lands inside a timed run. Returns `{ ms, rss }`, or `{ error }`.
-export function runOne(runner, scenario, layout, env, withMemory = false) {
+/// How a memory pass is started: memory.py inside a scope of its own, so the
+/// cgroup's peak is this run's alone. Without systemd-run only the largest
+/// process can be read; without python3, nothing.
+export function memoryWrapper(python = PYTHON, systemdRun = SYSTEMD_RUN) {
+  if (!python) return null;
+  if (!systemdRun) return [python, MEMORY];
+  return [systemdRun, "--user", "--scope", "--quiet", "--", python, MEMORY];
+}
+
+/// One run of one runner over one scenario. `wrapper`, given on memory passes
+/// only, is the command prefix from memoryWrapper. Returns `{ ms, tree,
+/// largest }` with memory in MB (null when not measured), or `{ error }`.
+export function runOne(runner, scenario, layout, env, wrapper = null) {
   const cwd = layout[scenario.id][runner.id];
-  const wrapped = withMemory && PYTHON !== null;
-  const bin = wrapped ? PYTHON : runner.bin;
-  const args = wrapped ? [MAXRSS, runner.bin, ...runner.args] : runner.args;
+  const command = wrapper ? [...wrapper, runner.bin, ...runner.args] : [runner.bin, ...runner.args];
   const started = performance.now();
-  const result = spawnSync(bin, args, {
+  const result = spawnSync(command[0], command.slice(1), {
     cwd,
     env,
     encoding: "utf8",
@@ -346,8 +361,9 @@ export function runOne(runner, scenario, layout, env, withMemory = false) {
       error: result.error?.message || `exit ${result.status}, ${passed ?? "?"} of ${scenario.tests} tests`,
     };
   }
-  const kb = wrapped ? maxRssKb(output) : null;
-  return { ms, rss: kb == null ? null : Math.round(kb / 1024) };
+  const kb = wrapper ? memoryKb(output) : { tree: null, largest: null };
+  const mb = (v) => (v == null ? null : Math.round(v / 1024));
+  return { ms, tree: mb(kb.tree), largest: mb(kb.largest) };
 }
 
 function shuffle(items) {
@@ -384,7 +400,18 @@ function main() {
   }
   const layout = writeFixtures(FIXTURES, runners);
   const env = childEnv(process.env, join(FIXTURES, ".deno"));
+  // systemd-run reaches the user's service manager through these; they are
+  // passed on memory passes only, and change nothing a reporter does.
+  const memoryEnv = { ...env };
+  for (const key of ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
+    if (process.env[key] !== undefined) memoryEnv[key] = process.env[key];
+  }
+  const wrapper = memoryWrapper();
   const problems = [];
+  if (!wrapper) problems.push("memory not measured: python3 not found");
+  else if (wrapper[0] !== SYSTEMD_RUN) {
+    problems.push("whole-tree memory not measured: systemd-run not found (needs cgroup v2)");
+  }
 
   const deno = runners.find((runner) => runner.id === "deno");
   if (deno) {
@@ -398,21 +425,21 @@ function main() {
   const results = {};
   const spread = {};
   const memory = {};
+  const largest = {};
   for (const scenario of SCENARIOS) {
     results[scenario.id] = {};
     spread[scenario.id] = {};
     memory[scenario.id] = {};
+    largest[scenario.id] = {};
     const samples = Object.fromEntries(runners.map((runner) => [runner.id, []]));
     const failed = new Set();
     // One warm-up round, discarded: fills the page cache and the runners' own
-    // caches, and is where peak RSS is read.
+    // caches.
     for (const runner of shuffle(runners)) {
-      const warm = runOne(runner, scenario, layout, env, true);
+      const warm = runOne(runner, scenario, layout, env);
       if (warm.error) {
         failed.add(runner.id);
         problems.push(`${scenario.id}/${runner.id}: ${warm.error}`);
-      } else if (warm.rss != null) {
-        memory[scenario.id][runner.id] = warm.rss;
       }
     }
     for (let rep = 0; rep < REPS; rep++) {
@@ -430,8 +457,31 @@ function main() {
       }
       process.stderr.write(`  ${scenario.id}: repetition ${rep + 1}/${REPS}\n`);
     }
+    // Memory passes, after the timed ones and interleaved the same way.
+    const trees = Object.fromEntries(runners.map((runner) => [runner.id, []]));
+    const largests = Object.fromEntries(runners.map((runner) => [runner.id, []]));
+    for (let rep = 0; wrapper && rep < MEM_REPS; rep++) {
+      for (const runner of shuffle(runners)) {
+        if (failed.has(runner.id)) continue;
+        const run = runOne(runner, scenario, layout, memoryEnv, wrapper);
+        if (run.error) {
+          failed.add(runner.id);
+          problems.push(`${scenario.id}/${runner.id}: memory pass: ${run.error}`);
+          continue;
+        }
+        if (run.tree != null) trees[runner.id].push(run.tree);
+        if (run.largest != null) largests[runner.id].push(run.largest);
+      }
+    }
     for (const runner of runners) {
       if (failed.has(runner.id)) continue;
+      const tree = summarise(trees[runner.id]);
+      const big = summarise(largests[runner.id]);
+      if (tree) memory[scenario.id][runner.id] = Math.round(tree.median);
+      if (big) largest[scenario.id][runner.id] = Math.round(big.median);
+      if (wrapper?.[0] === SYSTEMD_RUN && !tree) {
+        problems.push(`${scenario.id}/${runner.id}: the scope reported no memory.peak (cgroup v2 needed)`);
+      }
       const cell = summarise(samples[runner.id]);
       results[scenario.id][runner.id] = cell.median;
       spread[scenario.id][runner.id] = { p25: cell.p25, p75: cell.p75, n: cell.n };
@@ -459,6 +509,7 @@ function main() {
         {
           results_test_runner: results,
           results_test_runner_rss: memory,
+          results_test_runner_rss_largest: largest,
           test_runner_spread: spread,
           test_runner_method: {
             commands: Object.fromEntries(runners.map((r) => [r.id, `${r.label}`])),
@@ -475,8 +526,7 @@ function main() {
             warm: "one discarded run per cell; Deno's dependency cached before timing",
             parallelism: "each runner's shipped defaults",
             output: "discarded (stdout and stderr are captured only to count tests)",
-            memory:
-              "peak RSS in MB of one runner process, read in KiB via getrusage on one warm-up run; workers or per-file test processes it spawns are not included",
+            memory: `MB, median of ${MEM_REPS} untimed passes, each in a cgroup of its own: results_test_runner_rss is the cgroup's memory.peak (the whole process tree, workers and per-file processes included, shared pages once; page cache an earlier run brought in is not counted), results_test_runner_rss_largest the largest single process (getrusage ru_maxrss)`,
           },
         },
         null,
@@ -497,19 +547,20 @@ function main() {
     console.log(`${scenario.label.padEnd(22)}${cells.join("")}`);
   }
 
-  const measured = Object.values(memory).some((row) => Object.keys(row).length > 0);
-  if (measured) {
-    console.log("\nPeak RSS — runner process, MB, lower is better");
+  for (const [title, table] of [
+    ["Peak memory — whole process tree, MB, lower is better", memory],
+    ["Peak RSS — largest single process, MB", largest],
+  ]) {
+    if (!Object.values(table).some((row) => Object.keys(row).length > 0)) continue;
+    console.log(`\n${title}`);
     console.log(`${"suite".padEnd(22)}${runners.map((r) => r.label.padStart(width)).join("")}`);
     for (const scenario of SCENARIOS) {
       const cells = runners.map((r) => {
-        const v = memory[scenario.id][r.id];
+        const v = table[scenario.id][r.id];
         return (v == null ? "n/a" : `${v} MB`).padStart(width);
       });
       console.log(`${scenario.label.padEnd(22)}${cells.join("")}`);
     }
-  } else {
-    console.log("\npeak RSS: python3 not found — memory not measured");
   }
   console.log(`\nhost: ${where.cpu}, ${where.cores} cores`);
   console.log("fixtures: bench/test-runner/.fixtures (generated)");

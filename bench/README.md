@@ -941,14 +941,21 @@ Output is discarded; each runner's own reporter still runs, as it does for a
 user, but nothing is ranked by what it printed. LLRT ships no test runner, so
 it is absent rather than null.
 
-Peak RSS is published as `results_test_runner_rss` from the warm-up run, via
-`getrusage(RUSAGE_CHILDREN)` in `test-runner/maxrss.py` — the same measure
-`bench/run.sh` falls back to when GNU time is absent. It is one runner
-process's high-water mark: workers or per-file test processes it spawns are
-not added, so a runner that isolates each file (esdev) or forks a pool
-(Vitest) can look smaller than the total it occupies. The wrapper is never
-used on a timed pass, because a Python start-up around an 18 ms run would
-distort the wall time. Without `python3` the chart shows wall time alone.
+Memory is measured on `MEM_REPS` (default 5) passes of its own, never on a
+timed one, each in a cgroup of its own (`systemd-run --user --scope`, through
+`test-runner/memory.py`); both figures are the median of the passes.
+`results_test_runner_rss` is the cgroup's `memory.peak`: the whole process
+tree, so the workers Vitest forks and the per-file processes esdev starts are
+all counted, and a page shared between them is counted once. It is the memory
+the run adds: page cache brought in by an earlier run — the runtime's own
+binary, read by the warm-up — is charged to that run, not this one, so a
+runtime whose resident set is mostly mapped code (Bun: about 3 MB anonymous
+of 29 MB resident) shows a small figure. `results_test_runner_rss_largest` is
+the largest single process (`getrusage` `ru_maxrss`, as `bench/run.sh`
+measures), shared pages counted in full; between the two, a runner that
+isolates files shows what one process costs and what the isolation costs. A
+publish needs `python3` and `systemd-run` on cgroup v2; without them the run
+says what it could not measure and `BENCH_JSON` refuses to publish.
 
 Fixtures are generated under `bench/test-runner/.fixtures/`, not tracked.
 What the timer does not show — failure output and the controls each runner

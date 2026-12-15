@@ -8,7 +8,16 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import { RUNNERS, SCENARIOS, childEnv, maxRssKb, runOne, summarise, writeFixtures } from "./test-runner/run.mjs";
+import {
+  RUNNERS,
+  SCENARIOS,
+  childEnv,
+  memoryKb,
+  memoryWrapper,
+  runOne,
+  summarise,
+  writeFixtures,
+} from "./test-runner/run.mjs";
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
 const hasPython = spawnSync("python3", ["-c", ""], { encoding: "utf8" }).status === 0;
@@ -123,18 +132,44 @@ test("a re-measured test-runner section drops a runner it no longer reports", ()
   });
 });
 
-test("maxrss.py reports the child's peak RSS and nothing else", { skip: !hasPython }, () => {
-  const script = new URL("./test-runner/maxrss.py", import.meta.url).pathname;
-  const child = "const a = Buffer.alloc(8 * 1024 * 1024); a.fill(1);";
-  const result = spawnSync("python3", [script, process.execPath, "-e", child], { encoding: "utf8" });
+const hasScope =
+  hasPython &&
+  spawnSync("systemd-run", ["--user", "--scope", "--quiet", "--", "true"], { encoding: "utf8" }).status === 0;
+
+// The control the memory figures rest on: four processes holding 8 MB each.
+// The tree must count all four; the largest-process figure only one.
+test("memory.py reports the whole tree inside a scope, and the largest process", { skip: !hasScope }, () => {
+  const script = new URL("./test-runner/memory.py", import.meta.url).pathname;
+  const child = "Buffer.alloc(8 << 20).fill(1); setTimeout(() => {}, 400);";
+  const parent = `const { spawn } = require("node:child_process");
+    let left = 4;
+    for (let i = 0; i < 4; i++) spawn(process.execPath, ["-e", ${JSON.stringify(child)}]).on("exit", () => --left || process.exit(0));`;
+  const result = spawnSync(
+    "systemd-run",
+    ["--user", "--scope", "--quiet", "--", "python3", script, process.execPath, "-e", parent],
+    { encoding: "utf8" },
+  );
   assert.equal(result.status, 0, result.stderr);
-  const kb = maxRssKb(result.stderr);
-  // 8 MB of live memory, plus the runtime itself.
-  assert.ok(kb > 8000, `expected the child's 8 MB to be counted, got ${kb} KiB`);
-  assert.equal(maxRssKb("no marker here\n"), null);
-  assert.equal(maxRssKb("MAXRSS_KB=not-a-number\n"), null);
+  const { tree, largest } = memoryKb(result.stderr);
+  assert.ok(tree >= 4 * 8 * 1024, `the tree should hold four 8 MB children, got ${tree} KiB`);
+  assert.ok(largest >= 8 * 1024, `the largest process should hold 8 MB, got ${largest} KiB`);
+  // Each child's 8 MB is in the tree; one process cannot hold all four.
+  assert.ok(largest < tree, `largest ${largest} KiB, tree ${tree} KiB`);
 });
 
+test("memory output is read, and a missing figure is null", () => {
+  assert.deepEqual(memoryKb("TREE_KB=2048\nMAXRSS_KB=1024\n"), { tree: 2048, largest: 1024 });
+  assert.deepEqual(memoryKb("MAXRSS_KB=1024\n"), { tree: null, largest: 1024 });
+  assert.deepEqual(memoryKb("TREE_KB=nope\n"), { tree: null, largest: null });
+  // Memory passes run in a scope of their own when systemd-run is there, with
+  // the largest process alone when it is not, and not at all without python3.
+  const scoped = memoryWrapper("py", "sr");
+  assert.deepEqual(scoped.slice(0, 5), ["sr", "--user", "--scope", "--quiet", "--"]);
+  assert.equal(scoped[5], "py");
+  assert.match(scoped[6], /memory\.py$/);
+  assert.equal(memoryWrapper("py", null).length, 2);
+  assert.equal(memoryWrapper(null, "sr"), null);
+});
 for (const key of ["pg_qps_method", "mysql_qps_method"]) {
   test(`${key} replaces measured row metadata and preserves unmeasured rows`, () => {
     temporary((dir) => {

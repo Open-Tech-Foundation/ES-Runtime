@@ -38,9 +38,12 @@ namespace) is unstable and may change between minor releases until the API freez
   with skipped cases and one missing a file, and require each to be
   rejected. `node
   --test` is left out: this compares the dedicated runners a project adopts,
-  not the runtime's own harness. Published as `results_test_runner`, with
-  per-process peak RSS as `results_test_runner_rss`; the host's core count
-  and each runner's shipped parallelism are in `test_runner_method`.
+  not the runtime's own harness. Published as `results_test_runner`. Memory is
+  measured on untimed passes, each in a cgroup of its own: the whole process
+  tree's peak (workers and per-file processes included) as
+  `results_test_runner_rss`, and the largest single process as
+  `results_test_runner_rss_largest`. The host's core count and each runner's
+  shipped parallelism are in `test_runner_method`.
   Failure-output and control-surface observations are in
   `bench/test-runner/DX.md`.
 

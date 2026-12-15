@@ -140,6 +140,11 @@ const sections = [
   ["build_time", () => data.build_time, "SECTIONS=buildtime"],
   ["results_test_runner", () => data.results_test_runner, "SECTIONS=test_runner"],
   ["results_test_runner_rss", () => data.results_test_runner_rss, "SECTIONS=test_runner"],
+  [
+    "results_test_runner_rss_largest",
+    () => data.results_test_runner_rss_largest,
+    "SECTIONS=test_runner",
+  ],
   ["results_pg_qps", () => data.results_pg_qps, "SECTIONS=pg_qps"],
   ["results_mysql_qps", () => data.results_mysql_qps, "SECTIONS=mysql_qps"],
   [
@@ -209,6 +214,10 @@ if (runtimes.includes("esrun")) {
     ]),
     ...Object.entries(data.results_test_runner_rss || {}).map(([k, v]) => [
       `results_test_runner_rss.${k}`,
+      v,
+    ]),
+    ...Object.entries(data.results_test_runner_rss_largest || {}).map(([k, v]) => [
+      `results_test_runner_rss_largest.${k}`,
       v,
     ]),
     ...Object.entries(data.results_images || {}).map(([k, v]) => [
