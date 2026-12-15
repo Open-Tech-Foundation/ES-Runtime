@@ -4428,5 +4428,388 @@ export default {
       "llrt": "ok",
       "esrun": "ok"
     }
+  },
+  "results_test_runner": {
+    "boot": {
+      "bun": 5.2,
+      "deno": 54.2,
+      "vitest": 332.2,
+      "esrun": 19
+    },
+    "one_file": {
+      "bun": 5.5,
+      "deno": 51,
+      "vitest": 332.1,
+      "esrun": 24.6
+    },
+    "one_file_large": {
+      "bun": 8.5,
+      "deno": 87.6,
+      "vitest": 407.9,
+      "esrun": 103.2
+    },
+    "many_files": {
+      "bun": 14.2,
+      "deno": 1536.8,
+      "vitest": 928,
+      "esrun": 173.3
+    },
+    "many_files_serial": {
+      "bun": 14.2,
+      "deno": 1542.9,
+      "vitest": 4096.8,
+      "esrun": 852.4
+    },
+    "ts_graph": {
+      "bun": 28.1,
+      "deno": 2190.4,
+      "vitest": 1346.8,
+      "esrun": 415.7
+    },
+    "async_tests": {
+      "bun": 9.3,
+      "deno": 87.5,
+      "vitest": 408.3,
+      "esrun": 103.6
+    }
+  },
+  "test_runner_method": {
+    "commands": {
+      "bun": "bun test",
+      "deno": "deno test",
+      "vitest": "vitest run",
+      "esrun": "esdev test"
+    },
+    "apis": {
+      "bun": "import { test, expect } from \"bun:test\";",
+      "deno": "import { assertEquals } from \"jsr:@std/assert@1\";",
+      "vitest": "import { test, expect } from \"vitest\";",
+      "esrun": "import { test, expect } from \"runtime:test\";"
+    },
+    "versions": {
+      "bun": "1.4.5",
+      "deno": "deno 2.9.7 (stable, release, x86_64-unknown-linux-gnu)",
+      "vitest": "vitest/5.1.2 linux-x64 node-v26.15.0",
+      "esrun": "esdev 0.32.0"
+    },
+    "scenarios": {
+      "boot": {
+        "label": "1 file · 1 test",
+        "files": 1,
+        "tests": 1,
+        "serial": false
+      },
+      "one_file": {
+        "label": "1 file · 25 tests",
+        "files": 1,
+        "tests": 25,
+        "serial": false
+      },
+      "one_file_large": {
+        "label": "1 file · 1000 tests",
+        "files": 1,
+        "tests": 1000,
+        "serial": false
+      },
+      "many_files": {
+        "label": "40 files · 1000 tests",
+        "files": 40,
+        "tests": 1000,
+        "serial": false
+      },
+      "many_files_serial": {
+        "label": "40 files · one at a time",
+        "files": 40,
+        "tests": 1000,
+        "serial": true
+      },
+      "ts_graph": {
+        "label": "40 .ts files · 200-module graph",
+        "files": 40,
+        "tests": 1000,
+        "serial": false
+      },
+      "async_tests": {
+        "label": "1 file · 1000 async tests",
+        "files": 1,
+        "tests": 1000,
+        "serial": false
+      }
+    },
+    "serial_flags": {
+      "bun": "",
+      "deno": "",
+      "vitest": "--no-file-parallelism",
+      "esrun": "--jobs=1"
+    },
+    "host": {
+      "cpu": "Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz",
+      "cores": 12,
+      "kernel": "linux 6.12.121+deb13-amd64",
+      "fixtures_on_rotational_disk": false
+    },
+    "reps": 15,
+    "aggregate": "median",
+    "spread": "test_runner_spread holds each cell's quartiles",
+    "noise_limit": 0.1,
+    "warm": "one discarded run per cell; Deno's dependency cached before timing",
+    "parallelism": {
+      "bun": "one process, files one after another (--parallel is opt-in)",
+      "deno": "files one at a time (--parallel is opt-in)",
+      "vitest": "files in parallel in a worker pool",
+      "esrun": "files in parallel, one process each, up to min(cores, 8)"
+    },
+    "isolation": {
+      "bun": "none by default: files share one global and module registry (--isolate is opt-in)",
+      "deno": null,
+      "vitest": "each file isolated (isolate: true by default), forks pool",
+      "esrun": "each file in its own process"
+    },
+    "output": "discarded (stdout and stderr are captured only to count tests)",
+    "memory": "MB, median of 5 untimed passes, each in a cgroup of its own: results_test_runner_rss is the cgroup's memory.peak (the whole process tree, workers and per-file processes included, shared pages once; page cache an earlier run brought in is not counted), results_test_runner_rss_largest the largest single process (getrusage ru_maxrss)"
+  },
+  "results_test_runner_rss": {
+    "boot": {
+      "bun": 3,
+      "deno": 92,
+      "vitest": 100,
+      "esrun": 14
+    },
+    "one_file": {
+      "bun": 3,
+      "deno": 92,
+      "vitest": 103,
+      "esrun": 18
+    },
+    "one_file_large": {
+      "bun": 5,
+      "deno": 100,
+      "vitest": 133,
+      "esrun": 56
+    },
+    "many_files": {
+      "bun": 6,
+      "deno": 96,
+      "vitest": 345,
+      "esrun": 105
+    },
+    "many_files_serial": {
+      "bun": 6,
+      "deno": 96,
+      "vitest": 111,
+      "esrun": 20
+    },
+    "ts_graph": {
+      "bun": 17,
+      "deno": 100,
+      "vitest": 426,
+      "esrun": 128
+    },
+    "async_tests": {
+      "bun": 6,
+      "deno": 100,
+      "vitest": 132,
+      "esrun": 56
+    }
+  },
+  "results_test_runner_rss_largest": {
+    "boot": {
+      "bun": 25,
+      "deno": 113,
+      "vitest": 122,
+      "esrun": 38
+    },
+    "one_file": {
+      "bun": 26,
+      "deno": 114,
+      "vitest": 123,
+      "esrun": 46
+    },
+    "one_file_large": {
+      "bun": 31,
+      "deno": 126,
+      "vitest": 128,
+      "esrun": 87
+    },
+    "many_files": {
+      "bun": 32,
+      "deno": 118,
+      "vitest": 129,
+      "esrun": 47
+    },
+    "many_files_serial": {
+      "bun": 32,
+      "deno": 118,
+      "vitest": 129,
+      "esrun": 47
+    },
+    "ts_graph": {
+      "bun": 43,
+      "deno": 123,
+      "vitest": 135,
+      "esrun": 52
+    },
+    "async_tests": {
+      "bun": 33,
+      "deno": 126,
+      "vitest": 127,
+      "esrun": 86
+    }
+  },
+  "test_runner_spread": {
+    "boot": {
+      "bun": {
+        "p25": 5.1,
+        "p75": 5.4,
+        "n": 15
+      },
+      "deno": {
+        "p25": 51.1,
+        "p75": 55.9,
+        "n": 15
+      },
+      "vitest": {
+        "p25": 327,
+        "p75": 336.3,
+        "n": 15
+      },
+      "esrun": {
+        "p25": 18.9,
+        "p75": 19.4,
+        "n": 15
+      }
+    },
+    "one_file": {
+      "bun": {
+        "p25": 5.4,
+        "p75": 5.6,
+        "n": 15
+      },
+      "deno": {
+        "p25": 50.4,
+        "p75": 51.8,
+        "n": 15
+      },
+      "vitest": {
+        "p25": 326.4,
+        "p75": 336.1,
+        "n": 15
+      },
+      "esrun": {
+        "p25": 24.5,
+        "p75": 24.7,
+        "n": 15
+      }
+    },
+    "one_file_large": {
+      "bun": {
+        "p25": 8.4,
+        "p75": 8.7,
+        "n": 15
+      },
+      "deno": {
+        "p25": 87.2,
+        "p75": 95.9,
+        "n": 15
+      },
+      "vitest": {
+        "p25": 401.9,
+        "p75": 413.9,
+        "n": 15
+      },
+      "esrun": {
+        "p25": 102.2,
+        "p75": 105,
+        "n": 15
+      }
+    },
+    "many_files": {
+      "bun": {
+        "p25": 14,
+        "p75": 14.7,
+        "n": 15
+      },
+      "deno": {
+        "p25": 1529.6,
+        "p75": 1565.4,
+        "n": 15
+      },
+      "vitest": {
+        "p25": 916.2,
+        "p75": 939.5,
+        "n": 15
+      },
+      "esrun": {
+        "p25": 168.8,
+        "p75": 176.5,
+        "n": 15
+      }
+    },
+    "many_files_serial": {
+      "bun": {
+        "p25": 13.9,
+        "p75": 14.3,
+        "n": 15
+      },
+      "deno": {
+        "p25": 1529.1,
+        "p75": 1547.4,
+        "n": 15
+      },
+      "vitest": {
+        "p25": 4076,
+        "p75": 4113.4,
+        "n": 15
+      },
+      "esrun": {
+        "p25": 845.4,
+        "p75": 855.4,
+        "n": 15
+      }
+    },
+    "ts_graph": {
+      "bun": {
+        "p25": 27.4,
+        "p75": 28.6,
+        "n": 15
+      },
+      "deno": {
+        "p25": 2171.5,
+        "p75": 2201.3,
+        "n": 15
+      },
+      "vitest": {
+        "p25": 1341.5,
+        "p75": 1364.6,
+        "n": 15
+      },
+      "esrun": {
+        "p25": 412.2,
+        "p75": 419.8,
+        "n": 15
+      }
+    },
+    "async_tests": {
+      "bun": {
+        "p25": 9.1,
+        "p75": 9.5,
+        "n": 15
+      },
+      "deno": {
+        "p25": 86.2,
+        "p75": 88.4,
+        "n": 15
+      },
+      "vitest": {
+        "p25": 406.2,
+        "p75": 412.4,
+        "n": 15
+      },
+      "esrun": {
+        "p25": 102.3,
+        "p75": 106.8,
+        "n": 15
+      }
+    }
   }
 }

@@ -1,20 +1,29 @@
 // Tab switcher for the homepage Benchmarks section: request throughput
 // (Hono vs Elysia vs h3 per runtime), dev-server startup (vite vs oj vs esdev vs
-// bun), production build time (same four tools plus esbuild), and database
-// queries/sec
-// (Postgres and MySQL, side by side in one tab). Every panel reads the
-// generated benchmark data; the tab state is the only thing this component
-// owns.
+// bun), production build time (same four tools plus esbuild), database
+// queries/sec (Postgres and MySQL, one card per row), and test-runner wall time
+// (bun test vs deno test vs vitest vs esdev test). Every panel
+// reads the generated benchmark data; the tab state is the only thing this
+// component owns.
 import bench from "../src/benchmarks.js";
 import BuildChart from "./BuildChart.jsx";
 import DevServerChart from "./DevServerChart.jsx";
 import DbQpsChart from "./DbQpsChart.jsx";
 import RpsChart from "./RpsChart.jsx";
+import TestRunnerChart from "./TestRunnerChart.jsx";
+
+// The selected tab keeps the white pill but draws its outline in the theme's
+// primary colour, so the active view is visible without relying on contrast
+// alone. The border is on every tab, transparent when inactive, so switching
+// does not move the labels by a pixel.
+const TAB = "shrink-0 rounded-full border-2 px-4 py-1.5 text-sm";
 
 function tabClass(active) {
   return active
-    ? "rounded-full px-4 py-1.5 text-sm font-semibold text-zinc-900 bg-white shadow-xs dark:bg-zinc-700 dark:text-zinc-100 transition-all"
-    : "rounded-full px-4 py-1.5 text-sm font-medium text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors";
+    ? TAB +
+        " border-brand-500 bg-white font-semibold text-zinc-900 shadow-xs dark:border-brand-400 dark:bg-zinc-700 dark:text-zinc-100 transition-all"
+    : TAB +
+        " border-transparent font-medium text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors";
 }
 
 export default function FrameworkTabs() {
@@ -23,7 +32,7 @@ export default function FrameworkTabs() {
   return (
     <div>
       <div className="mb-8 flex justify-center">
-        <div role="group" aria-label="Benchmark views" className="flex items-center gap-1 rounded-full bg-zinc-100 p-1 dark:bg-zinc-800/80">
+        <div role="group" aria-label="Benchmark views" className="flex max-w-full items-center gap-1 overflow-x-auto rounded-full bg-zinc-100 p-1 dark:bg-zinc-800/80">
           <button type="button" aria-pressed={tab === "req"} onclick={() => (tab = "req")} className={tabClass(tab === "req")}>
             Request throughput
           </button>
@@ -33,6 +42,9 @@ export default function FrameworkTabs() {
           <button type="button" aria-pressed={tab === "build"} onclick={() => (tab = "build")} className={tabClass(tab === "build")}>
             Build time
           </button>
+          <button type="button" aria-pressed={tab === "test"} onclick={() => (tab = "test")} className={tabClass(tab === "test")}>
+            Test runner
+          </button>
           <button type="button" aria-pressed={tab === "db"} onclick={() => (tab = "db")} className={tabClass(tab === "db")}>
             Database QPS
           </button>
@@ -41,7 +53,7 @@ export default function FrameworkTabs() {
 
       {tab === "req" ? (
         <div>
-          <div className="grid gap-6">
+          <div className="mx-auto max-w-4xl space-y-6">
             <div className="rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
               <RpsChart server="hono" icon="hono" title="Hono hello-world" large sort="rps" />
             </div>
@@ -109,9 +121,9 @@ export default function FrameworkTabs() {
             browser before its numbers publish.
           </p>
         </div>
-      ) : (
+      ) : tab === "db" ? (
         <div>
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="mx-auto max-w-4xl space-y-6">
             <div className="rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
               <DbQpsChart db="pg" large />
             </div>
@@ -128,6 +140,36 @@ export default function FrameworkTabs() {
             @opentf/esrun-postgres and @opentf/esrun-mysql.{" "}
             <a
               href="/docs/benchmarks"
+              className="font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300"
+            >
+              How it is measured →
+            </a>
+          </p>
+        </div>
+      ) : (
+        <div>
+          <div className="mx-auto max-w-5xl rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                Test-runner wall time &amp; peak memory
+              </h3>
+              <span className="text-sm text-zinc-500 dark:text-zinc-400">lower is better</span>
+            </div>
+            <TestRunnerChart large />
+          </div>
+          <p className="mx-auto mt-8 max-w-3xl text-center text-sm text-zinc-500 dark:text-zinc-400">
+            The same generated suite through{" "}
+            <code className="font-mono">bun test</code>,{" "}
+            <code className="font-mono">deno test</code>,{" "}
+            <code className="font-mono">vitest run</code> and{" "}
+            <code className="font-mono">esdev test</code>, each on its own
+            users' API — discovery, module loading, execution and reporting,
+            timed around the process, median of 15 runs, with the peak memory of
+            every process the runner starts beside it. The cases are the same;
+            the last test in each file fails the measurement if an earlier one
+            was skipped.{" "}
+            <a
+              href="/docs/benchmarks#test-runner-speed"
               className="font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300"
             >
               How it is measured →

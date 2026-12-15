@@ -6,9 +6,9 @@
 // external requests: Node.js and Deno from devicons/devicon (MIT),
 // Vite's light-background mark from tandpfun/skill-icons (MIT), esbuild's
 // own favicon, the AWS smile for LLRT (Simple Icons path, CC0, tinted AWS
-// orange), Bun from the artwork already in public/bun.svg, and ours
-// (esrun, esdev) from public/img/otf-logo.svg. oj has no official artwork,
-// so it keeps an original monochrome tile.
+// orange), Bun from the artwork already in public/bun.svg, Vitest from Simple
+// Icons (CC0), and ours (esrun, esdev) from public/img/otf-logo.svg. oj has no
+// official artwork, so it keeps an original monochrome tile.
 //
 // Compiler quirks to respect (see components/StatusIcon.jsx): branch on
 // `name` via JSX conditionals, NOT body `if`s — a body read leaves `name` as
@@ -34,6 +34,9 @@ export default function RuntimeIcon({ name, size = "size-4" }) {
       )}
       {name === "node" && (
         <img src="/img/brands/node.svg" alt="" aria-hidden="true" draggable="false" className={chip} />
+      )}
+      {name === "vitest" && (
+        <img src="/img/brands/vitest.svg" alt="" aria-hidden="true" draggable="false" className={chip} />
       )}
       {name === "vite" && (
         <img src="/img/brands/vite.svg" alt="" aria-hidden="true" draggable="false" className={chip} />

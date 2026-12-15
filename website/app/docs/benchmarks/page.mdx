@@ -1,6 +1,6 @@
 ---
 title: Benchmarks
-description: Cross-runtime results vs Node.js, Bun, Deno, and LLRT — startup, standard Web APIs, parsers, WebAssembly, WASI, and WebSocket fan-out.
+description: Cross-runtime results vs Node.js, Bun, Deno, and LLRT — startup, standard Web APIs, parsers, WebAssembly, WASI, WebSocket fan-out, and test-runner speed.
 ---
 
 import { Callout } from "@opentf/afw-docs";
@@ -14,6 +14,7 @@ import MemorySafetyTable from "../../../components/MemorySafetyTable.jsx";
 import SustainedRpsTable from "../../../components/SustainedRpsTable.jsx";
 import ImagesTable from "../../../components/ImagesTable.jsx";
 import PdfTable from "../../../components/PdfTable.jsx";
+import TestRunnerChart from "../../../components/TestRunnerChart.jsx";
 import Win from "../../../components/Win.jsx";
 import bench from "../../../src/benchmarks.js";
 
@@ -375,6 +376,27 @@ Whole-process peak RSS:
 
 Reproduce with `bench/pdf/run.sh`; see [Internals: PDF](/docs/internals/pdf).
 
+## Test runner speed
+
+The same generated suite through `bun test`, `deno test`, `esdev test` and — the third-party baseline — `vitest run`. Wall time is measured around the process, so it includes discovery, module loading, execution and reporting; each figure is the median of 15 interleaved runs, and a run whose spread is too wide is re-measured rather than published. Memory is the peak of every process the runner starts, measured on separate runs in a cgroup of their own. Lower is better in both columns.
+
+Each runner reads the API its own users write: `bun:test`, `Deno.test` with `@std/assert`, `vitest`, and [`runtime:test`](/api/test) for esdev. The cases are otherwise the same, and the last test in every file counts the ones before it, so a runner cannot look fast by doing less. Deno runs with `--no-check`: it type-checks by default and the others do not, and a type-checker is not a test runner. Node.js's built-in `node --test` is not compared: this chart is about the dedicated test runners a project adopts.
+
+The shapes separate what a runner costs. One test is start-up; 1 000 tests in one file are per-test cost; 1 000 over 40 files add discovery and file isolation, and are run twice — as each runner ships, and one file at a time. Two shapes come closer to a real suite: 40 TypeScript files in `describe` and `beforeEach` importing a 200-module graph, and 1 000 async tests.
+
+<Callout type="note" title="Runners do different work per file">
+  Each runner is measured as it ships, because that is what its users wait
+  for. Bun runs every file in one process and, unless `--isolate` is passed,
+  one module registry, so it loads a shared graph once. Vitest isolates each
+  file in its worker pool, esdev runs each file in its own process, and
+  `deno test` runs files one at a time unless `--parallel` is passed. The
+  one-at-a-time panel takes scheduling out; isolation is not evened out.
+</Callout>
+
+<TestRunnerChart />
+
+The cases are deliberately small — a few operations and assertions each — so the number is the runner's overhead, not the cost of real test bodies. Memory leaves out the runtime's own code, which an earlier run already brought into the page cache; a runtime whose resident set is mostly mapped code therefore shows a small figure. The method, the quartiles and each runner's version are published with the data.
+
 ## Reproduce
 
 The harness lives in `bench/`, auto-detects runtimes, and emits the JSON behind these charts:
@@ -395,6 +417,9 @@ bench/gen-bench-data.sh regex strings
 
 # just the HTTP/1.1 vs HTTP/2 table
 bench/http2.sh
+
+# just the test-runner table
+node bench/test-runner/run.mjs
 ```
 
 <Callout type="tip" title="Your hardware, your numbers">
