@@ -325,7 +325,7 @@ export function maxRssKb(output) {
 /// One run of one runner over one scenario. `withMemory` wraps it in
 /// maxrss.py, which is only done on the warm-up pass so that no python
 /// start-up lands inside a timed run. Returns `{ ms, rss }`, or `{ error }`.
-function runOne(runner, scenario, layout, env, withMemory = false) {
+export function runOne(runner, scenario, layout, env, withMemory = false) {
   const cwd = layout[scenario.id][runner.id];
   const wrapped = withMemory && PYTHON !== null;
   const bin = wrapped ? PYTHON : runner.bin;

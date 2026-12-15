@@ -33,7 +33,10 @@ namespace) is unstable and may change between minor releases until the API freez
   skipped. Runners are warm, get a fixed environment, and never reach the
   network while timed. Each cell is the median of 15 interleaved runs, with
   its quartiles in `test_runner_spread`; a noisy cell, a failed run or a
-  missing runner fails the publish rather than reaching the site. `node
+  missing runner fails the publish rather than reaching the site; the
+  harness's own tests give every runner a suite with a failing case, one
+  with skipped cases and one missing a file, and require each to be
+  rejected. `node
   --test` is left out: this compares the dedicated runners a project adopts,
   not the runtime's own harness. Published as `results_test_runner`, with
   per-process peak RSS as `results_test_runner_rss`; the host's core count

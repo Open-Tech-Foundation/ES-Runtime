@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
-import { RUNNERS, childEnv, maxRssKb, summarise, writeFixtures } from "./test-runner/run.mjs";
+import { RUNNERS, SCENARIOS, childEnv, maxRssKb, runOne, summarise, writeFixtures } from "./test-runner/run.mjs";
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
 const hasPython = spawnSync("python3", ["-c", ""], { encoding: "utf8" }).status === 0;
@@ -311,6 +311,48 @@ for (const runner of RUNNERS) {
       const run = spawnSync(bin, runner.args, { cwd: layout.boot[runner.id], env, encoding: "utf8" });
       assert.equal(run.status, 0, run.stdout + run.stderr);
       assert.equal(runner.parse((run.stdout + run.stderr).replace(/\x1b\[[0-9;]*m/g, "")), 1);
+    });
+  });
+}
+
+// Negative controls: a benchmark that cannot fail proves nothing. Each
+// installed runner is given a suite that is broken in one of the ways a fast,
+// wrong number would come from, and the measurement must reject it.
+const BROKEN = {
+  // One case fails its assertion.
+  failing: (source) => source.replace("(i + 2) * 3", "(i + 2) * 4"),
+  // Every case before the guard is skipped, so the guard sees none of them.
+  skipped: (source) =>
+    source.replace(/(Deno\.test|test)\(`case/, (_, fn) => (fn === "Deno.test" ? "Deno.test.ignore(`case" : "test.skip(`case")),
+};
+
+for (const runner of RUNNERS) {
+  const bin = runner.command();
+  test(`test-runner measurement rejects a broken suite under ${runner.label}`, { skip: !bin, timeout: 180000 }, () => {
+    temporary((dir) => {
+      const layout = writeFixtures(join(dir, "fixtures"));
+      const env = childEnv(process.env, join(dir, "deno"));
+      const live = { ...runner, bin };
+      if (runner.id === "deno") {
+        const files = [layout.one_file.deno, layout.many_files.deno].map((d) => join(d, "case_01.test.js"));
+        if (spawnSync(bin, ["cache", "--no-lock", ...files], { env }).status !== 0) return; // offline
+      }
+      const one = SCENARIOS.find((s) => s.id === "one_file");
+      const file = join(layout.one_file[runner.id], "case_01.test.js");
+      const original = readFileSync(file, "utf8");
+      // The intact suite passes, so a rejection below is the breakage's doing.
+      assert.ok(runOne(live, one, layout, env).ms > 0);
+      for (const [how, breakIt] of Object.entries(BROKEN)) {
+        const broken = breakIt(original);
+        assert.notEqual(broken, original, how);
+        writeFileSync(file, broken);
+        assert.ok(runOne(live, one, layout, env).error, `${how} suite was measured`);
+      }
+      writeFileSync(file, original);
+      // A file the runner never reached: the total falls short of the shape.
+      const many = SCENARIOS.find((s) => s.id === "many_files");
+      rmSync(join(layout.many_files[runner.id], "case_40.test.js"));
+      assert.match(runOne(live, many, layout, env).error ?? "", /of 1000 tests/);
     });
   });
 }
