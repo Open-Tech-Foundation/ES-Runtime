@@ -35,8 +35,9 @@ TMP13="$(mktemp)"
 TMP14="$(mktemp)"
 TMP15="$(mktemp)"
 TMP16="$(mktemp)"
+TMP17="$(mktemp)"
 TMP_COMBINED="$(mktemp)"
-trap 'rm -f "$TMP1" "$TMP2" "$TMP3" "$TMP4" "$TMP5" "$TMP6" "$TMP7" "$TMP8" "$TMP9" "$TMP10" "$TMP11" "$TMP12" "$TMP13" "$TMP14" "$TMP15" "$TMP16" "$TMP_COMBINED"' EXIT
+trap 'rm -f "$TMP1" "$TMP2" "$TMP3" "$TMP4" "$TMP5" "$TMP6" "$TMP7" "$TMP8" "$TMP9" "$TMP10" "$TMP11" "$TMP12" "$TMP13" "$TMP14" "$TMP15" "$TMP16" "$TMP17" "$TMP_COMBINED"' EXIT
 
 # Scoped or full, one code path.
 #
@@ -51,7 +52,7 @@ trap 'rm -f "$TMP1" "$TMP2" "$TMP3" "$TMP4" "$TMP5" "$TMP6" "$TMP7" "$TMP8" "$TM
 # `workloads` is bench/run.sh and owns every charted row; the others own one
 # section each. Note the row-level workload update is the argument form above
 # (`gen-bench-data.sh regex strings`), which is cheaper still.
-ALL_SECTIONS="workloads rps rps_sustained rps_static rps_elysia rps_h3 devserver buildtime pg_qps mysql_qps websocket http2 memory_safety images pdf"
+ALL_SECTIONS="workloads rps rps_sustained rps_static rps_elysia rps_h3 devserver buildtime test_runner pg_qps mysql_qps websocket http2 memory_safety images pdf"
 # Row names as arguments scope the `workloads` section to those rows. They used
 # to be a separate mode that could not be combined with anything, so adding a
 # row and a section in one pass was impossible: each failed validation waiting
@@ -85,6 +86,15 @@ preflight() {
   [ -x "$esrun" ] || problems+=("no esrun at $esrun — cargo build --release -p es-runtime-cli")
   if selected rps_elysia || selected devserver || selected buildtime; then
     [ -x "$esdev" ] || problems+=("no esdev at $esdev — cargo build --release -p es-runtime-dev-cli")
+  fi
+  if selected test_runner; then
+    [ -x "$esdev" ] || problems+=("test_runner needs esdev at $esdev — cargo build --release -p es-runtime-dev-cli")
+    [ -x node_modules/.bin/vitest ] || problems+=("test_runner needs vitest — (cd bench && pnpm install)")
+    command -v python3 >/dev/null 2>&1 ||
+      problems+=("test_runner needs python3 to read peak RSS (getrusage)")
+    for runner in bun deno; do
+      command -v "$runner" >/dev/null 2>&1 || problems+=("test_runner needs $runner on PATH")
+    done
   fi
   if selected devserver || selected buildtime; then
     [ -d dev-server/apps/app-10000/node_modules ] ||
@@ -212,6 +222,11 @@ run_rps_static() { SERVER=scripts/staticserver.js BENCH_JSON=1 bash rps.sh; }
 # for the legs and bench/README.md for what each number means.
 run_devserver() { BENCH_JSON=1 node dev-server/run.mjs 10000; }
 run_buildtime() { BENCH_JSON=1 node dev-server/build.mjs 10000; }
+# Test runner speed: the same generated suite through bun test, deno test,
+# vitest run and esdev test. Wall time around each process, interleaved,
+# median of REPS; a noisy or failed cell fails the section. See
+# bench/test-runner/run.mjs for the fixtures and the method.
+run_test_runner() { BENCH_JSON=1 node test-runner/run.mjs; }
 # Postgres QPS in Bun's shape (100 rows x 100 in flight). Needs a server:
 # PG_URL=postgres://postgres:esrun@127.0.0.1:5433/esrun_test (see the
 # DB-backed endpoint section in bench/README.md for the one-time setup).
@@ -260,6 +275,7 @@ run_section http2 "$TMP4" run_http2
 run_section rps_static "$TMP5" run_rps_static
 run_section devserver "$TMP9" run_devserver
 run_section buildtime "$TMP10" run_buildtime
+run_section test_runner "$TMP17" run_test_runner
 run_section pg_qps "$TMP11" run_pg_qps
 run_section mysql_qps "$TMP12" run_mysql_qps
 run_section memory_safety "$TMP6" run_memory_safety
@@ -299,7 +315,15 @@ bun -e '
   // The row catalogue is emitted whole by every run.sh invocation, scoped or
   // not, so it replaces rather than merges — merged, a row deleted from the
   // suite would keep its label and keep the site asking for it forever.
-  const REPLACE = new Set(["rows", "groups"]);
+  // `results_test_runner` is the same shape: one run emits every scenario and
+  // every runner, so a runner dropped from the harness must not keep a number.
+  const REPLACE = new Set([
+    "rows",
+    "groups",
+    "results_test_runner",
+    "results_test_runner_rss",
+    "test_runner_spread",
+  ]);
   for (const f of fragments) {
     const frag = JSON.parse(fs.readFileSync(f, "utf8"));
     for (const [k, v] of Object.entries(frag)) {

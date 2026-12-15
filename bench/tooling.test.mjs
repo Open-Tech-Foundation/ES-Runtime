@@ -2,14 +2,16 @@
 // Run: node --test bench/tooling.test.mjs
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
+import { RUNNERS, childEnv, maxRssKb, summarise, writeFixtures } from "./test-runner/run.mjs";
 
 const read = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
+const hasPython = spawnSync("python3", ["-c", ""], { encoding: "utf8" }).status === 0;
 
 function temporary(fn) {
   const dir = mkdtempSync(join(tmpdir(), "es-bench-tooling-"));
@@ -96,6 +98,43 @@ test("full refresh removes retired workload rows and preserves other sections", 
   });
 });
 
+test("a re-measured test-runner section drops a runner it no longer reports", () => {
+  temporary((dir) => {
+    const existing = join(dir, "existing.js");
+    const update = join(dir, "update.json");
+    const out = join(dir, "out.json");
+    writeFileSync(
+      existing,
+      'export default {"results_test_runner":{"boot":{"node":86,"esrun":19}},"results_test_runner_rss":{"boot":{"node":120,"esrun":36}},"test_runner_spread":{"boot":{"node":{"p25":80,"p75":90,"n":3}}},"results_ms":{"kept":{"esrun":20}}}',
+    );
+    writeFileSync(
+      update,
+      '{"results_test_runner":{"boot":{"esrun":18}},"results_test_runner_rss":{"boot":{"esrun":35}},"test_runner_spread":{"boot":{"esrun":{"p25":17,"p75":19,"n":15}}}}',
+    );
+    const result = spawnSync(process.execPath, ["-e", merge, out, existing, update, update], { encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    const value = JSON.parse(readFileSync(out, "utf8"));
+    // The sections are emitted whole, so a retired runner cannot linger in
+    // the times, the memory table or the quartiles.
+    assert.deepEqual(value.results_test_runner, { boot: { esrun: 18 } });
+    assert.deepEqual(value.results_test_runner_rss, { boot: { esrun: 35 } });
+    assert.deepEqual(value.test_runner_spread, { boot: { esrun: { p25: 17, p75: 19, n: 15 } } });
+    assert.deepEqual(value.results_ms, { kept: { esrun: 20 } });
+  });
+});
+
+test("maxrss.py reports the child's peak RSS and nothing else", { skip: !hasPython }, () => {
+  const script = new URL("./test-runner/maxrss.py", import.meta.url).pathname;
+  const child = "const a = Buffer.alloc(8 * 1024 * 1024); a.fill(1);";
+  const result = spawnSync("python3", [script, process.execPath, "-e", child], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const kb = maxRssKb(result.stderr);
+  // 8 MB of live memory, plus the runtime itself.
+  assert.ok(kb > 8000, `expected the child's 8 MB to be counted, got ${kb} KiB`);
+  assert.equal(maxRssKb("no marker here\n"), null);
+  assert.equal(maxRssKb("MAXRSS_KB=not-a-number\n"), null);
+});
+
 for (const key of ["pg_qps_method", "mysql_qps_method"]) {
   test(`${key} replaces measured row metadata and preserves unmeasured rows`, () => {
     temporary((dir) => {
@@ -173,6 +212,108 @@ test("generated launch fixtures are created within the benchmark sandbox", () =>
     assert.ok(result.stdout.startsWith(`${dir}/.cache/`));
   });
 });
+
+test("test-runner parsers read each runner's summary", () => {
+  const parse = (id, output) => RUNNERS.find((runner) => runner.id === id).parse(output);
+  assert.equal(parse("bun", " 2 pass\n 0 fail\nRan 2 tests across 1 file. [10.00ms]\n"), 2);
+  assert.equal(parse("deno", "ok | 2 passed | 0 failed (8ms)\n"), 2);
+  assert.equal(parse("vitest", "\n Test Files  1 passed (1)\n      Tests  2 passed (2)\n   Duration  120ms\n"), 2);
+  assert.equal(
+    parse("esrun", "a.test.js\n  10 passed, 0 failed\n\nb.test.js\n  5 passed, 0 failed\n\n2 files passed\n"),
+    15,
+  );
+  // Output in an unexpected shape is a failed measurement, not zero tests.
+  for (const id of ["bun", "deno", "vitest", "esrun"]) {
+    assert.equal(parse(id, "nothing useful here\n"), null, id);
+  }
+  // A summary that reports any failure is rejected even if the passing count
+  // happens to match the target.
+  assert.equal(parse("bun", " 2 pass\n 1 fail\nRan 2 tests across 1 file.\n"), null);
+  assert.equal(parse("deno", "FAILED | 2 passed | 1 failed (8ms)\n"), null);
+  assert.equal(parse("vitest", "      Tests  1 failed | 2 passed (3)\n"), null);
+  assert.equal(parse("esrun", "a.test.js\n  2 passed, 1 failed\n"), null);
+});
+
+test("test-runner fixtures carry the same cases in each runner's own API", () => {
+  temporary((dir) => {
+    const layout = writeFixtures(join(dir, "fixtures"));
+    const read = (id, shape = "many_files") => readFileSync(join(layout[shape][id], "case_01.test.js"), "utf8");
+    assert.equal(readdirSync(layout.many_files.bun).filter((f) => f.endsWith(".test.js")).length, 40);
+    assert.match(read("bun"), /from "bun:test"/);
+    assert.match(read("deno"), /from "jsr:@std\/assert@1"/);
+    assert.match(read("deno"), /Deno\.test\(/);
+    assert.match(read("vitest"), /from "vitest"/);
+    assert.match(read("esrun"), /from "runtime:test"/);
+    // No runner reads another runtime's compatibility layer.
+    for (const id of ["bun", "deno", "vitest", "esrun"]) {
+      assert.doesNotMatch(read(id), /node:test/, id);
+    }
+    // 25 tests per file: 24 cases plus the guard that proves all 24 ran.
+    assert.match(read("bun"), /expect\(seen\)\.toBe\(24\)/);
+    assert.match(read("deno"), /assertEquals\(seen, 24\)/);
+    // Apart from the import line and the assertion spelling, the text is the
+    // same: the cases are identical.
+    const body = (id) =>
+      read(id)
+        .split("\n")
+        .slice(1)
+        .join("\n")
+        .replace(/Deno\.test/g, "test")
+        .replace(/assertEquals\(([^,]+), (.+)\);/g, "expect($1).toBe($2);");
+    for (const id of ["deno", "vitest", "esrun"]) assert.equal(body(id), body("bun"), id);
+    // The one-test shape is the guard alone.
+    assert.match(read("bun", "boot"), /expect\(seen\)\.toBe\(0\)/);
+    // Deno is laid out as a Deno project, without a package.json.
+    assert.equal(existsSync(join(layout.boot.deno, "package.json")), false);
+    assert.equal(existsSync(join(layout.boot.bun, "package.json")), true);
+  });
+});
+
+test("test-runner children get a fixed environment", () => {
+  const env = childEnv(
+    { PATH: "/bin", HOME: "/home/x", CI: "1", FORCE_COLOR: "3", NODE_TEST_CONTEXT: "child", SECRET: "s" },
+    "/d",
+  );
+  assert.deepEqual(env, { NO_COLOR: "1", PATH: "/bin", HOME: "/home/x", DENO_DIR: "/d" });
+  // Deno never reaches the network while timed, and does not type-check.
+  const deno = RUNNERS.find((runner) => runner.id === "deno").args;
+  assert.ok(deno.includes("--cached-only") && deno.includes("--no-check"), deno.join(" "));
+});
+
+test("test-runner cells are the median, with quartiles and relative spread", () => {
+  assert.equal(summarise([]), null);
+  const cell = summarise([30, 10, 20, 40, 1000]);
+  // One descheduled run moves neither the median nor the quartiles far.
+  assert.equal(cell.median, 30);
+  assert.equal(cell.p25, 20);
+  assert.equal(cell.p75, 40);
+  assert.equal(cell.n, 5);
+  assert.ok(Math.abs(cell.spread - 20 / 30) < 1e-9);
+  assert.deepEqual(summarise([12]), { median: 12, p25: 12, p75: 12, n: 1, spread: 0 });
+  assert.equal(summarise([20, 20.04, 20.06]).median, 20);
+});
+
+// Each installed runner, on the generated one-test fixture, through the same
+// arguments and environment the benchmark uses.
+for (const runner of RUNNERS) {
+  const bin = runner.command();
+  test(`test-runner fixture runs under ${runner.label}`, { skip: !bin, timeout: 120000 }, () => {
+    temporary((dir) => {
+      const layout = writeFixtures(join(dir, "fixtures"));
+      const env = childEnv(process.env, join(dir, "deno"));
+      if (runner.id === "deno") {
+        const cached = spawnSync(bin, ["cache", "--no-lock", join(layout.boot.deno, "case_01.test.js")], {
+          env,
+          encoding: "utf8",
+        });
+        if (cached.status !== 0) return; // offline: nothing to check against
+      }
+      const run = spawnSync(bin, runner.args, { cwd: layout.boot[runner.id], env, encoding: "utf8" });
+      assert.equal(run.status, 0, run.stdout + run.stderr);
+      assert.equal(runner.parse((run.stdout + run.stderr).replace(/\x1b\[[0-9;]*m/g, "")), 1);
+    });
+  });
+}
 
 for (const framework of ["hono", "elysia", "h3"]) {
   for (const mode of ["json", "text"]) {

@@ -888,6 +888,73 @@ Needs a Chrome/Chromium binary (`CHROME_PATH`, else `/usr/bin/chromium` or
 rest). The fixture apps (`bench/dev-server/apps/`) are generated, not
 tracked.
 
+### Test runners (bun test vs deno test vs vitest vs esdev test)
+
+How long each runner takes to run the same generated suite: discovery, module
+loading, execution and reporting, timed around the process
+(`bench/test-runner/run.mjs`, published as `results_test_runner`). Four shapes
+separate what a runner costs: one test (start-up), one file with 25, one file
+with 1 000 (per-test cost), and 40 files with 1 000 (discovery and file
+isolation).
+
+Each runner reads the API its own users write: `bun:test` for Bun, `Deno.test`
+with `jsr:@std/assert` for Deno, `vitest` for Vitest (the third-party
+baseline), and `runtime:test` for `esdev test`. Timing Bun or Deno through
+`node:test` would measure their compatibility layers, which is not what their
+users run. The cases are otherwise the same text: each does a few arithmetic
+operations and two equality assertions, so the number is the runner's overhead
+rather than the work of the code under test. The last test in each file counts
+the cases before it and fails if any were skipped, and a summary that reports
+any failure is rejected, so a runner cannot look fast by doing less. The
+fixtures are plain `.js` and `deno test` runs with `--no-check`: Deno
+type-checks by default (here the TypeScript sources of `@std/assert`, about
+half a second on every run, warm cache or not) while the others do not, and a
+type-checker is not a test runner. Node's built-in `node --test`
+is deliberately absent: this section compares the dedicated test runners a
+project adopts, not the runtime's own harness.
+
+```sh
+node bench/test-runner/run.mjs                       # human table
+BENCH_JSON=1 node bench/test-runner/run.mjs          # the JSON it publishes
+SECTIONS=test_runner bench/publish.sh                # publish as `results_test_runner`
+```
+
+**Warm, pinned, repeated.** Every cell gets one discarded run first. Deno's one
+remote import is fetched into a `DENO_DIR` of the benchmark's own before
+anything is timed and then read with `--cached-only`, so no timed run touches
+the network or the user's caches. Children get a fixed environment (`PATH`,
+`HOME`, `TMPDIR`, `LANG`, `USER`, `NO_COLOR=1`), so a `CI` or colour setting in
+the caller's shell cannot change what a reporter does. Each cell is the median
+of `REPS` (default 15) interleaved runs; its quartiles are published as
+`test_runner_spread`. A cell whose interquartile range exceeds
+`TEST_RUNNER_NOISE` (default 0.10) of its median, a cell with any failed run,
+or a missing runner fails a `BENCH_JSON` run: a noisy publish is re-run, not
+published. The host's CPU, core count and whether the fixtures sit on a
+spinning disk are recorded in `test_runner_method.host`.
+
+Each runner keeps its shipped parallelism, because the question is what a user
+waits for: Bun runs the suite in one process, Vitest runs files in its worker
+pool, esdev runs files in parallel at one process each (up to 8), and
+`deno test` is sequential unless `--parallel` is passed. That difference is
+visible in the 40-file shape, and it scales with the recorded core count.
+Output is discarded; each runner's own reporter still runs, as it does for a
+user, but nothing is ranked by what it printed. LLRT ships no test runner, so
+it is absent rather than null.
+
+Peak RSS is published as `results_test_runner_rss` from the warm-up run, via
+`getrusage(RUSAGE_CHILDREN)` in `test-runner/maxrss.py` — the same measure
+`bench/run.sh` falls back to when GNU time is absent. It is one runner
+process's high-water mark: workers or per-file test processes it spawns are
+not added, so a runner that isolates each file (esdev) or forks a pool
+(Vitest) can look smaller than the total it occupies. The wrapper is never
+used on a timed pass, because a Python start-up around an 18 ms run would
+distort the wall time. Without `python3` the chart shows wall time alone.
+
+Fixtures are generated under `bench/test-runner/.fixtures/`, not tracked.
+What the timer does not show — failure output and the controls each runner
+offers — is recorded in `bench/test-runner/DX.md`, with the gaps worth closing
+in esdev's reporter.
+
 ### Postgres QPS (Bun's shape, every runtime)
 
 100 rows × 100 queries in flight against a local Postgres, measured as

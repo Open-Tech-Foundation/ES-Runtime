@@ -138,6 +138,8 @@ const sections = [
   ["results_rps.h3", () => data.results_rps?.h3, "SECTIONS=rps_h3"],
   ["dev_server", () => data.dev_server, "SECTIONS=devserver"],
   ["build_time", () => data.build_time, "SECTIONS=buildtime"],
+  ["results_test_runner", () => data.results_test_runner, "SECTIONS=test_runner"],
+  ["results_test_runner_rss", () => data.results_test_runner_rss, "SECTIONS=test_runner"],
   ["results_pg_qps", () => data.results_pg_qps, "SECTIONS=pg_qps"],
   ["results_mysql_qps", () => data.results_mysql_qps, "SECTIONS=mysql_qps"],
   [
@@ -201,6 +203,14 @@ if (runtimes.includes("esrun")) {
     ...Object.entries(data.results_rps || {}).map(([k, v]) => [`results_rps.${k}`, v]),
     ["results_pg_qps.pg_qps", data.results_pg_qps?.pg_qps],
     ["results_mysql_qps.mysql_qps", data.results_mysql_qps?.mysql_qps],
+    ...Object.entries(data.results_test_runner || {}).map(([k, v]) => [
+      `results_test_runner.${k}`,
+      v,
+    ]),
+    ...Object.entries(data.results_test_runner_rss || {}).map(([k, v]) => [
+      `results_test_runner_rss.${k}`,
+      v,
+    ]),
     ...Object.entries(data.results_images || {}).map(([k, v]) => [
       `results_images.${k}`,
       v && { esrun: v.esrun?.ms },

@@ -22,6 +22,25 @@ namespace) is unstable and may change between minor releases until the API freez
   home page, and validated alongside the other rps sections. `esdev create`
   also gains an `h3` template (see the templates package's changelog).
 
+- **Test runner speed, side by side.** A new section runs the same generated
+  suite through `bun test`, `deno test`, `esdev test` and the third-party
+  baseline `vitest run`: one test, one file with 25, one file with 1 000, and
+  1 000 spread over 40 files. Wall time is measured around each process, so
+  discovery, module loading, execution and reporting are all included. Each
+  runner reads its users' own API (`bun:test`, `Deno.test` with
+  `@std/assert`, `vitest`, `runtime:test`), with otherwise identical cases;
+  the last case in every file fails the measurement if any before it were
+  skipped. Runners are warm, get a fixed environment, and never reach the
+  network while timed. Each cell is the median of 15 interleaved runs, with
+  its quartiles in `test_runner_spread`; a noisy cell, a failed run or a
+  missing runner fails the publish rather than reaching the site. `node
+  --test` is left out: this compares the dedicated runners a project adopts,
+  not the runtime's own harness. Published as `results_test_runner`, with
+  per-process peak RSS as `results_test_runner_rss`; the host's core count
+  and each runner's shipped parallelism are in `test_runner_method`.
+  Failure-output and control-surface observations are in
+  `bench/test-runner/DX.md`.
+
 ## [0.51.0] - 2026-12-09
 
 ### Added
