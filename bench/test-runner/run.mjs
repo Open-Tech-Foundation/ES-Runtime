@@ -644,7 +644,10 @@ function main() {
             apis: Object.fromEntries(runners.map((r) => [r.id, r.dialect.head])),
             versions: Object.fromEntries(runners.map((r) => [r.id, version(r, env)])),
             scenarios: Object.fromEntries(
-              SCENARIOS.map((s) => [s.id, { files: s.files, tests: s.tests, serial: Boolean(s.serial) }]),
+              SCENARIOS.map((s) => [
+                s.id,
+                { label: s.label, files: s.files, tests: s.tests, serial: Boolean(s.serial) },
+              ]),
             ),
             serial_flags: Object.fromEntries(runners.map((r) => [r.id, r.serial.join(" ")])),
             host: where,

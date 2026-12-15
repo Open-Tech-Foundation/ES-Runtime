@@ -326,6 +326,7 @@ bun -e '
     "results_test_runner_rss",
     "results_test_runner_rss_largest",
     "test_runner_spread",
+    "test_runner_method",
   ]);
   for (const f of fragments) {
     const frag = JSON.parse(fs.readFileSync(f, "utf8"));

@@ -117,11 +117,11 @@ test("a re-measured test-runner section drops a runner it no longer reports", ()
     const out = join(dir, "out.json");
     writeFileSync(
       existing,
-      'export default {"results_test_runner":{"boot":{"node":86,"esrun":19}},"results_test_runner_rss":{"boot":{"node":120,"esrun":36}},"test_runner_spread":{"boot":{"node":{"p25":80,"p75":90,"n":3}}},"results_ms":{"kept":{"esrun":20}}}',
+      'export default {"results_test_runner":{"boot":{"node":86,"esrun":19}},"results_test_runner_rss":{"boot":{"node":120,"esrun":36}},"test_runner_spread":{"boot":{"node":{"p25":80,"p75":90,"n":3}}},"test_runner_method":{"aggregate":"min","reps":3},"results_ms":{"kept":{"esrun":20}}}',
     );
     writeFileSync(
       update,
-      '{"results_test_runner":{"boot":{"esrun":18}},"results_test_runner_rss":{"boot":{"esrun":35}},"test_runner_spread":{"boot":{"esrun":{"p25":17,"p75":19,"n":15}}}}',
+      '{"results_test_runner":{"boot":{"esrun":18}},"results_test_runner_rss":{"boot":{"esrun":35}},"test_runner_spread":{"boot":{"esrun":{"p25":17,"p75":19,"n":15}}},"test_runner_method":{"reps":15}}',
     );
     const result = spawnSync(process.execPath, ["-e", merge, out, existing, update, update], { encoding: "utf8" });
     assert.equal(result.status, 0, result.stderr);
@@ -131,6 +131,9 @@ test("a re-measured test-runner section drops a runner it no longer reports", ()
     assert.deepEqual(value.results_test_runner, { boot: { esrun: 18 } });
     assert.deepEqual(value.results_test_runner_rss, { boot: { esrun: 35 } });
     assert.deepEqual(value.test_runner_spread, { boot: { esrun: { p25: 17, p75: 19, n: 15 } } });
+    // The method is replaced too: a field the harness no longer writes (the
+    // old "min" aggregate) must not survive beside the new one.
+    assert.deepEqual(value.test_runner_method, { reps: 15 });
     assert.deepEqual(value.results_ms, { kept: { esrun: 20 } });
   });
 });
