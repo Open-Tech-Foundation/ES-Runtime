@@ -5655,3 +5655,33 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - **`--wasm-max-mem-pages`:** process-wide, as D273 says.
 
 **Not covered:** the CPU budget of an isolate with no `memory` still waits for a growing loop to reach 4 GiB (0.3 s on Linux, 1.5 s on Windows CI). Giving every isolate a default ceiling would close that too; it is a separate decision, noted here.
+
+### D283 — `runtime:images` draws shapes, text and images over an image · *Proposed (2026-12-17)* · *amends D159*
+
+**Context:** a server stamps a caption on an uploaded photo, puts a price badge on a product shot, or writes a name on a certificate background. D159 left text overlay out because Pixels had no drawing. otf-pixels 0.8 now draws any 2D-Engine `Scene` over an image tile by tile (`Image::draw`, its `draw` feature), and 2D-Engine 0.4's `otf-2d-engine-draw` builds a scene from a list of stateless steps: rect, ellipse, line, path (SVG `d` data), image, text box (wrapped, shaped by otf-fonts, max lines with ellipsis, RTL), and group (opacity, clip, transform). Its scenes declare sRGB compositing (2D-Engine D-100), so translucency mixes as in a browser or Canvas. 2D-Engine Doc 05 §5 sketches this module's shape. sharp (v0.35.6) renders text through `sharp({ text })` and composite's `input.text`, with Pango markup, `font`/`fontfile`, `width`, `align`, `wrap` and `dpi`; it has no shapes besides SVG overlays. Bun's `Image` (v1.4.5) has no drawing, text or composite at all.
+
+**Proposal:**
+
+- **`image.draw(steps, options?)`** is a transform like any other: it returns a new `Image`, nothing runs until a terminal, and the steps cross to the host as plain data with the rest of the chain (D159). Steps paint in order, the first lowest.
+- **A step is one object with one key naming its kind,** as Doc 05 §5 shows, and fields named as 2D-Engine's in camelCase:
+  `{ rect: { x, y, width, height, radius?, ...style } }`, `{ ellipse: { cx, cy, rx, ry, ...style } }`, `{ line: { points, ...style } }`, `{ path: { d, ...style } }`, `{ image: { input, x, y, width, height, fit?, radius?, ...style } }`, `{ text: { text, x, y, width?, height?, font, align?, valign?, lineHeight?, maxLines?, ellipsis?, direction?, background?, padding?, ...style } }`, `{ group: { steps, clip?, ...style } }`. Style is `fill`, `stroke` (`{ color, width, dash?, cap?, join? }`), `opacity` and `transform` (`[a, b, c, d, e, f]`). A fill is a CSS colour string (named, hex, `rgb()`, `hsl()`, `oklch()`, `oklab()`) or `{ linear | radial: { …, stops } }`.
+- **`font` is the CSS shorthand** (`"bold 32px Inter, sans-serif"`), as Canvas 2D's `ctx.font` and Doc 05 take it. Families match the fonts the call supplies; a missing family or glyph falls back down the list and then to the bundled Noto Sans, as CSS does, never an error.
+- **Fonts and images come through `runtime:fs`, never ambiently.** `options.fonts` is a list of font sources: bytes, a `Blob` or a `file()`, read when the terminal runs, under **FileRead** and `--allow-read`, as composite's overlays are. An image step's `input` takes what composite's `input` takes. No system font directory is ever read: it would be a read outside the permission model and make output depend on the machine. With no fonts given, text uses the bundled Noto Sans.
+- **`options.placement`** maps drawing units to image pixels: unset, one unit is one pixel from the top-left; `{ left, top }` offsets; `{ dpi, unit: "pt" | "mm" | "in" | "px" }` scales a drawing laid out in print units (a certificate in points over a 300 dpi scan); `{ transform: [a, b, c, d, e, f] }` takes any matrix. Pixels' `DrawPlacement` underneath.
+- **A blank canvas is the existing `new Image({ create })`**, now made lazily by Pixels, so a large canvas costs no memory until drawn. No second constructor.
+- **Animation:** on an animated image the drawing applies to every frame.
+- **Limits, each a `RangeError` at the call:** 10,000 steps in total, groups nested 32 deep, 1 MiB of text, 1 MiB of path data, 64 fonts and 64 image inputs per call. `maxPixels` applies to every image input. Cancellation and `timeout()` reach each tile (D255).
+- **Errors:** a malformed step is a `TypeError` or `RangeError` at the call that names it (`steps[3].text.width`). What only the build finds (a path `d` that does not parse, a non-invertible transform) is a `RangeError` from the terminal with the same path. A font source that is not a font is `ERR_IMAGE_FONT_INVALID`.
+- **What 2D-Engine's `draw` does not have yet is a `TypeError` naming it:** blend modes other than source-over, shadows, CMYK and spot inks.
+
+**Rejected:**
+- **sharp's `text` input with Pango markup.** Markup is a small HTML engine; rich layout belongs to Typeset, whose output is also a `Scene`, so a later `runtime:typeset` can hand its page to `draw` with no new drawing code.
+- **A Canvas 2D context (`getContext("2d")`).** Stateful (`save`/`restore`, a current path), which 2D-Engine removed by design (Doc 01 §8), and it would need a handle per canvas. A step list costs nothing until a terminal, as D159 chose for `Image`.
+- **SVG input as an overlay.** It needs an SVG renderer (otf-svg) this module does not have; a path step takes SVG `d` data already.
+- **System fonts.** A read outside FileRead, and output that changes from machine to machine.
+
+**Cost:** the binary gains `otf-2d-engine-draw`, `otf-2d-engine-scene`, `otf-fonts-layout` and the bundled Noto Sans; the growth is measured when built and recorded here, as D159 and D190 did.
+
+**Docs:** a **Drawing** section on the `runtime:images` API page, a **Drawing over images** task in the images guide, and the limits and font rules on the internals page.
+
+**Not here:** shadows and blend modes (when `draw` has them), rich text (Typeset), SVG overlays, measuring text from JS (`measureText`) until a task needs it.
