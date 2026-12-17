@@ -66,6 +66,9 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Changed
 
+- **`runtime:pdf` on otf-pdf 0.4.** Same API; the library moves to Fonts 0.7
+  and 2D-Engine 0.3. otf-pdf 0.4 still depends on otf-pixels 0.7, so until a
+  PDF release on Pixels 0.8 the binary carries both versions.
 - **`runtime:images` on otf-pixels 0.8.** Blur is a separable Gaussian, about
   60× faster at large radii (2000×1500 RGB: 4.6 s → 77 ms), and blur and
   convolve now honour cancellation on every row rather than between tiles.
