@@ -50,6 +50,16 @@ namespace) is unstable and may change between minor releases until the API freez
   Failure-output and control-surface observations are in
   `bench/test-runner/DX.md`.
 
+### Changed
+
+- **`runtime:images` on otf-pixels 0.8.** Blur is a separable Gaussian, about
+  60× faster at large radii (2000×1500 RGB: 4.6 s → 77 ms), and blur and
+  convolve now honour cancellation on every row rather than between tiles.
+  PNG and TIFF output use the shared `otf-compress` encoder, so their bytes
+  change: PNG is smaller and faster to write; decoding is unchanged.
+- **Minimum Rust is 1.98.1**, up from 1.97. `otf-pdf` already required it, so
+  1.97 never built; the declared version and the MSRV job now say so.
+
 ## [0.51.0] - 2026-12-09
 
 ### Added
