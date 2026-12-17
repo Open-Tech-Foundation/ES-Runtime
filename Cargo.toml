@@ -196,7 +196,7 @@ pbkdf2 = { version = "0.13.0", default-features = false, features = ["hmac"] }
 # JWK in JS, so the `jwk` feature stays off.
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "ecdh", "pkcs8", "std"] }
 p384 = { version = "0.14.0", default-features = false, features = ["ecdsa", "ecdh", "pkcs8", "std"] }
-p521 = { version = "0.14.0", default-features = false, features = ["ecdsa", "ecdh", "pkcs8", "std"] }
+p521 = { version = "0.14.1", default-features = false, features = ["ecdsa", "ecdh", "pkcs8", "std"] }
 # RSA (RSASSA-PKCS1-v1_5, RSA-PSS, RSA-OAEP), DECISIONS.md D9 and D203. Pinned
 # to a release candidate on purpose: 0.10 is the line with constant-time
 # arithmetic, default blinding and implicit rejection — the fixes for

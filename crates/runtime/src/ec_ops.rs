@@ -170,21 +170,28 @@ macro_rules! curve_impl {
                     .to_vec())
             }
 
-            /// Left-pads a digest narrower than the curve's field to field
-            /// width, so every `algorithm.hash` works on every curve.
+            /// Left-pads a digest narrower than the curve order to the order's
+            /// whole-byte width, so every `algorithm.hash` works on every curve.
             ///
             /// SEC1's bits2int takes the leftmost `min(bitlen(hash),
-            /// bitlen(n))` bits, so a digest narrower than the field is used
-            /// whole — numerically identical to that digest zero-padded on the
-            /// left. RustCrypto's `bits2field` will not do that padding: it
-            /// rejects any input under *half* the field width, which is why
-            /// P-521 with SHA-256 (32 < 33) and P-384 with SHA-1 (20 < 24)
-            /// failed outright with "ECDSA signing failed" while the same pair
-            /// works in every browser. Wider digests are left alone —
-            /// `bits2field` truncates those from the left, which is the
-            /// behaviour the standard asks for.
+            /// bitlen(n))` bits, so a digest narrower than the curve order is
+            /// used whole: numerically the digest itself. RustCrypto's signer
+            /// once rejected any input under half the field width (P-521 with
+            /// SHA-256, P-384 with SHA-1 failed while every browser accepts
+            /// them), so short digests are zero-padded on the left.
+            ///
+            /// The padding must never reach `bitlen(n)`: bits2int truncates an
+            /// input of that many bytes to its leftmost bits, which shifts a
+            /// padded value. For P-521 (`n` is 521 bits) the field is 66 bytes
+            /// but only 65 (520 bits) are used whole, so padding stops at
+            /// `floor(bitlen(n) / 8)` bytes. `ecdsa` 0.17.0 masked a 66-byte
+            /// pad; 0.17.1 (RUSTSEC-2026-0662) applies bits2int as specified.
+            /// Wider digests are left alone, truncated by bits2int as the
+            /// standard asks.
             fn field_padded(prehash: &[u8]) -> Vec<u8> {
-                let width = curve::FieldBytes::default().len();
+                use curve::elliptic_curve::ff::PrimeField;
+                let width = usize::try_from(<curve::Scalar as PrimeField>::NUM_BITS / 8)
+                    .expect("curve order width fits in usize");
                 if prehash.len() >= width {
                     return prehash.to_vec();
                 }

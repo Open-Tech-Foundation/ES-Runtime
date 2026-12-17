@@ -360,6 +360,36 @@ fn subtle_ecdsa_p521_sha512_round_trips() {
 }
 
 #[test]
+fn subtle_ecdsa_p521_verifies_signatures_from_another_implementation() {
+    // Fixed vectors from Node 26's WebCrypto (P-521, message "otf p521
+    // interop", one signature per hash). A round trip through our own signer
+    // cannot catch a prehash that both sides convert the same wrong way: a
+    // 66-byte padded SHA-512 digest is truncated to its leftmost 521 bits by
+    // `ecdsa` 0.17.1, which broke every cross-implementation signature.
+    let _g = v8_guard();
+    let mut rt = runtime();
+    let out = eval_async(
+        &mut rt,
+        "const jwk = { kty: 'EC', crv: 'P-521', \
+           x: 'Ae3FV9m77bcO_lY8AEiefaYx3RCbSuYDDNz7Y4mSAYbbvOySrNovR2sM4IX0FLeidAAvPta4a7s5a9QqOy8Pc0bh', \
+           y: 'AeK4UN6uJn1dwRln0eBbPadhCIELmxuxT9UeY89dd5PF78J4Yk0ft7haN6YLvYW3HJHgvaB2ZPR46vHQBcHtPuWv' }; \
+         const sigs = { 'SHA-1': '01548ed164281ad8a4128b32215699bd5bde99566b61e2ffa7b0489ee43146186518e6bc2e78ce0828dcc9b0374d037626ed8c1d9b734be250c399af3520ab5824260188a6e74ce847c4fc0b229b9a0442fd2c0d68bf5d1313e3678faa2488ca66c8421f6ba9cd67516d9d417fadd9bcef5f5f689ddfc4d538b703fe9d7211d1b9edd059', 'SHA-256': '006ebe9b376648170cb44e908a1caec56ff865714362dc743f3effd714bc5d27b8b00ae5ba0aafd22d315d34c144a9ab1d7848ad4c419ac4aba3fd86092d745328800108125bfc75f3ff5fb41f419d06361692148a7df945d1f7d15ecb6ae6bf02d6ee1abb92ad98291989a8fe93472298874a7df575a3bcd31d95656fa91cfdc63b6e4c', 'SHA-384': '014519e5ee24a9ca5783720d66e9994f714992a270b8ff2c26908d16ea76fc4556115afc24f224d7749cc1b8d7b47dc2320391df362408a0ca5fad788d283873962f001b6d93dde948eff23bbdac7500a0b594a95e651c4a17bd7ca518730fcac0936b8ab8bb42cccbfba349a6e0692eadbee5327b7f95f78eea2fb195ccd6c8ba1b6a69', 'SHA-512': '0198cba2b4ee7edc052f5731d903c6fa1d1bda0098f7595c6be8f2205e455f24bb6b86a29bba66be6226fd084b19494852516a8ed260e5343dc16acef1306c3bd809011c3a435a359c375a21d2c373c3fe9a8701f3bb34db141df56b71296cef9644e3b9ba9c95dc57404b79f06fc0b71e026b96f256fdf713758ba0ab27e08393f92481' }; \
+         const hex = (h) => Uint8Array.from(h.match(/../g), (b) => parseInt(b, 16)); \
+         const key = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-521' }, false, ['verify']); \
+         const data = new TextEncoder().encode('otf p521 interop'); \
+         const out = []; \
+         for (const [hash, sig] of Object.entries(sigs)) { \
+           out.push(`${hash}=${await crypto.subtle.verify({ name: 'ECDSA', hash }, key, hex(sig), data)}`); \
+         } \
+         return out.join(',');",
+    );
+    assert_eq!(
+        out,
+        Value::String("SHA-1=true,SHA-256=true,SHA-384=true,SHA-512=true".into())
+    );
+}
+
+#[test]
 fn subtle_ec_key_export_import_all_formats_round_trip() {
     // Export the keys to every format, re-import, and confirm a signature
     // from the original private key verifies under each re-imported public.

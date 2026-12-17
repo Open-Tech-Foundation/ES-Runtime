@@ -50,6 +50,20 @@ namespace) is unstable and may change between minor releases until the API freez
   Failure-output and control-surface observations are in
   `bench/test-runner/DX.md`.
 
+### Security
+
+- **ECDSA P-521 on `p521` 0.14.1 / `ecdsa` 0.17.1 (RUSTSEC-2026-0662).** The
+  advisory is key recovery through deterministic nonces on long prehashes.
+  esrun always signed with fresh per-signature randomness from the entropy
+  provider, so no nonce could repeat and keys need no rotation; signatures
+  made before stay valid (checked against Node's WebCrypto). The patched
+  crate applies bits2int exactly, which exposed our left-padding of short
+  digests to the full 66-byte field: P-521 keeps only the leftmost 521 bits
+  of 66 bytes, so every signature stopped interoperating. Padding now stops
+  at the curve order's whole-byte width (65 bytes for P-521; unchanged for
+  P-256 and P-384), and a test verifies fixed signatures from Node for every
+  hash.
+
 ### Changed
 
 - **`runtime:images` on otf-pixels 0.8.** Blur is a separable Gaussian, about
