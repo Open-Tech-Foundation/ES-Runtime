@@ -6,10 +6,9 @@
 # cost two V8-linked builds and four service containers, and they used to run on
 # every push — including a docs-only change, where they can tell you nothing.
 #
-# On a pull request they run only when the JavaScript, its tooling, or the
-# runtime surface they exercise actually changed. On a push to main they always
-# run, so a Rust change that breaks a driver is still caught — one job late
-# rather than never.
+# On a pull request or push to main they run only when the JavaScript, its
+# tooling, or the runtime surface they exercise actually changed. A change to
+# Rust alone still runs them if it touches the JS-side paths listed below.
 name: JS
 
 on:
@@ -44,12 +43,20 @@ jobs:
       # dependency it does not audit.
       - id: filter
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "js=true" >> "$GITHUB_OUTPUT"   # a push to main always runs everything
-            exit 0
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="HEAD"
+            changed="$(git diff --name-only "$base"...$head)"
+          else
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+            if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
+              || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              echo "js=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            changed="$(git diff --name-only "$base" "$head")"
           fi
-          base="${{ github.event.pull_request.base.sha }}"
-          changed="$(git diff --name-only "$base"...HEAD)"
           # website/ is deliberately absent: the documentation site has its own
           # toolchain and is not covered by biome or the driver jobs.
           if printf '%s\n' "$changed" | grep -qE '^(packages/|crates/runtime/js/|crates/runtime/src/runtime_modules/|bench/|biome\.json|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tasks\.toml|scripts/template-matrix\.sh|\.github/workflows/js\.yml)'; then

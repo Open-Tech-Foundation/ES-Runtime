@@ -1,6 +1,6 @@
 # The core gates for ES-Runtime (SPEC.md §5): formatting, clippy, the test
 # matrix, and Miri over the unsafe FFI seam. These run on every pull request
-# that changes something outside the documentation site.
+# and push that changes something outside the documentation site.
 #
 # Every step is `tsr <task>`. The commands live in tasks.toml, so what CI runs
 # and what you run cannot drift — and `tsr <task> --dry-run` tells you exactly
@@ -51,12 +51,22 @@ jobs:
       # dependency it does not audit.
       - id: filter
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"   # a push to main always runs everything
-            exit 0
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="HEAD"
+            changed="$(git diff --name-only "$base"...$head)"
+          else
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+            # First push, new branch, or a force-push whose old tip is gone:
+            # no trustworthy range, so run the gates rather than guess.
+            if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
+              || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              echo "code=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            changed="$(git diff --name-only "$base" "$head")"
           fi
-          base="${{ github.event.pull_request.base.sha }}"
-          changed="$(git diff --name-only "$base"...HEAD)"
           if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -qvE '^(website/|CHANGELOG\.md$)'; then
             echo "code=false" >> "$GITHUB_OUTPUT"
           else
