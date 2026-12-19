@@ -32,7 +32,7 @@ import { driver as redis } from "@opentf/esrun-redis";
 | Option | Type | Meaning |
 | --- | --- | --- |
 | `driver` | `Driver` | **Required.** The backend to open with — every driver package exports one as `driver`. |
-| `pool` | `boolean \| { max, idleTimeout, acquireTimeout }` | Pool instead of opening one connection. |
+| `pool` | `boolean \| { max, idleTimeout, acquireTimeout }` | Pool instead of opening one connection. Defaults: `max` 10 connections, `idleTimeout` 30_000 ms, `acquireTimeout` 10_000 ms; a field left out takes its default. |
 
 Everything else in the options object belongs to the driver — `key`, `cipher`
 and `readOnly` for `sqlite`, a host and TLS settings for a networked one.

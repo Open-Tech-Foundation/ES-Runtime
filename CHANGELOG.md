@@ -106,6 +106,9 @@ namespace) is unstable and may change between minor releases until the API freez
   change: PNG is smaller and faster to write; decoding is unchanged.
 - **Minimum Rust is 1.98.1**, up from 1.97. `otf-pdf` already required it, so
   1.97 never built; the declared version and the MSRV job now say so.
+- **`runtime:db` pool defaults documented.** The connections and pooling page
+  now states the `pool` defaults (`max` 10, `idleTimeout` 30 s,
+  `acquireTimeout` 10 s); they were previously only in the code.
 
 ## [0.51.0] - 2026-12-09
 
