@@ -1,6 +1,6 @@
 ---
 title: Benchmarks
-description: Cross-runtime results vs Node.js, Bun, Deno, and LLRT — startup, standard Web APIs, parsers, WebAssembly, WASI, WebSocket fan-out, complete-stack JSON API, and test-runner speed.
+description: Cross-runtime results vs Node.js, Bun, Deno, and LLRT — startup, standard Web APIs, parsers, WebAssembly, WASI, WebSocket fan-out, API stack, and test-runner speed.
 ---
 
 import { Callout } from "@opentf/afw-docs";
@@ -128,7 +128,9 @@ esrun, Bun and Deno each saturate ~one core here — a per-request gap, not a co
   accept, structured metadata, lazy bodies/headers, and the host-validated URL.
 </Callout>
 
-## Complete-stack JSON API
+## API stack
+
+Hono + Zod + jose + Postgres
 
 The hello-world rows above isolate the HTTP handler. This section measures the
 stack an application actually ships: one shared Hono JSON API with Zod
@@ -160,8 +162,8 @@ validation mismatch, cross-runtime parity difference or cell spread/CoV above
 
 <AppTable data={bench.results_app} method={bench.app_method} />
 
-<Callout type="warning" title="Reading the complete-stack numbers">
-  This is the complete stack — runtime + Hono + Zod + jose + driver + local
+<Callout type="warning" title="Reading the API stack numbers">
+  This is the whole API stack — runtime + Hono + Zod + jose + driver + local
   PostgreSQL — not a driver-only comparison: Node.js, Bun and Deno share
   `postgres.js`, while esrun uses its own driver (the Database QPS benchmark
   on the home page isolates the driver). PostgreSQL is a local

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Complete-stack JSON API benchmark: the same Hono app (Zod validation, jose
+# API stack benchmark: the same Hono app (Zod validation, jose
 # HS256 JWT auth, Postgres) on Node, Bun, Deno and esrun, driven by a
 # standalone Rust HTTP/1.1 load generator.
 #
@@ -337,7 +337,7 @@ const fs = require("fs");
 const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
 const app = data.results_app;
 const order = ["node", "bun", "deno", "esrun"];
-console.log("Complete-stack JSON API — Hono + Zod + jose JWT + Postgres");
+console.log("API stack — Hono + Zod + jose JWT + Postgres");
 console.log("status/payload/DB-state validated; parity " + data.app_method.parity);
 console.log();
 console.log("Best throughput across concurrency sweep:");

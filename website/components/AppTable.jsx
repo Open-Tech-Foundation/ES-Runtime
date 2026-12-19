@@ -1,4 +1,4 @@
-// Complete-stack JSON API benchmark tables for the Benchmarks page.
+// API stack benchmark tables for the Benchmarks page.
 //
 // One shared Hono app (Zod validation, jose HS256 JWTs, Postgres) on all four
 // runtimes, driven by a standalone Rust HTTP/1.1 load generator. Data comes

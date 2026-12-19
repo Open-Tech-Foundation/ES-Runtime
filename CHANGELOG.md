@@ -13,7 +13,7 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Added
 
-- **Complete-stack JSON API benchmark.** A new `bench/app` section runs one
+- **API stack benchmark.** A new `bench/app` section runs one
   shared Hono JSON API — Zod validation, `jose` HS256 JWTs, transactional
   writes with an audit table and PostgreSQL — unmodified on Node, Bun, Deno
   and esrun, with only the HTTP server glue and Postgres adapter differing

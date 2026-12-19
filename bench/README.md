@@ -122,7 +122,7 @@ PG_URL=… bun  bench/db/pg/types-bunsql.mjs
 scan is decoding — by exploiting lazy rows: the same query, touching a different
 number of columns, holds the network and the protocol constant.
 
-## The complete-stack JSON API benchmark
+## The API stack benchmark
 
 `bench/app/run.sh` measures the stack an application actually ships rather than
 a hello-world handler: one shared Hono JSON API (`bench/app/app.mjs`) with Zod

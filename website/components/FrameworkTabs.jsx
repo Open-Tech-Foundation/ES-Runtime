@@ -1,5 +1,5 @@
 // Tab switcher for the homepage Benchmarks section: request throughput
-// (Hono vs Elysia vs h3 per runtime), complete-stack JSON API throughput and
+// (Hono vs Elysia vs h3 per runtime), API stack throughput and
 // latency, dev-server startup (vite vs oj vs esdev vs bun), production build
 // time (same four tools plus esbuild), database queries/sec (Postgres and
 // MySQL, one card per row), and test-runner wall time (bun test vs deno test
@@ -38,7 +38,7 @@ export default function FrameworkTabs() {
             Request throughput
           </button>
           <button type="button" aria-pressed={tab === "app"} onclick={() => (tab = "app")} className={tabClass(tab === "app")}>
-            Complete stack
+            API stack
           </button>
           <button type="button" aria-pressed={tab === "dev"} onclick={() => (tab = "dev")} className={tabClass(tab === "dev")}>
             Dev server
@@ -104,7 +104,7 @@ export default function FrameworkTabs() {
             best-throughput C; the per-runtime peak and full sweep are on the
             benchmarks page.{" "}
             <a
-              href="/docs/benchmarks#complete-stack-json-api"
+              href="/docs/benchmarks#api-stack"
               className="font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300"
             >
               How it is measured →

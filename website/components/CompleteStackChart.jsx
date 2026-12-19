@@ -1,4 +1,4 @@
-// Complete-stack JSON API chart for the homepage Benchmarks section: one
+// API stack chart for the homepage Benchmarks section: one
 // shared Hono + Zod + jose + Postgres app across runtimes, driven by the Rust
 // load generator. All three bars are read at the highest concurrency common
 // to every runtime (C=128 in the published sweep), so throughput, p95 latency
@@ -148,7 +148,7 @@ export default function CompleteStackChart({ large = false }) {
     <div>
       <div className="mb-3">
         <div className={titleCls}>
-          Complete-stack JSON API · Hono + Zod + jose + Postgres
+          API stack · Hono + Zod + jose + Postgres
         </div>
         <div className={subCls}>
           {shownLevel ? "C=" + shownLevel + " fixed concurrency · " : ""}
