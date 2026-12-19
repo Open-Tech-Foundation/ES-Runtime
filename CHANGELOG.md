@@ -13,6 +13,25 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Added
 
+- **Complete-stack JSON API benchmark.** A new `bench/app` section runs one
+  shared Hono JSON API — Zod validation, `jose` HS256 JWTs, transactional
+  writes with an audit table and PostgreSQL — unmodified on Node, Bun, Deno
+  and esrun, with only the HTTP server glue and Postgres adapter differing
+  (`postgres.js` on the first three, esrun's `runtime:db` built-in driver).
+  A standalone Rust HTTP/1.1 load driver pinned to separate cores runs a
+  deterministic weighted mix of reads, writes, auth, validation/error paths
+  and health, validates every status/body against expected 4xx outcomes,
+  checks cross-runtime parity and verifies the final database state from a
+  fresh copy of a seeded template before every repetition. Each runtime is
+  swept over concurrency levels with discarded warmups and interleaved
+  randomized repetitions; the published `results_app` includes the winning
+  repeat's latency percentiles, per-scenario latency, server CPU/RSS, driver
+  CPU, PostgreSQL CPU/`pg_stat_database` rates and spread/CoV, with method
+  metadata in `app_method`. Charted on the benchmarks page and validated by
+  `validate-bench-data.mjs`; reproduce with
+  `SECTIONS=app bench/gen-bench-data.sh` (needs `PG_URL`). `zod` and `jose`
+  were added to the bench dependencies.
+
 - **h3 in the HTTP benchmark, charted beside Hono and Elysia.** A third
   framework fixture (`bench/scripts/h3.js`) serves the same JSON hello-world
   through [h3](https://h3.dev) v2 — the engine underneath Nitro/Nuxt — on

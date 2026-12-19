@@ -122,6 +122,78 @@ PG_URL=… bun  bench/db/pg/types-bunsql.mjs
 scan is decoding — by exploiting lazy rows: the same query, touching a different
 number of columns, holds the network and the protocol constant.
 
+## The complete-stack JSON API benchmark
+
+`bench/app/run.sh` measures the stack an application actually ships rather than
+a hello-world handler: one shared Hono JSON API (`bench/app/app.mjs`) with Zod
+validation, `jose` HS256 JWTs, PostgreSQL and transactional writes with an audit
+table, on Node.js, Bun, Deno and esrun. Only the HTTP server boot glue and the
+PostgreSQL adapter differ per runtime:
+
+- Node.js (`@hono/node-server`), Bun (`Bun.serve`) and Deno (`Deno.serve`) use
+  `postgres.js`.
+- esrun uses `runtime:http` with `runtime:db` and its built-in
+  `@opentf/esrun-postgres` driver (staged from `packages/postgres/dist` as
+  `bench/app/.driver`).
+
+This is a **complete-stack** comparison — runtime + framework + validation +
+auth + driver + local PostgreSQL — not a pure driver comparison; the
+PostgreSQL driver benchmark above isolates the driver. Matched pool settings
+are `max 32`, 30s idle timeout, 10s connect and statement timeouts,
+`sslmode=disable`, prepared statements on every query and application name
+`esrun-app-bench`. `runtime:db` caps its per-connection prepared-statement
+cache at 100 and takes an explicit 10s `acquireTimeout`; `postgres.js` caches
+prepared statements per connection without a size option and has no
+acquire-timeout option. Passwords use PBKDF2-HMAC-SHA256 with 10,000
+iterations, 256-bit output and per-user salts (`bench-salt-<id>`); the login
+paths are deliberately a small share of the mix.
+
+The driver is a standalone Rust HTTP/1.1 load generator (`bench/app/driver`,
+one keep-alive connection per worker, `APP_DRIVER_THREADS` worker threads). It
+runs a deterministic weighted mix of authenticated reads (list, search, detail,
+me), transactional writes with audit (create, update, slot update, delete),
+auth paths (valid/wrong/unknown login, missing/invalid/expired JWT), validation
+and error paths (malformed JSON, bad query/param, missing fields, missing item)
+and health. Every response's status, body fields and JSON shape is validated:
+expected 4xx outcomes count as successful scenarios, while any unexpected
+status, 5xx, timeout, connection failure or body mismatch fails the section.
+The driver also tracks every write so `bench/app/db-setup.mjs verify` checks
+final item count, priority sum, changed rows and audit counts against the
+expected-state JSON; a cross-runtime FNV-1a parity checksum over deterministic
+probe responses must agree. A discarded read-only warmup runs before each
+measurement. Every measured repetition starts from a fresh copy of the seeded
+template database (200 users, 40,000 items, indexes plus `ANALYZE`).
+
+Each runtime is measured at concurrency levels `16 32 64 128`, interleaved in
+randomized runtime order per repetition (default `REPS=3`). The published result
+per runtime and concurrency is the best-throughput repetition, with its latency
+p50/p95/p99, server CPU µs/request, peak RSS (VmHWM), load-driver CPU, Postgres
+CPU from the postmaster process tree, `pg_stat_database` deltas (transactions
+and tuples per second, cache hit ratio) and spread/CoV. The headline result is
+the highest-throughput concurrency. Method metadata, weights, environment,
+pool settings, scenario details and the randomized run order are published as
+`app_method`; per-request latency by scenario comes from the winning repetition.
+The server and load driver are pinned to disjoint CPU halves like `bench/rps.sh`;
+PostgreSQL is a local container and is not pinned.
+
+```sh
+tsr build   # builds packages/postgres/dist and the CLI/drivers
+PG_URL=postgres://postgres:esrun@127.0.0.1:5433/esrun_test \
+  bench/app/run.sh                         # human-readable summary
+PG_URL=... BENCH_JSON=1 bench/app/run.sh   # JSON fragment
+PG_URL=... SECTIONS=app bench/gen-bench-data.sh
+```
+
+The run needs an existing PostgreSQL role that can create databases (the
+working database is `<db>_appbench`, recreated from `<db>_appbench_template`
+each repetition), `cargo` for the standalone Rust driver, and Node, Bun and
+Deno on `PATH`. Knobs: `REPS`, `CONCURRENCIES`, `APP_REQUESTS`, `APP_WARMUP`,
+`APP_SEED`, `APP_ORDER_SEED`, `PIN=0`, `APP_DRIVER_THREADS`. The dataset is
+small enough to stay in memory and page cache, so this measures runtime +
+framework + validation + auth + driver + PostgreSQL protocol/query cost, not
+disk I/O; PostgreSQL shares the machine unpinned, so treat differences as
+relative and machine-specific.
+
 ## The Redis client benchmark
 
 `bench/db/redis/run.sh` compares esrun with `@opentf/esrun-redis` against each

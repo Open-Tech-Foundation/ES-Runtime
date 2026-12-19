@@ -163,11 +163,200 @@ const sections = [
   ["memory_safety", () => data.memory_safety, "SECTIONS=memory_safety"],
   ["results_images", () => data.results_images, "SECTIONS=images"],
   ["results_pdf", () => data.results_pdf, "SECTIONS=pdf"],
+  ["results_app", () => data.results_app, "SECTIONS=app"],
+  ["app_method", () => data.app_method, "SECTIONS=app"],
 ];
 for (const [path, get, source] of sections) {
   const v = get();
   if (!v || Object.keys(v).length === 0) {
     errors.push(`${path} is missing or empty — ${source} did not produce data`);
+  }
+}
+
+// --- complete-stack JSON API ------------------------------------------------
+
+function checkAppLatency(path, latency, errors) {
+  if (!latency || typeof latency !== "object") {
+    errors.push(`${path} is missing — latency percentiles were not published`);
+    return;
+  }
+  let orderable = true;
+  for (const key of ["p50", "p95", "p99"]) {
+    const value = latency[key];
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+      errors.push(`${path}.${key} is not a usable latency: ${JSON.stringify(value)}`);
+      orderable = false;
+    }
+  }
+  if (orderable && !(latency.p50 <= latency.p95 && latency.p95 <= latency.p99)) {
+    errors.push(
+      `${path} percentiles are out of order: ${latency.p50}/${latency.p95}/${latency.p99}`,
+    );
+  }
+}
+
+function checkAppStats(path, entry, errors) {
+  if (typeof entry.rps !== "number" || !Number.isFinite(entry.rps) || entry.rps <= 0) {
+    errors.push(`${path}.rps is not a positive number: ${JSON.stringify(entry.rps)}`);
+  }
+  if (entry.error_pct !== 0) {
+    errors.push(
+      `${path}.error_pct is ${JSON.stringify(entry.error_pct)} — the driver aborts on any failed request`,
+    );
+  }
+  checkAppLatency(`${path}.latency_ms`, entry.latency_ms, errors);
+  for (const key of [
+    "server_cpu_ms",
+    "server_cpu_us_per_request",
+    "driver_cpu_ms",
+    "driver_cpu_pct",
+    "db_cpu_ms",
+    "db_cpu_pct",
+    "db_xact_per_s",
+  ]) {
+    const value = entry[key];
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+      errors.push(`${path}.${key} is not a usable number: ${JSON.stringify(value)}`);
+    }
+  }
+  if (
+    typeof entry.peak_rss_mb !== "number" ||
+    !Number.isFinite(entry.peak_rss_mb) ||
+    entry.peak_rss_mb <= 0
+  ) {
+    errors.push(`${path}.peak_rss_mb is not a positive number: ${JSON.stringify(entry.peak_rss_mb)}`);
+  }
+  if (typeof entry.parity !== "string" || entry.parity.length === 0) {
+    errors.push(`${path}.parity is missing`);
+  }
+}
+
+const app = data.results_app;
+const appMethod = data.app_method;
+if (app && typeof app === "object") {
+  // The shared app benchmark measures only the four HTTP runtimes; LLRT has no
+  // HTTP server and is not part of this comparison.
+  const required = new Set(["node", "bun", "deno", "esrun"]);
+  const appParities = new Map();
+  for (const rt of required) {
+    const path = `results_app.${rt}`;
+    const entry = app[rt];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      errors.push(`${path} is missing — SECTIONS=app did not measure ${rt}`);
+      continue;
+    }
+    checkAppStats(path, entry, errors);
+    if (typeof entry.concurrency !== "number" || !Number.isInteger(entry.concurrency) || entry.concurrency < 1) {
+      errors.push(`${path}.concurrency is not a usable concurrency level: ${JSON.stringify(entry.concurrency)}`);
+    }
+    if (entry.by_scenario && typeof entry.by_scenario === "object" && !Array.isArray(entry.by_scenario)) {
+      const names = Object.keys(entry.by_scenario);
+      if (names.length === 0) errors.push(`${path}.by_scenario is empty`);
+      for (const [name, scenario] of Object.entries(entry.by_scenario)) {
+        const spath = `${path}.by_scenario.${name}`;
+        if (!scenario || typeof scenario !== "object") {
+          errors.push(`${spath} is not an object`);
+          continue;
+        }
+        if (typeof scenario.count !== "number" || !Number.isInteger(scenario.count) || scenario.count <= 0) {
+          errors.push(`${spath}.count is not a positive integer: ${JSON.stringify(scenario.count)}`);
+        }
+        for (const key of ["p50_ms", "p95_ms", "p99_ms"]) {
+          const value = scenario[key];
+          if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+            errors.push(`${spath}.${key} is not a usable latency: ${JSON.stringify(value)}`);
+          }
+        }
+      }
+    } else {
+      errors.push(`${path}.by_scenario is missing — per-endpoint latency was not published`);
+    }
+    if (entry.by_concurrency && typeof entry.by_concurrency === "object" && !Array.isArray(entry.by_concurrency)) {
+      const levels = Object.keys(entry.by_concurrency);
+      if (levels.length === 0) errors.push(`${path}.by_concurrency is empty`);
+      for (const [level, stats] of Object.entries(entry.by_concurrency)) {
+        const lpath = `${path}.by_concurrency.${level}`;
+        if (!/^[1-9]\d*$/.test(level) || !stats || typeof stats !== "object") {
+          errors.push(`${lpath} is not a usable concurrency level`);
+          continue;
+        }
+        checkAppStats(lpath, stats, errors);
+        if (stats.concurrency !== Number(level)) {
+          errors.push(`${lpath}.concurrency is ${JSON.stringify(stats.concurrency)}, expected ${level}`);
+        }
+      }
+    } else {
+      errors.push(`${path}.by_concurrency is missing — the concurrency sweep was not published`);
+    }
+    if (typeof entry.parity === "string") appParities.set(rt, entry.parity);
+  }
+  let expectedParity = null;
+  for (const [rt, value] of appParities) {
+    if (expectedParity === null) expectedParity = value;
+    else if (value !== expectedParity) {
+      errors.push(`results_app.${rt}.parity is ${value}, expected ${expectedParity} from the other runtimes`);
+    }
+  }
+  if (expectedParity === null) {
+    errors.push("results_app has no parity checksum");
+  } else if (appMethod && appMethod.parity !== expectedParity) {
+    errors.push(
+      `app_method.parity is ${JSON.stringify(appMethod.parity)}, but the runtimes' parity is ${expectedParity}`,
+    );
+  }
+}
+
+if (appMethod && typeof appMethod === "object") {
+  if (typeof appMethod.parity !== "string" || appMethod.parity.length === 0) {
+    errors.push("app_method.parity is missing or empty");
+  }
+  const methodApp = appMethod.app;
+  if (!methodApp || typeof methodApp !== "object") {
+    errors.push("app_method.app is missing");
+  } else {
+    const weights = methodApp.workload?.mix_weights;
+    if (!weights || typeof weights !== "object" || Object.keys(weights).length === 0) {
+      errors.push("app_method.app.workload.mix_weights is missing");
+    } else {
+      let total = 0;
+      for (const value of Object.values(weights)) {
+        if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+          errors.push(`app_method.app.workload.mix_weights has an invalid weight: ${JSON.stringify(value)}`);
+        } else total += value;
+      }
+      if (total !== 100) errors.push(`app_method.app.workload.mix_weights sums to ${total}, expected 100`);
+    }
+    const hash = methodApp.auth?.password_hash;
+    if (
+      !hash ||
+      typeof hash.algorithm !== "string" ||
+      !/PBKDF2/i.test(hash.algorithm) ||
+      typeof hash.iterations !== "number" ||
+      !Number.isInteger(hash.iterations) ||
+      hash.iterations <= 0 ||
+      typeof hash.salt !== "string"
+    ) {
+      errors.push("app_method.app.auth.password_hash is missing its algorithm/iterations/salt");
+    }
+    if (!methodApp.auth?.jwt || !/HS256/i.test(String(methodApp.auth.jwt))) {
+      errors.push("app_method.app.auth.jwt is missing or does not record HS256");
+    }
+  }
+  if (!appMethod.database || appMethod.database.engine !== "PostgreSQL") {
+    errors.push("app_method.database does not record PostgreSQL");
+  } else {
+    const pool = appMethod.database.pool;
+    if (
+      !pool ||
+      pool.max !== 32 ||
+      typeof pool.acquire_timeout_ms !== "number" ||
+      typeof pool.asymmetry !== "string"
+    ) {
+      errors.push("app_method.database.pool is missing the standardized pool settings or asymmetry note");
+    }
+  }
+  if (!appMethod.measurement || typeof appMethod.measurement.seed !== "number") {
+    errors.push("app_method.measurement is missing its seed/method");
   }
 }
 

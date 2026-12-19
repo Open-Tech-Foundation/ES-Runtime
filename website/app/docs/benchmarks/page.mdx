@@ -1,6 +1,6 @@
 ---
 title: Benchmarks
-description: Cross-runtime results vs Node.js, Bun, Deno, and LLRT — startup, standard Web APIs, parsers, WebAssembly, WASI, WebSocket fan-out, and test-runner speed.
+description: Cross-runtime results vs Node.js, Bun, Deno, and LLRT — startup, standard Web APIs, parsers, WebAssembly, WASI, WebSocket fan-out, complete-stack JSON API, and test-runner speed.
 ---
 
 import { Callout } from "@opentf/afw-docs";
@@ -14,6 +14,7 @@ import MemorySafetyTable from "../../../components/MemorySafetyTable.jsx";
 import SustainedRpsTable from "../../../components/SustainedRpsTable.jsx";
 import ImagesTable from "../../../components/ImagesTable.jsx";
 import PdfTable from "../../../components/PdfTable.jsx";
+import AppTable from "../../../components/AppTable.jsx";
 import TestRunnerChart from "../../../components/TestRunnerChart.jsx";
 import Win from "../../../components/Win.jsx";
 import bench from "../../../src/benchmarks.js";
@@ -125,6 +126,47 @@ esrun, Bun and Deno each saturate ~one core here — a per-request gap, not a co
   Bun/Deno add ~2µs of JS-handler overhead over bare hyper; esrun adds ~8µs —
   the injectable-provider + driven-loop seam, tuned from ~29µs via batched
   accept, structured metadata, lazy bodies/headers, and the host-validated URL.
+</Callout>
+
+## Complete-stack JSON API
+
+The hello-world rows above isolate the HTTP handler. This section measures the
+stack an application actually ships: one shared Hono JSON API with Zod
+validation, `jose` HS256 JWTs and PostgreSQL, running on all four runtimes and
+driven over HTTP/1.1 by a standalone Rust load generator pinned to separate
+cores. Only the server boot glue and the PostgreSQL adapter differ per runtime.
+
+<Callout type="info" title="What runs where">
+  esrun uses [`runtime:db`](/docs/db/postgres) with its built-in
+  `@opentf/esrun-postgres` driver (`packages/postgres/dist` staged as
+  `.driver`); Node.js, Bun and Deno use `postgres.js` with matched pool
+  settings (`max 32`, 30s idle, 10s connect/statement timeout, prepared
+  statements on every query). `runtime:db` caps its prepared-statement cache
+  at 100 and adds an explicit 10s `acquireTimeout`; `postgres.js` has neither
+  option. Passwords use PBKDF2-HMAC-SHA256 at 10,000 iterations with per-user
+  salts; login paths are a small share of the deterministic mix. The same
+  `bench/app/app.mjs` runs everywhere.
+</Callout>
+
+The driver validates every response's status, JSON shape and fields — including
+the expected 4xx outcomes for missing/invalid tokens, malformed JSON, bad
+queries and missing fields — and verifies the final database rows and audit
+counts after each repetition. Every measured repetition starts from a fresh
+copy of the seeded database (200 users, 40,000 items); a 5xx, timeout,
+validation mismatch or cross-runtime parity difference fails the run.
+
+<AppTable data={bench.results_app} method={bench.app_method} />
+
+<Callout type="warning" title="Reading the complete-stack numbers">
+  This is the complete stack — runtime + Hono + Zod + jose + driver + local
+  PostgreSQL — not a driver-only comparison: Node.js, Bun and Deno share
+  `postgres.js`, while esrun uses its own driver (the Database QPS benchmark
+  on the home page isolates the driver). PostgreSQL is a local
+  container sharing the machine and is not CPU-pinned; the dataset is small
+  enough to stay in memory and page cache. Throughput is the best repetition
+  per runtime and concurrency level; latency is from that winning repetition.
+  Reproduce with `SECTIONS=app bench/gen-bench-data.sh`; method metadata is
+  published as `app_method`.
 </Callout>
 
 ## Filesystem

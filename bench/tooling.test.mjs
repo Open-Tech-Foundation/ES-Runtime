@@ -193,6 +193,314 @@ for (const key of ["pg_qps_method", "mysql_qps_method"]) {
   });
 }
 
+test("a re-measured app section replaces results_app and app_method outright", () => {
+  temporary((dir) => {
+    const existing = join(dir, "existing.js");
+    const update = join(dir, "update.json");
+    const out = join(dir, "out.json");
+    writeFileSync(
+      existing,
+      'export default {"results_app":{"node":{"rps":10},"retired":{"rps":5}},"app_method":{"old":true},"results_ms":{"kept":{"esrun":20}}}',
+    );
+    writeFileSync(
+      update,
+      '{"results_app":{"esrun":{"rps":30}},"app_method":{"parity":"0123456789abcdef"}}',
+    );
+    const result = spawnSync(process.execPath, ["-e", merge, out, existing, update, update], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const value = JSON.parse(readFileSync(out, "utf8"));
+    assert.deepEqual(value.results_app, { esrun: { rps: 30 } });
+    assert.deepEqual(value.app_method, { parity: "0123456789abcdef" });
+    assert.deepEqual(value.results_ms, { kept: { esrun: 20 } });
+  });
+});
+
+test("app aggregate publishes the best rep per concurrency with parity and scenarios", () => {
+  temporary((dir) => {
+    const aggregate = new URL("./app/aggregate.mjs", import.meta.url).pathname;
+    const methodPath = join(dir, "method.json");
+    const recordsPath = join(dir, "records.json");
+    writeFileSync(methodPath, JSON.stringify({ app: { name: "app" }, database: { engine: "PostgreSQL" } }));
+    const scenario = {
+      health: { count: 10, rps: 5, p50_ms: 1, p95_ms: 2, p99_ms: 3 },
+    };
+    const record = (runtime, concurrency, rep, rps, parity = "0123456789abcdef") => ({
+      runtime,
+      concurrency,
+      rep,
+      requests: 1200,
+      rps,
+      latency_ms: { p50: 1 + rep, p95: 2 + rep, p99: 3 + rep },
+      by_scenario: scenario,
+      errors: 0,
+      error_pct: 0,
+      parity,
+    });
+    const run = (records) => {
+      writeFileSync(recordsPath, JSON.stringify(records));
+      return spawnSync(process.execPath, [aggregate, recordsPath, methodPath], {
+        encoding: "utf8",
+      });
+    };
+    const good = [
+      record("node", 16, 1, 900),
+      record("node", 16, 2, 1000),
+      record("node", 32, 1, 1200),
+      record("bun", 16, 1, 1100),
+      record("bun", 32, 1, 1000),
+      record("deno", 16, 1, 800),
+      record("deno", 32, 1, 850),
+      record("esrun", 16, 1, 950),
+      record("esrun", 32, 1, 1250),
+    ];
+    const result = run(good);
+    assert.equal(result.status, 0, result.stderr);
+    const value = JSON.parse(result.stdout);
+    assert.equal(value.app_method.parity, "0123456789abcdef");
+    assert.equal(value.app_method.app.name, "app");
+    assert.deepEqual(Object.keys(value.results_app), ["node", "bun", "deno", "esrun"]);
+    assert.equal(value.results_app.node.rps, 1200);
+    assert.equal(value.results_app.node.concurrency, 32);
+    assert.equal(value.results_app.node.by_concurrency["16"].rps, 1000);
+    assert.equal(value.results_app.node.by_concurrency["16"].spread_pct, 10);
+    assert.equal(value.results_app.node.by_concurrency["16"].cov_pct, 5.3);
+    assert.deepEqual(value.results_app.esrun.by_scenario, scenario);
+
+    const mismatch = good.slice();
+    mismatch[1] = { ...mismatch[1], parity: "ffffffffffffffff" };
+    const badParity = run(mismatch);
+    assert.notEqual(badParity.status, 0);
+    assert.match(badParity.stderr, /parity/);
+
+    const failed = good.slice();
+    failed[0] = { ...failed[0], error_pct: 1 };
+    const badError = run(failed);
+    assert.notEqual(badError.status, 0);
+    assert.match(badError.stderr, /error_pct/);
+
+    const missingLatency = good.slice();
+    missingLatency[0] = {
+      ...missingLatency[0],
+      latency_ms: { p50: 1, p95: null, p99: 3 },
+    };
+    const badLatency = run(missingLatency);
+    assert.notEqual(badLatency.status, 0);
+    assert.match(badLatency.stderr, /latency p95/);
+
+    const missingScenarios = good.slice();
+    missingScenarios[0] = { ...missingScenarios[0], by_scenario: undefined };
+    const badScenarios = run(missingScenarios);
+    assert.notEqual(badScenarios.status, 0);
+    assert.match(badScenarios.stderr, /by_scenario|per-scenario/);
+  });
+});
+
+test("app record combines driver metrics with Postgres CPU and pg_stat deltas", () => {
+  temporary((dir) => {
+    const recorder = new URL("./app/record.mjs", import.meta.url).pathname;
+    const driverPath = join(dir, "driver.json");
+    const beforePath = join(dir, "before.json");
+    const afterPath = join(dir, "after.json");
+    const driver = {
+      requests: 2000,
+      warmup_requests: 100,
+      wall_s: 2,
+      rps: 1000,
+      latency_ms: { p50: 1, p95: 2, p99: 3 },
+      errors: 0,
+      driver_cpu_ms: 500,
+      server_cpu_ms: 1000,
+      parity: "0123456789abcdef",
+      by_scenario: { health: { count: 10, rps: 5, p50_ms: 1, p95_ms: 2, p99_ms: 3 } },
+    };
+    const before = {
+      cpu_ticks: 100,
+      xact_commit: 10,
+      xact_rollback: 1,
+      tup_returned: 100,
+      tup_fetched: 50,
+      tup_inserted: 20,
+      tup_updated: 10,
+      tup_deleted: 0,
+      blks_hit: 1000,
+      blks_read: 0,
+      connections: 32,
+      max_connections: 200,
+      clock_ticks_per_sec: 100,
+      server_version: "18.6",
+    };
+    const after = {
+      ...before,
+      cpu_ticks: 150,
+      xact_commit: 410,
+      tup_returned: 500,
+      tup_fetched: 250,
+      tup_inserted: 70,
+      tup_updated: 60,
+      tup_deleted: 20,
+      blks_hit: 1100,
+      blks_read: 100,
+    };
+    const run = (d, b, a, peak = "204800") => {
+      writeFileSync(driverPath, JSON.stringify(d));
+      writeFileSync(beforePath, JSON.stringify(b));
+      writeFileSync(afterPath, JSON.stringify(a));
+      return spawnSync(process.execPath, [recorder, driverPath, beforePath, afterPath, peak, "esrun", "64", "1"], {
+        encoding: "utf8",
+      });
+    };
+    const result = run(driver, before, after);
+    assert.equal(result.status, 0, result.stderr);
+    const value = JSON.parse(result.stdout);
+    assert.equal(value.runtime, "esrun");
+    assert.equal(value.concurrency, 64);
+    assert.equal(value.rep, 1);
+    assert.equal(value.server_cpu_us_per_request, 500);
+    assert.equal(value.server_cpu_pct, 50);
+    assert.equal(value.driver_cpu_pct, 25);
+    assert.equal(value.peak_rss_mb, 200);
+    assert.equal(value.db_cpu_ms, 500);
+    assert.equal(value.db_cpu_pct, 25);
+    assert.equal(value.db_xact_per_s, 200);
+    assert.equal(value.db_rows_per_s, 360);
+    assert.equal(value.db_cache_hit_pct, 50);
+    assert.equal(value.db_connections, 32);
+    assert.equal(value.db_max_connections, 200);
+    assert.equal(value.parity, "0123456789abcdef");
+    assert.deepEqual(value.by_scenario, driver.by_scenario);
+
+    for (const [name, bad, pattern] of [
+      ["reported errors", { ...driver, errors: 1 }, /errors/],
+      ["missing server CPU", { ...driver, server_cpu_ms: null }, /server CPU/],
+    ]) {
+      const rejected = run(bad, before, after);
+      assert.notEqual(rejected.status, 0, name);
+      assert.match(rejected.stderr, pattern, name);
+    }
+    const badRss = run(driver, before, after, "0");
+    assert.notEqual(badRss.status, 0);
+    assert.match(badRss.stderr, /peak RSS/);
+    const backwards = run(driver, { ...before, cpu_ticks: 999 }, after);
+    assert.notEqual(backwards.status, 0);
+    assert.match(backwards.stderr, /CPU ticks/);
+  });
+});
+
+test("validator rejects incomplete or inconsistent complete-stack app results", () => {
+  const validator = new URL("./validate-bench-data.mjs", import.meta.url).pathname;
+  const source = read("../website/src/benchmarks.js")
+    .replace(/^\/\/.*\n/gm, "")
+    .replace(/^export default /, "");
+  const base = JSON.parse(source);
+  temporary((dir) => {
+    let count = 0;
+    const validate = (candidate) => {
+      const path = join(dir, `candidate-${count++}.json`);
+      writeFileSync(path, JSON.stringify(candidate));
+      return spawnSync(process.execPath, [validator, path], { encoding: "utf8" });
+    };
+    const baseline = validate(structuredClone(base));
+    assert.equal(baseline.status, 0, baseline.stderr);
+
+    const cases = [
+      [
+        "missing results_app",
+        (d) => delete d.results_app,
+        /results_app/,
+      ],
+      [
+        "missing app_method",
+        (d) => delete d.app_method,
+        /app_method/,
+      ],
+      [
+        "missing esrun result",
+        (d) => delete d.results_app.esrun,
+        /results_app\.esrun/,
+      ],
+      [
+        "missing latency",
+        (d) => {
+          d.results_app.esrun.latency_ms.p95 = null;
+        },
+        /results_app\.esrun\.latency_ms\.p95/,
+      ],
+      [
+        "bad rps",
+        (d) => {
+          d.results_app.esrun.rps = null;
+        },
+        /results_app\.esrun\.rps/,
+      ],
+      [
+        "nonzero error_pct",
+        (d) => {
+          d.results_app.esrun.error_pct = 0.5;
+        },
+        /error_pct/,
+      ],
+      [
+        "parity disagreement",
+        (d) => {
+          d.results_app.bun.parity = "0000000000000000";
+        },
+        /parity/,
+      ],
+      [
+        "missing scenario latencies",
+        (d) => delete d.results_app.esrun.by_scenario,
+        /by_scenario/,
+      ],
+      [
+        "missing pool asymmetry",
+        (d) => delete d.app_method.database.pool.asymmetry,
+        /pool/,
+      ],
+      [
+        "weights not 100",
+        (d) => {
+          d.app_method.app.workload.mix_weights.health = 999;
+        },
+        /sums to/,
+      ],
+    ];
+    for (const [name, mutate, pattern] of cases) {
+      const candidate = structuredClone(base);
+      mutate(candidate);
+      const result = validate(candidate);
+      assert.notEqual(result.status, 0, name);
+      assert.match(result.stderr, pattern, name);
+    }
+  });
+});
+
+test("both complete-stack Postgres adapters prepare every query", () => {
+  const pg = read("app/db/postgresjs.mjs");
+  assert.match(pg, /QUERY_OPTIONS\s*=\s*\{\s*prepare:\s*true,\s*simple:\s*false\s*\}/);
+  assert.match(pg, /conn\.unsafe\(text, params, QUERY_OPTIONS\)/);
+  const esrun = read("app/db/esrun.mjs");
+  assert.match(esrun, /driver:\s*postgres/);
+  assert.match(esrun, /sslmode:\s*"disable"/);
+  assert.match(esrun, /preparedStatementCacheSize:\s*PG\.preparedStatementCacheSize/);
+  assert.match(esrun, /acquireTimeout:\s*PG\.acquireTimeoutMs/);
+});
+
+test("complete-stack app driver weights sum to 100 and match method extraction", () => {
+  const source = read("app/driver/src/main.rs");
+  const block = source.match(/const WEIGHTED:[\s\S]*?= &\[([\s\S]*?)\n\];/);
+  assert.ok(block, "WEIGHTED table not found");
+  let total = 0;
+  let entries = 0;
+  for (const match of block[1].matchAll(/\("([a-z_]+)",\s*(\d+)\)/g)) {
+    entries += 1;
+    total += Number(match[2]);
+  }
+  assert.ok(entries >= 20);
+  assert.equal(total, 100);
+});
+
 for (const name of ["rps.sh", "http2.sh"]) {
   for (const pin of ["", "env"]) {
     test(`${name} removes NO_COLOR with load prefix ${JSON.stringify(pin)}`, () => {

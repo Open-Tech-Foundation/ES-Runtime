@@ -36,8 +36,9 @@ TMP14="$(mktemp)"
 TMP15="$(mktemp)"
 TMP16="$(mktemp)"
 TMP17="$(mktemp)"
+TMP18="$(mktemp)"
 TMP_COMBINED="$(mktemp)"
-trap 'rm -f "$TMP1" "$TMP2" "$TMP3" "$TMP4" "$TMP5" "$TMP6" "$TMP7" "$TMP8" "$TMP9" "$TMP10" "$TMP11" "$TMP12" "$TMP13" "$TMP14" "$TMP15" "$TMP16" "$TMP17" "$TMP_COMBINED"' EXIT
+trap 'rm -f "$TMP1" "$TMP2" "$TMP3" "$TMP4" "$TMP5" "$TMP6" "$TMP7" "$TMP8" "$TMP9" "$TMP10" "$TMP11" "$TMP12" "$TMP13" "$TMP14" "$TMP15" "$TMP16" "$TMP17" "$TMP18" "$TMP_COMBINED"' EXIT
 
 # Scoped or full, one code path.
 #
@@ -52,7 +53,7 @@ trap 'rm -f "$TMP1" "$TMP2" "$TMP3" "$TMP4" "$TMP5" "$TMP6" "$TMP7" "$TMP8" "$TM
 # `workloads` is bench/run.sh and owns every charted row; the others own one
 # section each. Note the row-level workload update is the argument form above
 # (`gen-bench-data.sh regex strings`), which is cheaper still.
-ALL_SECTIONS="workloads rps rps_sustained rps_static rps_elysia rps_h3 devserver buildtime test_runner pg_qps mysql_qps websocket http2 memory_safety images pdf"
+ALL_SECTIONS="workloads rps rps_sustained rps_static rps_elysia rps_h3 devserver buildtime test_runner pg_qps mysql_qps websocket http2 memory_safety images pdf app"
 # Row names as arguments scope the `workloads` section to those rows. They used
 # to be a separate mode that could not be combined with anything, so adding a
 # row and a section in one pass was impossible: each failed validation waiting
@@ -119,6 +120,19 @@ preflight() {
   if selected pdf; then
     [ -d node_modules/pdf-lib ] && [ -d node_modules/pdfjs-dist ] \
       || problems+=("pdf needs pdf-lib and pdfjs-dist for the other runtimes — pnpm install")
+  fi
+  if selected app; then
+    [ -n "${PG_URL:-}" ] || problems+=("app needs PG_URL — see bench/README.md")
+    [ -f ../packages/postgres/dist/index.js ] ||
+      problems+=("app needs the postgres driver built — tsr build")
+    command -v cargo >/dev/null 2>&1 ||
+      problems+=("app needs cargo to build the Rust load driver (bench/app/driver)")
+    for rt in node bun deno; do
+      command -v "$rt" >/dev/null 2>&1 || problems+=("app needs $rt on PATH")
+    done
+    for pkg in hono zod jose postgres @hono/node-server; do
+      [ -d "node_modules/$pkg" ] || problems+=("app needs $pkg — (cd bench && pnpm install)")
+    done
   fi
   # Several rows write files into this directory, and on a spinning disk they
   # measure the disk. A warning rather than a refusal: bench/publish.sh is the
@@ -251,6 +265,9 @@ run_images() { BENCH_JSON=1 bash images/run.sh; }
 # runtime:pdf against pdf.js and pdf-lib on Node, Bun and Deno: text, merge
 # and split of a 200-page report, 8 at once. See bench/pdf/run.sh.
 run_pdf() { BENCH_JSON=1 bash pdf/run.sh; }
+# Complete-stack JSON API: one shared Hono + Zod + jose JWT + Postgres app on
+# all four runtimes, driven by the standalone Rust load generator.
+run_app() { BENCH_JSON=1 bash app/run.sh; }
 
 # Re-measuring a few rows on top of a kept full run: the full run is reused,
 # the named rows are measured again and merged over it, and the result can be
@@ -283,6 +300,7 @@ run_section mysql_qps "$TMP12" run_mysql_qps
 run_section memory_safety "$TMP6" run_memory_safety
 run_section images "$TMP14" run_images
 run_section pdf "$TMP15" run_pdf
+run_section app "$TMP18" run_app
 
 # Merge onto whatever the module already holds, so unselected sections survive.
 # Two levels deep: `results_rps` gains a server key without losing its
@@ -327,6 +345,8 @@ bun -e '
     "results_test_runner_rss_largest",
     "test_runner_spread",
     "test_runner_method",
+    "results_app",
+    "app_method",
   ]);
   for (const f of fragments) {
     const frag = JSON.parse(fs.readFileSync(f, "utf8"));
