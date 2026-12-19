@@ -4,34 +4,34 @@
 export default {
   "results_rps": {
     "hono": {
-      "node": 41028,
-      "bun": 76104,
-      "deno": 69919,
-      "esrun": 61469
+      "node": 39648,
+      "bun": 81399,
+      "deno": 73313,
+      "esrun": 62307
     },
     "staticserver": {
-      "node": 13341,
-      "bun": 31277,
-      "deno": 14284,
-      "esrun": 20563
+      "node": 13273,
+      "bun": 30713,
+      "deno": 13825,
+      "esrun": 20385
     },
     "hono_sustained": {
-      "node": 41758,
-      "bun": 72094,
-      "deno": 73609,
-      "esrun": 62359
+      "node": 40315,
+      "bun": 79426,
+      "deno": 70476,
+      "esrun": 60866
     },
     "elysia": {
-      "node": 42384,
-      "bun": 90754,
-      "deno": 72439,
-      "esrun": 63023
+      "node": 38177,
+      "bun": 95077,
+      "deno": 73005,
+      "esrun": 61373
     },
     "h3": {
-      "node": 20968,
-      "bun": 73704,
-      "deno": 62016,
-      "esrun": 53322
+      "node": 22297,
+      "bun": 83927,
+      "deno": 63839,
+      "esrun": 54424
     }
   },
   "rps_method": {
@@ -45,10 +45,10 @@ export default {
       "aggregate": "max",
       "cpu_pinning": "server on CPUs 0-5, load generator on CPUs 6-11",
       "spread_pct": {
-        "node": 11.8,
-        "bun": 3,
-        "deno": 3.4,
-        "esrun": 0.8
+        "node": 5.8,
+        "bun": 0.8,
+        "deno": 4.6,
+        "esrun": 1.5
       }
     },
     "staticserver": {
@@ -61,10 +61,10 @@ export default {
       "aggregate": "max",
       "cpu_pinning": "server on CPUs 0-5, load generator on CPUs 6-11",
       "spread_pct": {
-        "node": 0.9,
-        "bun": 1.1,
-        "deno": 0.5,
-        "esrun": 2.8
+        "node": 2.3,
+        "bun": 3.7,
+        "deno": 2.8,
+        "esrun": 4.8
       }
     },
     "hono_sustained": {
@@ -77,10 +77,10 @@ export default {
       "aggregate": "max",
       "cpu_pinning": "server on CPUs 0-5, load generator on CPUs 6-11",
       "spread_pct": {
-        "node": 6.3,
-        "bun": 3.8,
-        "deno": 0.6,
-        "esrun": 0.6
+        "node": 4.7,
+        "bun": 4.3,
+        "deno": 1.4,
+        "esrun": 3.4
       }
     },
     "elysia": {
@@ -93,10 +93,10 @@ export default {
       "aggregate": "max",
       "cpu_pinning": "server on CPUs 0-5, load generator on CPUs 6-11",
       "spread_pct": {
-        "node": 7.2,
-        "bun": 11.5,
-        "deno": 0.4,
-        "esrun": 0.9
+        "node": 1.8,
+        "bun": 4.5,
+        "deno": 2.3,
+        "esrun": 2.5
       }
     },
     "h3": {
@@ -109,79 +109,79 @@ export default {
       "aggregate": "max",
       "cpu_pinning": "server on CPUs 0-5, load generator on CPUs 6-11",
       "spread_pct": {
-        "node": 5.5,
-        "bun": 3.9,
-        "deno": 3.2,
-        "esrun": 1.7
+        "node": 2.8,
+        "bun": 5.6,
+        "deno": 6,
+        "esrun": 1.2
       }
     }
   },
   "websocket": {
     "server": {
       "32": {
-        "bun": 257176,
-        "deno": 225073,
-        "esrun": 431451
+        "bun": 245205,
+        "deno": 203636,
+        "esrun": 405668
       },
       "64": {
-        "bun": 260295,
-        "deno": 224235,
-        "esrun": 281488
+        "bun": 251378,
+        "deno": 213032,
+        "esrun": 269983
       },
       "128": {
-        "bun": 261297,
-        "deno": 219574,
-        "esrun": 219846
+        "bun": 252915,
+        "deno": 206219,
+        "esrun": 203325
       }
     },
     "client": {
       "32": {
-        "esrun": 265069,
-        "bun": 257430,
-        "deno": 259822,
-        "node": 262690
+        "esrun": 245735,
+        "bun": 243906,
+        "deno": 246876,
+        "node": 251168
       },
       "64": {
-        "esrun": 264100,
-        "bun": 258678,
-        "deno": 258997,
-        "node": 260512
+        "esrun": 253311,
+        "bun": 247585,
+        "deno": 254346,
+        "node": 257949
       },
       "128": {
-        "esrun": 266359,
-        "bun": 259582,
-        "deno": 262489,
-        "node": 266944
+        "esrun": 254080,
+        "bun": 257523,
+        "deno": 254403,
+        "node": 262690
       }
     }
   },
   "results_http2": {
     "node": {
-      "wide_h1": 51370,
-      "wide_h2": 16828,
-      "narrow_h1": 26952,
-      "narrow_h2": 46580,
+      "wide_h1": 49605,
+      "wide_h2": 16238,
+      "narrow_h1": 26819,
+      "narrow_h2": 45349,
       "split_server": true
     },
     "bun": {
-      "wide_h1": 82849,
-      "wide_h2": 40037,
-      "narrow_h1": 30618,
-      "narrow_h2": 48222,
+      "wide_h1": 95183,
+      "wide_h2": 40346,
+      "narrow_h1": 31273,
+      "narrow_h2": 54522,
       "split_server": true
     },
     "deno": {
-      "wide_h1": 84012,
-      "wide_h2": 24675,
-      "narrow_h1": 32183,
-      "narrow_h2": 41432,
+      "wide_h1": 85063,
+      "wide_h2": 21665,
+      "narrow_h1": 30823,
+      "narrow_h2": 38589,
       "split_server": false
     },
     "esrun": {
-      "wide_h1": 61573,
-      "wide_h2": 48776,
-      "narrow_h1": 20930,
-      "narrow_h2": 158766,
+      "wide_h1": 60452,
+      "wide_h2": 48211,
+      "narrow_h1": 21052,
+      "narrow_h2": 155498,
       "split_server": false
     }
   },
@@ -210,64 +210,64 @@ export default {
   },
   "results_rps_rss": {
     "hono": {
-      "node": 100,
-      "bun": 55,
-      "deno": 51,
-      "esrun": 52
+      "node": 101,
+      "bun": 43,
+      "deno": 54,
+      "esrun": 54
     },
     "staticserver": {
-      "node": 171,
-      "bun": 45,
-      "deno": 152,
-      "esrun": 61
+      "node": 170,
+      "bun": 32,
+      "deno": 144,
+      "esrun": 64
     },
     "hono_sustained": {
-      "node": 112,
-      "bun": 54,
-      "deno": 51,
-      "esrun": 53
+      "node": 115,
+      "bun": 44,
+      "deno": 53,
+      "esrun": 54
     },
     "elysia": {
-      "node": 100,
-      "bun": 54,
+      "node": 102,
+      "bun": 43,
       "deno": 64,
-      "esrun": 56
+      "esrun": 55
     },
     "h3": {
       "node": 155,
-      "bun": 58,
-      "deno": 63,
-      "esrun": 55
+      "bun": 45,
+      "deno": 61,
+      "esrun": 56
     }
   },
   "dev_server": {
     "vite": {
-      "cold_ms": 38728,
-      "warm_ms": 37111,
-      "peak_mb": 1258,
-      "hmr_leaf_ms": 218,
-      "hmr_root_ms": 977
+      "cold_ms": 42817,
+      "warm_ms": 40043,
+      "peak_mb": 1238,
+      "hmr_leaf_ms": 231,
+      "hmr_root_ms": 976
     },
     "oj": {
-      "cold_ms": 3503,
-      "warm_ms": 3250,
-      "peak_mb": 377,
+      "cold_ms": 3660,
+      "warm_ms": 3429,
+      "peak_mb": 369,
       "hmr_leaf_ms": 36,
-      "hmr_root_ms": 822
+      "hmr_root_ms": 840
     },
     "esdev": {
-      "cold_ms": 3246,
-      "warm_ms": 3204,
-      "peak_mb": 639,
-      "hmr_leaf_ms": 2337,
-      "hmr_root_ms": 2298
+      "cold_ms": 3287,
+      "warm_ms": 3262,
+      "peak_mb": 636,
+      "hmr_leaf_ms": 2406,
+      "hmr_root_ms": 2377
     },
     "bun": {
-      "cold_ms": 2956,
-      "warm_ms": 2898,
-      "peak_mb": 352,
-      "hmr_leaf_ms": 16,
-      "hmr_root_ms": 785
+      "cold_ms": 2962,
+      "warm_ms": 2946,
+      "peak_mb": 331,
+      "hmr_leaf_ms": 15,
+      "hmr_root_ms": 776
     }
   },
   "dev_server_method": {
@@ -283,7 +283,7 @@ export default {
     "versions": {
       "vite": "8.3.5",
       "oj": "oj 0.2.0",
-      "bun": "1.4.5",
+      "bun": "1.5.0",
       "esdev": "esdev 0.32.0"
     },
     "edit": "save-to-visible: a leaf (last component) and the root (Comp0) marker rewritten on the warm server",
@@ -291,29 +291,29 @@ export default {
   },
   "build_time": {
     "vite": {
-      "build_ms": 740,
+      "build_ms": 764,
       "out_kb": 1855,
-      "peak_mb": 862
+      "peak_mb": 873
     },
     "oj": {
-      "build_ms": 9501,
+      "build_ms": 9907,
       "out_kb": 1857,
-      "peak_mb": 756
+      "peak_mb": 740
     },
     "esdev": {
-      "build_ms": 1105,
+      "build_ms": 1148,
       "out_kb": 1855,
-      "peak_mb": 376
+      "peak_mb": 392
     },
     "bun": {
-      "build_ms": 213,
+      "build_ms": 198,
       "out_kb": 1488,
-      "peak_mb": 229
+      "peak_mb": 207
     },
     "esbuild": {
-      "build_ms": 519,
+      "build_ms": 564,
       "out_kb": 2224,
-      "peak_mb": 55
+      "peak_mb": 57
     }
   },
   "build_time_method": {
@@ -330,25 +330,25 @@ export default {
     "versions": {
       "vite": "8.3.5",
       "oj": "oj 0.2.0",
-      "bun": "1.4.5",
+      "bun": "1.5.0",
       "esdev": "esdev 0.32.0",
       "esbuild": "0.28.2"
     }
   },
   "results_pg_qps": {
     "pg_qps": {
-      "node": 8467,
-      "bun": 16866,
-      "deno": 9110,
-      "esrun": 20542
+      "node": 8511,
+      "bun": 18522,
+      "deno": 9231,
+      "esrun": 20243
     }
   },
   "results_pg_qps_rss": {
     "pg_qps": {
-      "node": 160,
-      "bun": 74,
-      "deno": 149,
-      "esrun": 100
+      "node": 161,
+      "bun": 69,
+      "deno": 123,
+      "esrun": 101
     }
   },
   "pg_qps_method": {
@@ -359,27 +359,27 @@ export default {
       "reps": 3,
       "aggregate": "max",
       "spread_pct": {
-        "node": 1.5,
-        "bun": 1.7,
-        "deno": 1.1,
-        "esrun": 1.2
+        "node": 1.6,
+        "bun": 0.8,
+        "deno": 1.4,
+        "esrun": 1.1
       }
     }
   },
   "results_mysql_qps": {
     "mysql_qps": {
-      "node": 17743,
-      "bun": 21304,
-      "deno": 15921,
-      "esrun": 22031
+      "node": 17343,
+      "bun": 21612,
+      "deno": 15969,
+      "esrun": 21603
     }
   },
   "results_mysql_qps_rss": {
     "mysql_qps": {
-      "node": 190,
-      "bun": 66,
-      "deno": 374,
-      "esrun": 93
+      "node": 212,
+      "bun": 61,
+      "deno": 375,
+      "esrun": 92
     }
   },
   "mysql_qps_method": {
@@ -390,110 +390,110 @@ export default {
       "reps": 3,
       "aggregate": "max",
       "spread_pct": {
-        "node": 7.3,
-        "bun": 0.4,
+        "node": 8,
+        "bun": 0.5,
         "deno": 0.7,
-        "esrun": 1.1
+        "esrun": 0.3
       }
     }
   },
   "results_images": {
     "jpeg_webp": {
       "esrun": {
-        "ms": 503.1,
-        "rss_mb": 158.4,
+        "ms": 515.6,
+        "rss_mb": 148.7,
         "bytes": 16888
       },
       "node": {
-        "ms": 351.9,
-        "rss_mb": 102,
+        "ms": 354.7,
+        "rss_mb": 98,
         "bytes": 16512
       },
       "bun": {
-        "ms": 166.8,
-        "rss_mb": 137.7,
-        "bytes": 16634
+        "ms": 89.6,
+        "rss_mb": 92.6,
+        "bytes": 16632
       }
     },
     "jpeg_jpeg": {
       "esrun": {
-        "ms": 247.4,
-        "rss_mb": 114.4,
+        "ms": 251.9,
+        "rss_mb": 111.8,
         "bytes": 23856
       },
       "node": {
-        "ms": 236.7,
-        "rss_mb": 101.3,
+        "ms": 235.6,
+        "rss_mb": 99.4,
         "bytes": 23637
       },
       "bun": {
-        "ms": 116,
-        "rss_mb": 117.2,
+        "ms": 73.3,
+        "rss_mb": 84.4,
         "bytes": 25011
       },
       "deno": {
-        "ms": 48702.1,
-        "rss_mb": 199.7,
+        "ms": 49383.5,
+        "rss_mb": 201.5,
         "bytes": 36797
       }
     },
     "png_jpeg": {
       "esrun": {
-        "ms": 221.8,
-        "rss_mb": 361.2,
+        "ms": 216.2,
+        "rss_mb": 324.5,
         "bytes": 16799
       },
       "node": {
-        "ms": 210.2,
-        "rss_mb": 143,
+        "ms": 205.2,
+        "rss_mb": 152.8,
         "bytes": 15766
       },
       "bun": {
-        "ms": 60.3,
-        "rss_mb": 139.1,
+        "ms": 48.7,
+        "rss_mb": 95.7,
         "bytes": 16792
       },
       "deno": {
-        "ms": 4276.8,
-        "rss_mb": 64.9,
+        "ms": 4400.8,
+        "rss_mb": 65.3,
         "bytes": 20353
       }
     },
     "jpeg_avif": {
       "esrun": {
-        "ms": 668.7,
-        "rss_mb": 212.2,
+        "ms": 681.3,
+        "rss_mb": 218.6,
         "bytes": 24843
       },
       "node": {
-        "ms": 6472.2,
-        "rss_mb": 197.2,
+        "ms": 6493.2,
+        "rss_mb": 198.3,
         "bytes": 24007
       }
     },
     "pjpeg_webp": {
       "esrun": {
-        "ms": 872.5,
-        "rss_mb": 1501.6,
+        "ms": 840.1,
+        "rss_mb": 1506.9,
         "bytes": 16888
       },
       "node": {
-        "ms": 854.4,
-        "rss_mb": 674.5,
+        "ms": 846.1,
+        "rss_mb": 723.8,
         "bytes": 16512
       },
       "bun": {
-        "ms": 457.7,
-        "rss_mb": 623.7,
-        "bytes": 16634
+        "ms": 425.8,
+        "rss_mb": 596.2,
+        "bytes": 16632
       }
     }
   },
   "results_images_versions": {
     "esrun": "esrun 0.51.0",
-    "node": "node v26.13.0 + sharp 0.35.5",
-    "bun": "bun 1.4.5",
-    "deno": "deno 2.9.7 (stable, release, x86_64-unknown-linux-gnu)"
+    "node": "node v26.15.0 + sharp 0.35.5",
+    "bun": "bun 1.5.0",
+    "deno": "deno 2.9.9 (stable, release, x86_64-unknown-linux-gnu)"
   },
   "results_images_method": {
     "jobs": 40,
@@ -502,73 +502,456 @@ export default {
   "results_pdf": {
     "text": {
       "esrun": {
-        "ms": 284.2,
-        "rss_mb": 60.4
+        "ms": 301.8,
+        "rss_mb": 59.8
       },
       "node": {
-        "ms": 2615.6,
-        "rss_mb": 307
+        "ms": 2732.4,
+        "rss_mb": 310.9
       },
       "bun": {
-        "ms": 1876.3,
-        "rss_mb": 203.8
+        "ms": 1697.5,
+        "rss_mb": 189.2
       },
       "deno": {
-        "ms": 2325.8,
-        "rss_mb": 259.9
+        "ms": 2049.5,
+        "rss_mb": 259.1
       }
     },
     "merge": {
       "esrun": {
-        "ms": 43.6,
-        "rss_mb": 92.4
+        "ms": 47.4,
+        "rss_mb": 86.8
       },
       "node": {
-        "ms": 519,
-        "rss_mb": 188.8
+        "ms": 529.1,
+        "rss_mb": 190.1
       },
       "bun": {
-        "ms": 466.3,
-        "rss_mb": 184.5
+        "ms": 446.6,
+        "rss_mb": 169.5
       },
       "deno": {
-        "ms": 451.9,
-        "rss_mb": 148.9
+        "ms": 453.9,
+        "rss_mb": 148.5
       }
     },
     "split": {
       "esrun": {
-        "ms": 20.5,
-        "rss_mb": 48.5
+        "ms": 20.8,
+        "rss_mb": 48.7
       },
       "node": {
-        "ms": 307.8,
-        "rss_mb": 144
+        "ms": 324.8,
+        "rss_mb": 147.2
       },
       "bun": {
-        "ms": 261.7,
-        "rss_mb": 133.5
+        "ms": 254.7,
+        "rss_mb": 120.4
       },
       "deno": {
-        "ms": 214.3,
-        "rss_mb": 100.3
+        "ms": 212.4,
+        "rss_mb": 102.7
       }
     }
   },
   "results_pdf_versions": {
     "esrun": "esrun 0.51.0",
-    "node": "node v26.13.0 + pdf-lib 1.17.1 + pdfjs-dist 6.4.299",
-    "bun": "bun 1.4.5 + pdf-lib 1.17.1 + pdfjs-dist 6.4.299",
-    "deno": "deno 2.9.7 (stable, release, x86_64-unknown-linux-gnu) + pdf-lib 1.17.1 + pdfjs-dist 6.4.299"
+    "node": "node v26.15.0 + pdf-lib 1.17.1 + pdfjs-dist 6.4.299",
+    "bun": "bun 1.5.0 + pdf-lib 1.17.1 + pdfjs-dist 6.4.299",
+    "deno": "deno 2.9.9 (stable, release, x86_64-unknown-linux-gnu) + pdf-lib 1.17.1 + pdfjs-dist 6.4.299"
   },
   "results_pdf_method": {
     "jobs": 8,
     "reps": 5
   },
+  "results_test_runner": {
+    "boot": {
+      "bun": 4.3,
+      "deno": 63.3,
+      "vitest": 335.6,
+      "esrun": 19.2
+    },
+    "one_file": {
+      "bun": 4.7,
+      "deno": 62.2,
+      "vitest": 336.2,
+      "esrun": 25.2
+    },
+    "one_file_large": {
+      "bun": 8,
+      "deno": 96,
+      "vitest": 411.7,
+      "esrun": 105
+    },
+    "many_files": {
+      "bun": 13.4,
+      "deno": 1916.7,
+      "vitest": 936.9,
+      "esrun": 173.4
+    },
+    "many_files_serial": {
+      "bun": 13.5,
+      "deno": 1917.1,
+      "vitest": 4148,
+      "esrun": 873.8
+    },
+    "ts_graph": {
+      "bun": 27.8,
+      "deno": 2459.9,
+      "vitest": 1361.4,
+      "esrun": 417.6
+    },
+    "async_tests": {
+      "bun": 8.5,
+      "deno": 95.1,
+      "vitest": 411.7,
+      "esrun": 106.5
+    }
+  },
+  "test_runner_method": {
+    "commands": {
+      "bun": "bun test",
+      "deno": "deno test",
+      "vitest": "vitest run",
+      "esrun": "esdev test"
+    },
+    "apis": {
+      "bun": "import { test, expect } from \"bun:test\";",
+      "deno": "import { assertEquals } from \"jsr:@std/assert@1\";",
+      "vitest": "import { test, expect } from \"vitest\";",
+      "esrun": "import { test, expect } from \"runtime:test\";"
+    },
+    "versions": {
+      "bun": "1.5.0",
+      "deno": "deno 2.9.9 (stable, release, x86_64-unknown-linux-gnu)",
+      "vitest": "vitest/5.1.2 linux-x64 node-v26.15.0",
+      "esrun": "esdev 0.32.0"
+    },
+    "scenarios": {
+      "boot": {
+        "label": "1 file · 1 test",
+        "files": 1,
+        "tests": 1,
+        "serial": false
+      },
+      "one_file": {
+        "label": "1 file · 25 tests",
+        "files": 1,
+        "tests": 25,
+        "serial": false
+      },
+      "one_file_large": {
+        "label": "1 file · 1000 tests",
+        "files": 1,
+        "tests": 1000,
+        "serial": false
+      },
+      "many_files": {
+        "label": "40 files · 1000 tests",
+        "files": 40,
+        "tests": 1000,
+        "serial": false
+      },
+      "many_files_serial": {
+        "label": "40 files · one at a time",
+        "files": 40,
+        "tests": 1000,
+        "serial": true
+      },
+      "ts_graph": {
+        "label": "40 .ts files · 200-module graph",
+        "files": 40,
+        "tests": 1000,
+        "serial": false
+      },
+      "async_tests": {
+        "label": "1 file · 1000 async tests",
+        "files": 1,
+        "tests": 1000,
+        "serial": false
+      }
+    },
+    "serial_flags": {
+      "bun": "",
+      "deno": "",
+      "vitest": "--no-file-parallelism",
+      "esrun": "--jobs=1"
+    },
+    "host": {
+      "cpu": "Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz",
+      "cores": 12,
+      "kernel": "linux 6.12.122+deb13-amd64",
+      "fixtures_on_rotational_disk": false
+    },
+    "reps": 15,
+    "aggregate": "median",
+    "spread": "test_runner_spread holds each cell's quartiles",
+    "noise_limit": 0.1,
+    "warm": "one discarded run per cell; Deno's dependency cached before timing",
+    "parallelism": {
+      "bun": "one process, files one after another (--parallel is opt-in)",
+      "deno": "files one at a time (--parallel is opt-in)",
+      "vitest": "files in parallel in a worker pool",
+      "esrun": "files in parallel, one process each, up to min(cores, 8)"
+    },
+    "isolation": {
+      "bun": "none by default: files share one global and module registry (--isolate is opt-in)",
+      "deno": null,
+      "vitest": "each file isolated (isolate: true by default), forks pool",
+      "esrun": "each file in its own process"
+    },
+    "output": "discarded (stdout and stderr are captured only to count tests)",
+    "memory": "MB, median of 5 untimed passes, each in a cgroup of its own: results_test_runner_rss is the cgroup's memory.peak (the whole process tree, workers and per-file processes included, shared pages once; page cache an earlier run brought in is not counted), results_test_runner_rss_largest the largest single process (getrusage ru_maxrss)"
+  },
+  "results_test_runner_rss": {
+    "boot": {
+      "bun": 3,
+      "deno": 92,
+      "vitest": 101,
+      "esrun": 13
+    },
+    "one_file": {
+      "bun": 3,
+      "deno": 93,
+      "vitest": 102,
+      "esrun": 18
+    },
+    "one_file_large": {
+      "bun": 5,
+      "deno": 99,
+      "vitest": 132,
+      "esrun": 55
+    },
+    "many_files": {
+      "bun": 5,
+      "deno": 97,
+      "vitest": 349,
+      "esrun": 102
+    },
+    "many_files_serial": {
+      "bun": 5,
+      "deno": 97,
+      "vitest": 111,
+      "esrun": 19
+    },
+    "ts_graph": {
+      "bun": 14,
+      "deno": 100,
+      "vitest": 428,
+      "esrun": 130
+    },
+    "async_tests": {
+      "bun": 6,
+      "deno": 99,
+      "vitest": 131,
+      "esrun": 55
+    }
+  },
+  "results_test_runner_rss_largest": {
+    "boot": {
+      "bun": 16,
+      "deno": 116,
+      "vitest": 123,
+      "esrun": 38
+    },
+    "one_file": {
+      "bun": 17,
+      "deno": 117,
+      "vitest": 120,
+      "esrun": 46
+    },
+    "one_file_large": {
+      "bun": 23,
+      "deno": 125,
+      "vitest": 126,
+      "esrun": 87
+    },
+    "many_files": {
+      "bun": 23,
+      "deno": 122,
+      "vitest": 128,
+      "esrun": 47
+    },
+    "many_files_serial": {
+      "bun": 23,
+      "deno": 121,
+      "vitest": 128,
+      "esrun": 47
+    },
+    "ts_graph": {
+      "bun": 31,
+      "deno": 125,
+      "vitest": 134,
+      "esrun": 52
+    },
+    "async_tests": {
+      "bun": 24,
+      "deno": 126,
+      "vitest": 125,
+      "esrun": 87
+    }
+  },
+  "test_runner_spread": {
+    "boot": {
+      "bun": {
+        "p25": 4.3,
+        "p75": 4.3,
+        "n": 15
+      },
+      "deno": {
+        "p25": 62.1,
+        "p75": 65.4,
+        "n": 15
+      },
+      "vitest": {
+        "p25": 329.8,
+        "p75": 340.3,
+        "n": 15
+      },
+      "esrun": {
+        "p25": 19.1,
+        "p75": 19.7,
+        "n": 15
+      }
+    },
+    "one_file": {
+      "bun": {
+        "p25": 4.6,
+        "p75": 4.8,
+        "n": 15
+      },
+      "deno": {
+        "p25": 61.4,
+        "p75": 65.2,
+        "n": 15
+      },
+      "vitest": {
+        "p25": 331.8,
+        "p75": 339.6,
+        "n": 15
+      },
+      "esrun": {
+        "p25": 24.8,
+        "p75": 25.5,
+        "n": 15
+      }
+    },
+    "one_file_large": {
+      "bun": {
+        "p25": 7.9,
+        "p75": 8.3,
+        "n": 15
+      },
+      "deno": {
+        "p25": 93.8,
+        "p75": 97.7,
+        "n": 15
+      },
+      "vitest": {
+        "p25": 407.3,
+        "p75": 415.1,
+        "n": 15
+      },
+      "esrun": {
+        "p25": 104.3,
+        "p75": 106.7,
+        "n": 15
+      }
+    },
+    "many_files": {
+      "bun": {
+        "p25": 13.3,
+        "p75": 13.7,
+        "n": 15
+      },
+      "deno": {
+        "p25": 1902.5,
+        "p75": 1923.3,
+        "n": 15
+      },
+      "vitest": {
+        "p25": 922.8,
+        "p75": 961.3,
+        "n": 15
+      },
+      "esrun": {
+        "p25": 171.7,
+        "p75": 174.5,
+        "n": 15
+      }
+    },
+    "many_files_serial": {
+      "bun": {
+        "p25": 13.3,
+        "p75": 13.9,
+        "n": 15
+      },
+      "deno": {
+        "p25": 1909.6,
+        "p75": 1928.2,
+        "n": 15
+      },
+      "vitest": {
+        "p25": 4129.1,
+        "p75": 4156.8,
+        "n": 15
+      },
+      "esrun": {
+        "p25": 865.2,
+        "p75": 880.5,
+        "n": 15
+      }
+    },
+    "ts_graph": {
+      "bun": {
+        "p25": 27.5,
+        "p75": 28.4,
+        "n": 15
+      },
+      "deno": {
+        "p25": 2448.2,
+        "p75": 2475.9,
+        "n": 15
+      },
+      "vitest": {
+        "p25": 1353.2,
+        "p75": 1369.6,
+        "n": 15
+      },
+      "esrun": {
+        "p25": 415.2,
+        "p75": 426.8,
+        "n": 15
+      }
+    },
+    "async_tests": {
+      "bun": {
+        "p25": 8.3,
+        "p75": 8.9,
+        "n": 15
+      },
+      "deno": {
+        "p25": 94.3,
+        "p75": 98.8,
+        "n": 15
+      },
+      "vitest": {
+        "p25": 407.5,
+        "p75": 419.2,
+        "n": 15
+      },
+      "esrun": {
+        "p25": 105,
+        "p75": 109.1,
+        "n": 15
+      }
+    }
+  },
   "runtimes": {
-    "node": "v26.13.0",
-    "bun": "1.4.5+a7733435c",
-    "deno": "deno 2.9.7 (stable, release, x86_64-unknown-linux-gnu)",
+    "node": "v26.15.0",
+    "bun": "1.5.0+9749a871a",
+    "deno": "deno 2.9.9 (stable, release, x86_64-unknown-linux-gnu)",
     "llrt": "LLRT v0.9.0-beta (linux, x64)",
     "esrun": "esrun 0.51.0"
   },
@@ -585,7 +968,7 @@ export default {
     "pinned_cpus": null
   },
   "environment": {
-    "os": "Linux 6.12.118+deb13-amd64",
+    "os": "Linux 6.12.122+deb13-amd64",
     "arch": "x86_64",
     "cpu": "Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz",
     "cores": "12",
@@ -1269,1042 +1652,1042 @@ export default {
   ],
   "results_ms": {
     "startup": {
-      "node": 19.5,
-      "bun": 4.6,
-      "deno": 13,
-      "llrt": 3.4,
+      "node": 24,
+      "bun": 3.8,
+      "deno": 14.9,
+      "llrt": 3.7,
       "esrun": 9.1
     },
     "bigscript": {
-      "node": 30.6,
-      "bun": 14.6,
-      "deno": 21.1,
-      "llrt": 11.1,
-      "esrun": 20.5
+      "node": 33.6,
+      "bun": 13.9,
+      "deno": 22.7,
+      "llrt": 11.4,
+      "esrun": 20.6
     },
     "modules": {
-      "node": 91.9,
-      "bun": 12.3,
-      "deno": 31.4,
-      "llrt": 15.1,
-      "esrun": 39.3
+      "node": 90.1,
+      "bun": 11.8,
+      "deno": 33.6,
+      "llrt": 15,
+      "esrun": 40.1
     },
     "rss_load": {
-      "node": 137.6,
-      "bun": 228.1,
-      "deno": 129.6,
-      "llrt": 1673.2,
-      "esrun": 140.8
+      "node": 141.7,
+      "bun": 232.4,
+      "deno": 154.6,
+      "llrt": 1682.9,
+      "esrun": 150.6
     },
     "compute": {
-      "node": 194.9,
-      "bun": 108.7,
-      "deno": 233,
-      "llrt": 1685.1,
-      "esrun": 190.3
+      "node": 197.7,
+      "bun": 109.4,
+      "deno": 275.8,
+      "llrt": 1776.8,
+      "esrun": 192.2
     },
     "json": {
-      "node": 192.3,
-      "bun": 141.6,
-      "deno": 190.8,
-      "llrt": 618.3,
-      "esrun": 190.4
+      "node": 198.4,
+      "bun": 144.8,
+      "deno": 201.1,
+      "llrt": 640.6,
+      "esrun": 200.2
     },
     "jsonbig": {
-      "node": 494.7,
-      "bun": 355.3,
-      "deno": 494.9,
-      "llrt": 1495.7,
-      "esrun": 471.4
+      "node": 525,
+      "bun": 275.2,
+      "deno": 459.9,
+      "llrt": 1524.8,
+      "esrun": 485.6
     },
     "regex": {
-      "node": 64.2,
-      "bun": 12.3,
-      "deno": 61.8,
-      "llrt": 917.7,
-      "esrun": 57.8
+      "node": 64.4,
+      "bun": 11.4,
+      "deno": 58.9,
+      "llrt": 929.2,
+      "esrun": 58.2
     },
     "strings": {
-      "node": 52.2,
-      "bun": 56.1,
-      "deno": 59.5,
-      "llrt": 157.3,
-      "esrun": 55.2
+      "node": 53.5,
+      "bun": 61.3,
+      "deno": 57.9,
+      "llrt": 161.2,
+      "esrun": 56.9
     },
     "structured": {
-      "node": 196.6,
-      "bun": 222.2,
-      "deno": 254.3,
-      "llrt": 382,
-      "esrun": 271.1
+      "node": 203,
+      "bun": 20.6,
+      "deno": 255.7,
+      "llrt": 389.9,
+      "esrun": 272.8
     },
     "errors": {
-      "node": 1306.7,
-      "bun": 276,
-      "deno": 4260.1,
-      "llrt": 365.7,
-      "esrun": 382.2
+      "node": 1294.2,
+      "bun": 286.8,
+      "deno": 4290.5,
+      "llrt": 373.3,
+      "esrun": 374.2
     },
     "async": {
-      "node": 47.3,
-      "bun": 40.3,
-      "deno": 30.1,
-      "llrt": 550.8,
-      "esrun": 31.3
+      "node": 45.9,
+      "bun": 26.5,
+      "deno": 32.5,
+      "llrt": 546.3,
+      "esrun": 30.6
     },
     "timers": {
-      "node": 42.3,
-      "bun": 31.7,
-      "deno": 251.3,
-      "llrt": 45.9,
-      "esrun": 111.2
+      "node": 41.4,
+      "bun": 26.8,
+      "deno": 232.7,
+      "llrt": 35.8,
+      "esrun": 105.3
     },
     "url": {
-      "node": 32.9,
-      "bun": 30.7,
-      "deno": 101.3,
-      "llrt": 122.3,
-      "esrun": 82.6
+      "node": 33.1,
+      "bun": 27.1,
+      "deno": 97.2,
+      "llrt": 120.4,
+      "esrun": 81.7
     },
     "url_setter": {
-      "node": 118.3,
-      "bun": 92.1,
-      "deno": 188.5,
-      "llrt": 114,
-      "esrun": 163.5
+      "node": 120.9,
+      "bun": 85.6,
+      "deno": 184.5,
+      "llrt": 111.9,
+      "esrun": 160.8
     },
     "urlpattern": {
-      "node": 332.7,
-      "bun": 431.1,
-      "deno": 5014.2,
+      "node": 319,
+      "bun": 318.4,
+      "deno": 5227.1,
       "llrt": null,
-      "esrun": 831.1
+      "esrun": 829.9
     },
     "encoding": {
-      "node": 72.8,
-      "bun": 17.6,
-      "deno": 69.4,
-      "llrt": 68.6,
-      "esrun": 60.3
+      "node": 63.8,
+      "bun": 15.1,
+      "deno": 69.2,
+      "llrt": 68,
+      "esrun": 61.1
     },
     "encoding_large": {
-      "node": 75.1,
-      "bun": 69,
-      "deno": 149.4,
-      "llrt": 245.1,
-      "esrun": 105.1
+      "node": 75.5,
+      "bun": 65.9,
+      "deno": 196.6,
+      "llrt": 246.5,
+      "esrun": 100.3
     },
     "base64": {
       "node": 7,
-      "bun": 10.3,
-      "deno": 7.2,
-      "llrt": 33.9,
-      "esrun": 22.8
+      "bun": 5.5,
+      "deno": 7.4,
+      "llrt": 33.6,
+      "esrun": 26.7
     },
     "buffers": {
-      "node": 13.9,
-      "bun": 16.6,
-      "deno": 13,
-      "llrt": 69.3,
-      "esrun": 14
+      "node": 14.2,
+      "bun": 15,
+      "deno": 12.9,
+      "llrt": 70.8,
+      "esrun": 14.1
     },
     "headers": {
-      "node": 411.9,
-      "bun": 171,
-      "deno": 1543.1,
+      "node": 424.2,
+      "bun": 140.2,
+      "deno": 1572.8,
       "llrt": null,
-      "esrun": 369.1
+      "esrun": 368.1
     },
     "formdata": {
-      "node": 241,
-      "bun": 19.8,
-      "deno": 382.2,
-      "llrt": 4250,
-      "esrun": 88.1
+      "node": 236,
+      "bun": 14.9,
+      "deno": 360.6,
+      "llrt": 4355.3,
+      "esrun": 87.2
     },
     "date_intl": {
-      "node": 128.6,
-      "bun": 73.3,
-      "deno": 145.6,
+      "node": 135.5,
+      "bun": 31.6,
+      "deno": 136.7,
       "llrt": null,
-      "esrun": 138.1
+      "esrun": 135.2
     },
     "streams": {
       "node": 7.8,
-      "bun": 5.7,
-      "deno": 10.8,
-      "llrt": 92.5,
-      "esrun": 10
+      "bun": 5.6,
+      "deno": 10.9,
+      "llrt": 91.2,
+      "esrun": 10.2
     },
     "compression": {
-      "node": 287.4,
-      "bun": 29.3,
-      "deno": 81.6,
+      "node": 292.5,
+      "bun": 19.9,
+      "deno": 66.3,
       "llrt": null,
-      "esrun": 67.4
+      "esrun": 68.5
     },
     "sha256": {
-      "node": 517.3,
-      "bun": 409.2,
-      "deno": 428.1,
-      "llrt": 333.3,
-      "esrun": 349.3
+      "node": 518.6,
+      "bun": 420.1,
+      "deno": 440.2,
+      "llrt": 333.6,
+      "esrun": 350.1
     },
     "crypto": {
-      "node": 142.3,
-      "bun": 79.4,
-      "deno": 90.5,
-      "llrt": 34.7,
-      "esrun": 38.5
+      "node": 158.9,
+      "bun": 77.7,
+      "deno": 90.1,
+      "llrt": 35.3,
+      "esrun": 40.4
     },
     "crypto_asym": {
-      "node": 350.3,
-      "bun": 192.2,
-      "deno": 2220.2,
-      "llrt": 1021.5,
-      "esrun": 1978.2
+      "node": 311.2,
+      "bun": 193.9,
+      "deno": 2202,
+      "llrt": 1028.5,
+      "esrun": 2037.8
     },
     "crypto_kdf": {
-      "node": 70.9,
-      "bun": 61.8,
-      "deno": 69.9,
-      "llrt": 96,
-      "esrun": 102.2
+      "node": 72.7,
+      "bun": 63.4,
+      "deno": 71.3,
+      "llrt": 98.1,
+      "esrun": 101.2
     },
     "hash_hex": {
-      "node": 160.3,
-      "bun": 173.2,
-      "deno": 179.4,
-      "llrt": 316.9,
-      "esrun": 315.3
+      "node": 161.8,
+      "bun": 174.1,
+      "deno": 182.5,
+      "llrt": 318.5,
+      "esrun": 316.7
     },
     "hash_chunks": {
-      "node": 1451.7,
-      "bun": 1635.2,
-      "deno": 1629.9,
-      "llrt": 3010,
-      "esrun": 3008.2
+      "node": 1486.2,
+      "bun": 1664.4,
+      "deno": 1666.6,
+      "llrt": 3124.7,
+      "esrun": 3081.2
     },
     "hash_fast": {
       "node": null,
-      "bun": 46.1,
+      "bun": 45.6,
       "deno": null,
       "llrt": null,
-      "esrun": 137.4
+      "esrun": 132.4
     },
     "fetch": {
-      "node": 89.1,
-      "bun": 15.2,
-      "deno": 32,
-      "llrt": 15.2,
-      "esrun": 31.3
+      "node": 91.7,
+      "bun": 15.9,
+      "deno": 32.6,
+      "llrt": 17.9,
+      "esrun": 33.4
     },
     "fetch_upload": {
-      "node": 88.2,
-      "bun": 35.5,
-      "deno": 34.4,
-      "llrt": 8700,
-      "esrun": 31.5
+      "node": 97.1,
+      "bun": 37,
+      "deno": 33.3,
+      "llrt": 8564.1,
+      "esrun": 32.5
     },
     "http": {
-      "node": 311.6,
-      "bun": 48.8,
-      "deno": 99.3,
+      "node": 338.2,
+      "bun": 45.7,
+      "deno": 108.2,
       "llrt": null,
-      "esrun": 92
+      "esrun": 95.2
     },
     "websocket": {
-      "node": 552.3,
-      "bun": 399.5,
-      "deno": 551.6,
+      "node": 621.3,
+      "bun": 426.7,
+      "deno": 576.9,
       "llrt": null,
-      "esrun": 686.2
+      "esrun": 728.8
     },
     "udp_echo": {
-      "node": 266.6,
-      "bun": 167.9,
-      "deno": 451.2,
-      "llrt": 331.4,
-      "esrun": 315.8
+      "node": 287.1,
+      "bun": 160.2,
+      "deno": 422.3,
+      "llrt": 357.1,
+      "esrun": 338
     },
     "udp_send": {
-      "node": 226.8,
-      "bun": 170.4,
-      "deno": 244.5,
-      "llrt": 720.4,
-      "esrun": 201
+      "node": 237.8,
+      "bun": 181,
+      "deno": 267.2,
+      "llrt": 754.9,
+      "esrun": 213.8
     },
     "fsread_small": {
-      "node": 43.7,
-      "bun": 34.7,
-      "deno": 37.9,
-      "llrt": 26.2,
-      "esrun": 34.2
+      "node": 44.3,
+      "bun": 34,
+      "deno": 39.9,
+      "llrt": 27.7,
+      "esrun": 35.6
     },
     "fsread_large": {
-      "node": 49.9,
-      "bun": 17.2,
-      "deno": 64.9,
-      "llrt": 7.3,
-      "esrun": 26.8
+      "node": 56.9,
+      "bun": 19.6,
+      "deno": 48.8,
+      "llrt": 8.2,
+      "esrun": 28.7
     },
     "fswrite_small": {
-      "node": 97.3,
-      "bun": 12.5,
-      "deno": 76.5,
-      "llrt": 86.9,
-      "esrun": 69.4
+      "node": 101.1,
+      "bun": 12.9,
+      "deno": 84.1,
+      "llrt": 97,
+      "esrun": 72.6
     },
     "fswrite_large": {
-      "node": 47.9,
-      "bun": 19.5,
-      "deno": 38.5,
-      "llrt": 46.8,
-      "esrun": 38.5
+      "node": 53.9,
+      "bun": 23.7,
+      "deno": 44.1,
+      "llrt": 47.3,
+      "esrun": 35.9
     },
     "fsappend_small": {
-      "node": 51,
-      "bun": 29.5,
-      "deno": 39.3,
+      "node": 55.1,
+      "bun": 30.3,
+      "deno": 42.5,
       "llrt": null,
-      "esrun": 28.8
+      "esrun": 29.2
     },
     "fsappend_large": {
-      "node": 15.7,
-      "bun": 7.5,
-      "deno": 15.8,
+      "node": 16.6,
+      "bun": 7.1,
+      "deno": 16.8,
       "llrt": null,
-      "esrun": 8.2
+      "esrun": 8
     },
     "fsstat_small": {
-      "node": 66.7,
-      "bun": 48,
-      "deno": 85,
-      "llrt": 38.2,
-      "esrun": 48.7
+      "node": 76,
+      "bun": 48.7,
+      "deno": 90.2,
+      "llrt": 40.6,
+      "esrun": 50.6
     },
     "fsstat_many": {
-      "node": 264.1,
-      "bun": 194.2,
-      "deno": 337.7,
-      "llrt": 154.7,
-      "esrun": 233.5
+      "node": 296.9,
+      "bun": 212.6,
+      "deno": 374.6,
+      "llrt": 167.2,
+      "esrun": 252.9
     },
     "fsexists_small": {
-      "node": 55.6,
-      "bun": 7.1,
-      "deno": 85.2,
-      "llrt": 44.2,
-      "esrun": 41.1
+      "node": 57.1,
+      "bun": 6.9,
+      "deno": 92,
+      "llrt": 46.6,
+      "esrun": 41.5
     },
     "fsexists_many": {
-      "node": 215.8,
-      "bun": 29.2,
-      "deno": 332.5,
-      "llrt": 180.7,
-      "esrun": 202.4
+      "node": 231.2,
+      "bun": 30.2,
+      "deno": 401.1,
+      "llrt": 191.1,
+      "esrun": 210.2
     },
     "glob": {
-      "node": 164.3,
-      "bun": 23.7,
+      "node": 200,
+      "bun": 24,
       "deno": null,
       "llrt": null,
-      "esrun": 46
+      "esrun": 47.2
     },
     "spawn": {
-      "node": 177.5,
-      "bun": 96.1,
-      "deno": 107.5,
-      "llrt": 91.4,
-      "esrun": 80
+      "node": 198.2,
+      "bun": 99.7,
+      "deno": 115,
+      "llrt": 95.3,
+      "esrun": 82.3
     },
     "jsonl_stream": {
-      "node": 582.5,
-      "bun": 769.6,
-      "deno": 662.1,
+      "node": 583.8,
+      "bun": 678.3,
+      "deno": 674.8,
       "llrt": null,
-      "esrun": 602.3
+      "esrun": 633.2
     },
     "jsonc_large": {
-      "node": 181.7,
-      "bun": 59,
-      "deno": 262.9,
-      "llrt": 2635.5,
-      "esrun": 66
+      "node": 189.5,
+      "bun": 61.5,
+      "deno": 282.6,
+      "llrt": 2773.2,
+      "esrun": 68.9
     },
     "json5_large": {
-      "node": 1044.8,
-      "bun": 110.4,
-      "deno": 1074.5,
-      "llrt": 9605.3,
-      "esrun": 91.6
+      "node": 1088.6,
+      "bun": 120.8,
+      "deno": 1129.9,
+      "llrt": 10054.1,
+      "esrun": 96.3
     },
     "xml_small": {
-      "node": 465.9,
-      "bun": 426.7,
-      "deno": 413.9,
-      "llrt": 55.9,
-      "esrun": 155.1
+      "node": 525.4,
+      "bun": 443.7,
+      "deno": 444.8,
+      "llrt": 60.4,
+      "esrun": 169.8
     },
     "xml_large": {
-      "node": 949.3,
-      "bun": 836.7,
-      "deno": 850.4,
-      "llrt": 111.1,
-      "esrun": 311.1
+      "node": 1039.2,
+      "bun": 936.4,
+      "deno": 897.7,
+      "llrt": 122,
+      "esrun": 325.3
     },
     "yaml_small": {
-      "node": 190.9,
-      "bun": 91.4,
-      "deno": 176.8,
-      "llrt": 4117.7,
-      "esrun": 211.4
+      "node": 205.7,
+      "bun": 64.5,
+      "deno": 181.7,
+      "llrt": 4425.3,
+      "esrun": 219.7
     },
     "yaml_large": {
-      "node": 383.9,
-      "bun": 178.8,
-      "deno": 371,
-      "llrt": 8275.1,
-      "esrun": 409.7
+      "node": 409,
+      "bun": 128.7,
+      "deno": 370,
+      "llrt": 8826.5,
+      "esrun": 431
     },
     "toml_small": {
-      "node": 198.5,
-      "bun": 51.3,
-      "deno": 222.8,
-      "llrt": 3803.5,
-      "esrun": 112.8
+      "node": 214.1,
+      "bun": 52.8,
+      "deno": 239.2,
+      "llrt": 4014,
+      "esrun": 117.8
     },
     "toml_large": {
-      "node": 444.1,
-      "bun": 102,
-      "deno": 469.7,
-      "llrt": 7560.9,
-      "esrun": 222.8
+      "node": 448.6,
+      "bun": 106.5,
+      "deno": 512.9,
+      "llrt": 7940.4,
+      "esrun": 245.6
     },
     "msgpack_small": {
-      "node": 38.5,
-      "bun": 44.6,
-      "deno": 37.9,
-      "llrt": 778,
-      "esrun": 52.2
+      "node": 43,
+      "bun": 50.2,
+      "deno": 39.8,
+      "llrt": 847.1,
+      "esrun": 58
     },
     "msgpack_large": {
-      "node": 38.7,
-      "bun": 45.8,
-      "deno": 39.6,
-      "llrt": 784,
-      "esrun": 55.1
+      "node": 43.3,
+      "bun": 48,
+      "deno": 41.8,
+      "llrt": 839.2,
+      "esrun": 62.6
     },
     "cbor_small": {
-      "node": 38.9,
-      "bun": 49.1,
-      "deno": 290.3,
+      "node": 41.8,
+      "bun": 50.4,
+      "deno": 257.3,
       "llrt": null,
-      "esrun": 104.9
+      "esrun": 112.1
     },
     "cbor_large": {
-      "node": 40,
-      "bun": 46.4,
-      "deno": 305.8,
+      "node": 44.1,
+      "bun": 50.6,
+      "deno": 276.4,
       "llrt": null,
-      "esrun": 106
+      "esrun": 113.7
     },
     "csv_small": {
-      "node": 91.7,
-      "bun": 119.9,
-      "deno": 74.2,
+      "node": 97,
+      "bun": 116.7,
+      "deno": 77,
       "llrt": null,
-      "esrun": 34.3
+      "esrun": 36.5
     },
     "csv_large": {
-      "node": 153.2,
-      "bun": 178.4,
-      "deno": 157.5,
+      "node": 165.3,
+      "bun": 200.2,
+      "deno": 165.6,
       "llrt": null,
-      "esrun": 66.8
+      "esrun": 72.6
     },
     "csv_stream": {
-      "node": 910.2,
-      "bun": 1070.3,
-      "deno": 531.9,
+      "node": 962.5,
+      "bun": 1198.8,
+      "deno": 590.7,
       "llrt": null,
-      "esrun": 432.7
+      "esrun": 454.7
     },
     "protobuf_small": {
-      "node": 57.1,
-      "bun": 69.4,
-      "deno": 70.6,
-      "llrt": 952.1,
-      "esrun": 72.9
+      "node": 61.8,
+      "bun": 68.5,
+      "deno": 72.3,
+      "llrt": 992.9,
+      "esrun": 77.5
     },
     "protobuf_large": {
-      "node": 321.4,
-      "bun": 347.4,
-      "deno": 401.2,
-      "llrt": 4865.3,
-      "esrun": 390.4
+      "node": 346.5,
+      "bun": 309.3,
+      "deno": 421,
+      "llrt": 5170.1,
+      "esrun": 415.3
     },
     "wasm_compile": {
-      "node": 38,
-      "bun": 60.8,
-      "deno": 34.7,
+      "node": 42,
+      "bun": 55.6,
+      "deno": 37,
       "llrt": null,
-      "esrun": 39.5
+      "esrun": 40.3
     },
     "wasm_call": {
-      "node": 77.3,
-      "bun": 149.8,
-      "deno": 78.6,
+      "node": 82.7,
+      "bun": 149.1,
+      "deno": 82.2,
       "llrt": null,
-      "esrun": 78.8
+      "esrun": 82.6
     },
     "wasm_mem": {
-      "node": 199.7,
-      "bun": 362.1,
-      "deno": 237.5,
+      "node": 207.4,
+      "bun": 376.7,
+      "deno": 262.6,
       "llrt": null,
-      "esrun": 249.4
+      "esrun": 259.9
     },
     "wasi_start": {
-      "node": 359.9,
-      "bun": 385.2,
-      "deno": 44.5,
+      "node": 372.7,
+      "bun": 413.5,
+      "deno": 52.6,
       "llrt": null,
-      "esrun": 44.7
+      "esrun": 50
     },
     "wasi_syscall": {
-      "node": 43.1,
-      "bun": 14.3,
-      "deno": 17.9,
+      "node": 46,
+      "bun": 14,
+      "deno": 18.4,
       "llrt": null,
-      "esrun": 51.6
+      "esrun": 55.2
     },
     "rss": {
-      "node": 43,
-      "bun": 21,
+      "node": 46,
+      "bun": 12,
       "deno": 30,
-      "llrt": 11,
-      "esrun": 26
+      "llrt": 13,
+      "esrun": 27
     },
     "rss_loaded": {
-      "node": 141,
-      "bun": 147,
-      "deno": 125,
+      "node": 140,
+      "bun": 141,
+      "deno": 114,
       "llrt": 165,
       "esrun": 110
     }
   },
   "results_rss": {
     "startup": {
-      "node": 43,
-      "bun": 21,
+      "node": 46,
+      "bun": 12,
       "deno": 30,
-      "llrt": 11,
-      "esrun": 26
+      "llrt": 13,
+      "esrun": 27
     },
     "bigscript": {
-      "node": 46,
-      "bun": 24,
+      "node": 47,
+      "bun": 15,
       "deno": 30,
       "llrt": 15,
       "esrun": 27
     },
     "modules": {
-      "node": 64,
-      "bun": 33,
-      "deno": 34,
+      "node": 65,
+      "bun": 22,
+      "deno": 35,
       "llrt": 13,
       "esrun": 29
     },
     "rss_load": {
-      "node": 141,
-      "bun": 147,
-      "deno": 125,
+      "node": 140,
+      "bun": 141,
+      "deno": 114,
       "llrt": 165,
       "esrun": 110
     },
     "compute": {
-      "node": 55,
-      "bun": 31,
+      "node": 56,
+      "bun": 21,
       "deno": 40,
       "llrt": 11,
-      "esrun": 39
+      "esrun": 38
     },
     "json": {
-      "node": 71,
-      "bun": 45,
-      "deno": 56,
+      "node": 72,
+      "bun": 41,
+      "deno": 57,
       "llrt": 11,
-      "esrun": 55
+      "esrun": 56
     },
     "jsonbig": {
-      "node": 152,
-      "bun": 118,
+      "node": 155,
+      "bun": 95,
       "deno": 139,
-      "llrt": 141,
-      "esrun": 94
+      "llrt": 137,
+      "esrun": 95
     },
     "regex": {
-      "node": 57,
-      "bun": 42,
+      "node": 56,
+      "bun": 32,
       "deno": 41,
       "llrt": 11,
-      "esrun": 40
+      "esrun": 41
     },
     "strings": {
-      "node": 64,
-      "bun": 52,
-      "deno": 48,
+      "node": 65,
+      "bun": 40,
+      "deno": 49,
       "llrt": 11,
       "esrun": 48
     },
     "structured": {
-      "node": 56,
-      "bun": 38,
-      "deno": 45,
+      "node": 58,
+      "bun": 27,
+      "deno": 44,
       "llrt": 11,
       "esrun": 54
     },
     "errors": {
       "node": 66,
-      "bun": 44,
-      "deno": 66,
+      "bun": 33,
+      "deno": 82,
       "llrt": 11,
       "esrun": 49
     },
     "async": {
-      "node": 57,
-      "bun": 41,
-      "deno": 40,
+      "node": 59,
+      "bun": 30,
+      "deno": 41,
       "llrt": 11,
       "esrun": 40
     },
     "timers": {
-      "node": 87,
-      "bun": 55,
+      "node": 88,
+      "bun": 45,
       "deno": 168,
-      "llrt": 49,
+      "llrt": 51,
       "esrun": 93
     },
     "url": {
-      "node": 64,
-      "bun": 56,
+      "node": 66,
+      "bun": 38,
       "deno": 48,
       "llrt": 11,
       "esrun": 48
     },
     "url_setter": {
-      "node": 64,
-      "bun": 56,
-      "deno": 47,
-      "llrt": 11,
+      "node": 66,
+      "bun": 45,
+      "deno": 48,
+      "llrt": 13,
       "esrun": 49
     },
     "urlpattern": {
-      "node": 73,
-      "bun": 123,
-      "deno": 67,
+      "node": 74,
+      "bun": 38,
+      "deno": 84,
       "llrt": null,
       "esrun": 45
     },
     "encoding": {
-      "node": 66,
-      "bun": 45,
-      "deno": 50,
+      "node": 68,
+      "bun": 35,
+      "deno": 52,
       "llrt": 11,
       "esrun": 50
     },
     "encoding_large": {
-      "node": 57,
-      "bun": 45,
-      "deno": 41,
+      "node": 58,
+      "bun": 33,
+      "deno": 38,
       "llrt": 15,
-      "esrun": 41
+      "esrun": 40
     },
     "base64": {
-      "node": 56,
-      "bun": 45,
+      "node": 58,
+      "bun": 28,
       "deno": 42,
       "llrt": 11,
       "esrun": 40
     },
     "buffers": {
-      "node": 57,
-      "bun": 42,
-      "deno": 42,
+      "node": 59,
+      "bun": 31,
+      "deno": 43,
       "llrt": 13,
       "esrun": 41
     },
     "headers": {
-      "node": 77,
-      "bun": 46,
-      "deno": 127,
+      "node": 81,
+      "bun": 34,
+      "deno": 135,
       "llrt": null,
       "esrun": 51
     },
     "formdata": {
-      "node": 127,
-      "bun": 54,
-      "deno": 111,
-      "llrt": 14,
-      "esrun": 46
+      "node": 128,
+      "bun": 40,
+      "deno": 82,
+      "llrt": 15,
+      "esrun": 45
     },
     "date_intl": {
-      "node": 64,
-      "bun": 47,
-      "deno": 48,
+      "node": 66,
+      "bun": 36,
+      "deno": 49,
       "llrt": null,
       "esrun": 46
     },
     "streams": {
-      "node": 63,
-      "bun": 34,
+      "node": 65,
+      "bun": 26,
       "deno": 45,
-      "llrt": 13,
-      "esrun": 46
+      "llrt": 11,
+      "esrun": 45
     },
     "compression": {
-      "node": 74,
-      "bun": 48,
-      "deno": 56,
+      "node": 77,
+      "bun": 32,
+      "deno": 58,
       "llrt": null,
-      "esrun": 55
+      "esrun": 56
     },
     "sha256": {
-      "node": 60,
-      "bun": 44,
+      "node": 59,
+      "bun": 32,
       "deno": 43,
-      "llrt": 11,
+      "llrt": 13,
       "esrun": 42
     },
     "crypto": {
-      "node": 61,
-      "bun": 39,
-      "deno": 43,
+      "node": 62,
+      "bun": 30,
+      "deno": 44,
       "llrt": 12,
       "esrun": 38
     },
     "crypto_asym": {
-      "node": 59,
-      "bun": 33,
+      "node": 61,
+      "bun": 23,
       "deno": 43,
       "llrt": 12,
       "esrun": 38
     },
     "crypto_kdf": {
-      "node": 51,
-      "bun": 26,
+      "node": 53,
+      "bun": 18,
       "deno": 35,
       "llrt": 12,
       "esrun": 31
     },
     "hash_hex": {
-      "node": 62,
-      "bun": 43,
-      "deno": 57,
+      "node": 63,
+      "bun": 32,
+      "deno": 56,
       "llrt": 11,
       "esrun": 41
     },
     "hash_chunks": {
-      "node": 53,
-      "bun": 29,
+      "node": 54,
+      "bun": 19,
       "deno": 45,
       "llrt": 13,
       "esrun": 34
     },
     "hash_fast": {
       "node": null,
-      "bun": 31,
+      "bun": 22,
       "deno": null,
       "llrt": null,
       "esrun": 42
     },
     "fetch": {
-      "node": 86,
-      "bun": 30,
-      "deno": 44,
-      "llrt": 11,
-      "esrun": 41
+      "node": 88,
+      "bun": 21,
+      "deno": 43,
+      "llrt": 13,
+      "esrun": 40
     },
     "fetch_upload": {
-      "node": 82,
-      "bun": 33,
-      "deno": 46,
+      "node": 83,
+      "bun": 23,
+      "deno": 44,
       "llrt": 13,
       "esrun": 40
     },
     "http": {
-      "node": 147,
-      "bun": 40,
-      "deno": 72,
+      "node": 148,
+      "bun": 29,
+      "deno": 67,
       "llrt": null,
-      "esrun": 62
+      "esrun": 63
     },
     "websocket": {
-      "node": 78,
-      "bun": 41,
-      "deno": 48,
+      "node": 80,
+      "bun": 27,
+      "deno": 49,
       "llrt": null,
       "esrun": 43
     },
     "udp_echo": {
-      "node": 63,
-      "bun": 40,
+      "node": 64,
+      "bun": 30,
       "deno": 68,
       "llrt": 13,
       "esrun": 43
     },
     "udp_send": {
-      "node": 62,
-      "bun": 34,
-      "deno": 43,
+      "node": 64,
+      "bun": 24,
+      "deno": 44,
       "llrt": 13,
       "esrun": 42
     },
     "fsread_small": {
-      "node": 55,
-      "bun": 43,
-      "deno": 42,
+      "node": 57,
+      "bun": 29,
+      "deno": 44,
       "llrt": 13,
       "esrun": 40
     },
     "fsread_large": {
-      "node": 115,
-      "bun": 48,
-      "deno": 168,
-      "llrt": 21,
+      "node": 118,
+      "bun": 41,
+      "deno": 110,
+      "llrt": 19,
       "esrun": 93
     },
     "fswrite_small": {
-      "node": 60,
-      "bun": 33,
+      "node": 65,
+      "bun": 22,
       "deno": 43,
       "llrt": 13,
       "esrun": 36
     },
     "fswrite_large": {
-      "node": 94,
-      "bun": 33,
+      "node": 95,
+      "bun": 21,
       "deno": 82,
       "llrt": 21,
-      "esrun": 36
+      "esrun": 35
     },
     "fsappend_small": {
-      "node": 64,
-      "bun": 35,
+      "node": 66,
+      "bun": 23,
       "deno": 43,
       "llrt": null,
       "esrun": 36
     },
     "fsappend_large": {
       "node": 66,
-      "bun": 30,
+      "bun": 19,
       "deno": 52,
       "llrt": null,
       "esrun": 29
     },
     "fsstat_small": {
-      "node": 52,
-      "bun": 35,
-      "deno": 41,
+      "node": 54,
+      "bun": 23,
+      "deno": 42,
       "llrt": 13,
       "esrun": 37
     },
     "fsstat_many": {
-      "node": 63,
-      "bun": 43,
+      "node": 64,
+      "bun": 30,
       "deno": 47,
       "llrt": 13,
       "esrun": 42
     },
     "fsexists_small": {
-      "node": 52,
-      "bun": 36,
+      "node": 54,
+      "bun": 25,
       "deno": 42,
       "llrt": 13,
       "esrun": 36
     },
     "fsexists_many": {
       "node": 64,
-      "bun": 46,
+      "bun": 35,
       "deno": 47,
       "llrt": 13,
       "esrun": 37
     },
     "glob": {
-      "node": 71,
-      "bun": 41,
+      "node": 72,
+      "bun": 29,
       "deno": null,
       "llrt": null,
       "esrun": 38
     },
     "spawn": {
-      "node": 54,
-      "bun": 33,
-      "deno": 53,
-      "llrt": 11,
+      "node": 56,
+      "bun": 22,
+      "deno": 52,
+      "llrt": 13,
       "esrun": 38
     },
     "jsonl_stream": {
-      "node": 157,
-      "bun": 91,
-      "deno": 147,
+      "node": 160,
+      "bun": 85,
+      "deno": 145,
       "llrt": null,
-      "esrun": 73
+      "esrun": 72
     },
     "jsonc_large": {
-      "node": 124,
-      "bun": 47,
-      "deno": 101,
+      "node": 126,
+      "bun": 32,
+      "deno": 107,
       "llrt": 39,
       "esrun": 53
     },
     "json5_large": {
-      "node": 136,
-      "bun": 68,
-      "deno": 128,
+      "node": 138,
+      "bun": 58,
+      "deno": 134,
       "llrt": 25,
       "esrun": 59
     },
     "xml_small": {
-      "node": 80,
-      "bun": 79,
-      "deno": 71,
+      "node": 83,
+      "bun": 74,
+      "deno": 70,
       "llrt": 13,
       "esrun": 37
     },
     "xml_large": {
-      "node": 213,
-      "bun": 101,
-      "deno": 208,
+      "node": 215,
+      "bun": 98,
+      "deno": 214,
       "llrt": 23,
       "esrun": 89
     },
     "yaml_small": {
-      "node": 65,
-      "bun": 55,
-      "deno": 50,
+      "node": 66,
+      "bun": 43,
+      "deno": 51,
       "llrt": 15,
       "esrun": 37
     },
     "yaml_large": {
-      "node": 138,
-      "bun": 67,
-      "deno": 125,
+      "node": 139,
+      "bun": 55,
+      "deno": 136,
       "llrt": 25,
-      "esrun": 67
+      "esrun": 62
     },
     "toml_small": {
-      "node": 68,
-      "bun": 59,
-      "deno": 61,
+      "node": 70,
+      "bun": 45,
+      "deno": 59,
       "llrt": 16,
       "esrun": 37
     },
     "toml_large": {
-      "node": 209,
-      "bun": 69,
-      "deno": 201,
-      "llrt": 22,
+      "node": 210,
+      "bun": 59,
+      "deno": 183,
+      "llrt": 20,
       "esrun": 71
     },
     "msgpack_small": {
-      "node": 64,
-      "bun": 60,
+      "node": 65,
+      "bun": 49,
       "deno": 60,
       "llrt": 15,
-      "esrun": 37
+      "esrun": 38
     },
     "msgpack_large": {
-      "node": 84,
-      "bun": 71,
+      "node": 85,
+      "bun": 58,
       "deno": 76,
       "llrt": 21,
       "esrun": 67
     },
     "cbor_small": {
-      "node": 61,
-      "bun": 61,
-      "deno": 54,
+      "node": 65,
+      "bun": 49,
+      "deno": 52,
       "llrt": null,
       "esrun": 37
     },
     "cbor_large": {
-      "node": 78,
-      "bun": 75,
-      "deno": 127,
+      "node": 81,
+      "bun": 64,
+      "deno": 131,
       "llrt": null,
       "esrun": 61
     },
     "csv_small": {
-      "node": 66,
-      "bun": 67,
-      "deno": 52,
+      "node": 69,
+      "bun": 54,
+      "deno": 50,
       "llrt": null,
-      "esrun": 36
+      "esrun": 37
     },
     "csv_large": {
-      "node": 84,
-      "bun": 82,
-      "deno": 118,
+      "node": 87,
+      "bun": 70,
+      "deno": 128,
       "llrt": null,
-      "esrun": 45
+      "esrun": 46
     },
     "csv_stream": {
-      "node": 103,
-      "bun": 96,
+      "node": 106,
+      "bun": 83,
       "deno": 98,
       "llrt": null,
-      "esrun": 95
+      "esrun": 94
     },
     "protobuf_small": {
-      "node": 69,
-      "bun": 65,
-      "deno": 53,
-      "llrt": 18,
+      "node": 70,
+      "bun": 55,
+      "deno": 54,
+      "llrt": 17,
       "esrun": 46
     },
     "protobuf_large": {
-      "node": 216,
-      "bun": 143,
-      "deno": 240,
-      "llrt": 90,
-      "esrun": 175
+      "node": 229,
+      "bun": 156,
+      "deno": 209,
+      "llrt": 89,
+      "esrun": 174
     },
     "wasm_compile": {
-      "node": 244,
-      "bun": 149,
-      "deno": 228,
+      "node": 248,
+      "bun": 116,
+      "deno": 220,
       "llrt": null,
-      "esrun": 156
+      "esrun": 155
     },
     "wasm_call": {
-      "node": 57,
-      "bun": 37,
+      "node": 58,
+      "bun": 27,
       "deno": 43,
       "llrt": null,
       "esrun": 41
     },
     "wasm_mem": {
-      "node": 58,
-      "bun": 37,
+      "node": 59,
+      "bun": 27,
       "deno": 45,
       "llrt": null,
       "esrun": 42
     },
     "wasi_start": {
-      "node": 78,
-      "bun": 42,
-      "deno": 64,
+      "node": 79,
+      "bun": 32,
+      "deno": 60,
       "llrt": null,
       "esrun": 43
     },
     "wasi_syscall": {
-      "node": 56,
-      "bun": 50,
+      "node": 57,
+      "bun": 39,
       "deno": 54,
       "llrt": null,
-      "esrun": 44
+      "esrun": 45
     },
     "rss": {
       "node": null,
@@ -2323,515 +2706,515 @@ export default {
   },
   "results_cov": {
     "startup": {
-      "node": 12.6,
-      "bun": 3.4,
-      "deno": 13.5,
-      "llrt": 4.3,
-      "esrun": 2.5
-    },
-    "bigscript": {
-      "node": 6.7,
-      "bun": 18.8,
-      "deno": 11.9,
-      "llrt": 3,
-      "esrun": 1.6
-    },
-    "modules": {
-      "node": 3.2,
-      "bun": 3.2,
-      "deno": 10.9,
-      "llrt": 2.1,
-      "esrun": 2.6
-    },
-    "rss_load": {
-      "node": 4.5,
-      "bun": 2.3,
-      "deno": 1.4,
-      "llrt": 2.4,
-      "esrun": 5
-    },
-    "compute": {
-      "node": 2.3,
-      "bun": 0.3,
-      "deno": 0.3,
-      "llrt": 2.2,
-      "esrun": 0.7
-    },
-    "json": {
-      "node": 1.1,
-      "bun": 2,
-      "deno": 2.7,
-      "llrt": 0.9,
-      "esrun": 7.7
-    },
-    "jsonbig": {
-      "node": 1.1,
-      "bun": 4.3,
-      "deno": 1.2,
-      "llrt": 1.5,
-      "esrun": 1.6
-    },
-    "regex": {
-      "node": 1.4,
-      "bun": 3.2,
-      "deno": 0.8,
-      "llrt": 0.6,
-      "esrun": 0.3
-    },
-    "strings": {
-      "node": 0.9,
-      "bun": 7.5,
-      "deno": 3.2,
-      "llrt": 1.3,
-      "esrun": 2.2
-    },
-    "structured": {
-      "node": 4.5,
-      "bun": 1,
-      "deno": 3.5,
-      "llrt": 2.2,
-      "esrun": 2.4
-    },
-    "errors": {
-      "node": 4.6,
-      "bun": 1,
-      "deno": 0.1,
-      "llrt": 2.1,
-      "esrun": 2.9
-    },
-    "async": {
-      "node": 0.7,
-      "bun": 14.2,
-      "deno": 1.5,
-      "llrt": 1.6,
-      "esrun": 8
-    },
-    "timers": {
-      "node": 11.4,
-      "bun": 13.2,
-      "deno": 2.3,
-      "llrt": 22.1,
-      "esrun": 23.2
-    },
-    "url": {
-      "node": 2.9,
-      "bun": 2.3,
-      "deno": 1.7,
-      "llrt": 3,
-      "esrun": 5
-    },
-    "url_setter": {
-      "node": 3.1,
-      "bun": 4.9,
-      "deno": 1.1,
-      "llrt": 1,
-      "esrun": 3.9
-    },
-    "urlpattern": {
-      "node": 1.9,
-      "bun": 0.5,
-      "deno": 1.2,
-      "llrt": null,
-      "esrun": 2.3
-    },
-    "encoding": {
-      "node": 1.6,
-      "bun": 10.6,
-      "deno": 5.3,
-      "llrt": 2.1,
+      "node": 9.7,
+      "bun": 7,
+      "deno": 42.8,
+      "llrt": 7.3,
       "esrun": 4.2
     },
-    "encoding_large": {
-      "node": 1.1,
-      "bun": 1,
-      "deno": 0.7,
-      "llrt": 1.2,
-      "esrun": 1.8
+    "bigscript": {
+      "node": 8.1,
+      "bun": 5.1,
+      "deno": 7.7,
+      "llrt": 5.3,
+      "esrun": 2.5
     },
-    "base64": {
-      "node": 6.8,
-      "bun": 6.6,
-      "deno": 24.3,
-      "llrt": 3.1,
-      "esrun": 3.5
-    },
-    "buffers": {
-      "node": 4.5,
-      "bun": 4.8,
-      "deno": 9.7,
-      "llrt": 1.9,
-      "esrun": 3.5
-    },
-    "headers": {
-      "node": 4.6,
-      "bun": 2.1,
-      "deno": 1,
-      "llrt": null,
-      "esrun": 1.1
-    },
-    "formdata": {
-      "node": 2.3,
-      "bun": 2.7,
-      "deno": 2.1,
-      "llrt": 0.9,
-      "esrun": 3.1
-    },
-    "date_intl": {
-      "node": 5,
-      "bun": 2,
-      "deno": 2.5,
-      "llrt": null,
+    "modules": {
+      "node": 3.3,
+      "bun": 6.7,
+      "deno": 19.1,
+      "llrt": 2.4,
       "esrun": 2.9
     },
-    "streams": {
-      "node": 4.3,
-      "bun": 5.3,
-      "deno": 5.6,
+    "rss_load": {
+      "node": 4.6,
+      "bun": 2.3,
+      "deno": 3.4,
+      "llrt": 1.4,
+      "esrun": 4.2
+    },
+    "compute": {
+      "node": 0.4,
+      "bun": 1.1,
+      "deno": 0.6,
+      "llrt": 1.2,
+      "esrun": 1.4
+    },
+    "json": {
+      "node": 3.4,
+      "bun": 2.8,
+      "deno": 5.7,
+      "llrt": 1.7,
+      "esrun": 1.4
+    },
+    "jsonbig": {
+      "node": 2.2,
+      "bun": 2.6,
+      "deno": 2,
+      "llrt": 0.5,
+      "esrun": 0.7
+    },
+    "regex": {
+      "node": 2.9,
+      "bun": 11.9,
+      "deno": 1.3,
+      "llrt": 1.1,
+      "esrun": 1.1
+    },
+    "strings": {
+      "node": 5.3,
+      "bun": 5.1,
+      "deno": 4.5,
+      "llrt": 3.3,
+      "esrun": 4.5
+    },
+    "structured": {
+      "node": 0.9,
+      "bun": 5.9,
+      "deno": 2,
+      "llrt": 1.7,
+      "esrun": 1.4
+    },
+    "errors": {
+      "node": 1.5,
+      "bun": 2.9,
+      "deno": 0.5,
+      "llrt": 1.2,
+      "esrun": 1.4
+    },
+    "async": {
+      "node": 4.9,
+      "bun": 11.2,
+      "deno": 1.8,
+      "llrt": 0.8,
+      "esrun": 2.2
+    },
+    "timers": {
+      "node": 2.4,
+      "bun": 2.7,
+      "deno": 2.5,
+      "llrt": 2.2,
+      "esrun": 3
+    },
+    "url": {
+      "node": 0.7,
+      "bun": 3.5,
+      "deno": 0.4,
+      "llrt": 2.6,
+      "esrun": 4.4
+    },
+    "url_setter": {
+      "node": 5.1,
+      "bun": 5.4,
+      "deno": 2.5,
+      "llrt": 3.9,
+      "esrun": 4.4
+    },
+    "urlpattern": {
+      "node": 1.8,
+      "bun": 2.1,
+      "deno": 1.3,
+      "llrt": null,
+      "esrun": 0.9
+    },
+    "encoding": {
+      "node": 2.7,
+      "bun": 10.6,
+      "deno": 3.9,
       "llrt": 3.1,
-      "esrun": 21.8
+      "esrun": 1.9
+    },
+    "encoding_large": {
+      "node": 5.6,
+      "bun": 2.3,
+      "deno": 2.2,
+      "llrt": 1.9,
+      "esrun": 6.8
+    },
+    "base64": {
+      "node": 3.5,
+      "bun": 14.8,
+      "deno": 4.2,
+      "llrt": 1.5,
+      "esrun": 1
+    },
+    "buffers": {
+      "node": 0.8,
+      "bun": 15.8,
+      "deno": 4.6,
+      "llrt": 2.9,
+      "esrun": 3.7
+    },
+    "headers": {
+      "node": 3,
+      "bun": 1.2,
+      "deno": 0.9,
+      "llrt": null,
+      "esrun": 0.9
+    },
+    "formdata": {
+      "node": 6.8,
+      "bun": 3.1,
+      "deno": 2,
+      "llrt": 2,
+      "esrun": 4.9
+    },
+    "date_intl": {
+      "node": 1.8,
+      "bun": 3,
+      "deno": 5.2,
+      "llrt": null,
+      "esrun": 1.4
+    },
+    "streams": {
+      "node": 16.1,
+      "bun": 3.1,
+      "deno": 9.9,
+      "llrt": 1.8,
+      "esrun": 3.2
     },
     "compression": {
-      "node": 3.6,
-      "bun": 0.3,
-      "deno": 2.7,
+      "node": 3.2,
+      "bun": 4.9,
+      "deno": 5,
       "llrt": null,
-      "esrun": 1.8
+      "esrun": 2.6
     },
     "sha256": {
-      "node": 3.1,
-      "bun": 1.1,
-      "deno": 2.2,
-      "llrt": 0.6,
-      "esrun": 0.3
+      "node": 4.7,
+      "bun": 0.9,
+      "deno": 2,
+      "llrt": 4,
+      "esrun": 0.9
     },
     "crypto": {
-      "node": 8.7,
-      "bun": 8,
-      "deno": 6.2,
-      "llrt": 1.9,
-      "esrun": 4.8
+      "node": 3,
+      "bun": 3.6,
+      "deno": 6.5,
+      "llrt": 2.6,
+      "esrun": 1.6
     },
     "crypto_asym": {
-      "node": 1.2,
-      "bun": 4.1,
-      "deno": 2.8,
-      "llrt": 1.4,
-      "esrun": 2.3
-    },
-    "crypto_kdf": {
-      "node": 0.8,
-      "bun": 0.2,
-      "deno": 0.6,
-      "llrt": 0.7,
-      "esrun": 0.1
-    },
-    "hash_hex": {
-      "node": 0.2,
-      "bun": 1.1,
-      "deno": 1.1,
-      "llrt": 1.4,
+      "node": 3,
+      "bun": 4.7,
+      "deno": 1.8,
+      "llrt": 1.6,
       "esrun": 0.4
     },
-    "hash_chunks": {
+    "crypto_kdf": {
+      "node": 2,
+      "bun": 4.8,
+      "deno": 2.9,
+      "llrt": 1.2,
+      "esrun": 4.2
+    },
+    "hash_hex": {
       "node": 1.3,
-      "bun": 0.9,
-      "deno": 0.7,
-      "llrt": 0.4,
-      "esrun": 0.5
+      "bun": 2,
+      "deno": 0.9,
+      "llrt": 2.5,
+      "esrun": 1.5
+    },
+    "hash_chunks": {
+      "node": 5.2,
+      "bun": 1.2,
+      "deno": 1.4,
+      "llrt": 1.3,
+      "esrun": 1.4
     },
     "hash_fast": {
       "node": null,
-      "bun": 0.6,
+      "bun": 3.5,
       "deno": null,
       "llrt": null,
-      "esrun": 0.1
+      "esrun": 0.7
     },
     "fetch": {
-      "node": 1,
-      "bun": 7.6,
-      "deno": 3.2,
-      "llrt": 16,
-      "esrun": 11.5
+      "node": 2.2,
+      "bun": 10.5,
+      "deno": 8.1,
+      "llrt": 12.2,
+      "esrun": 11.1
     },
     "fetch_upload": {
-      "node": 3.6,
-      "bun": 2.6,
-      "deno": 3.4,
-      "llrt": 0.7,
-      "esrun": 6
+      "node": 4.3,
+      "bun": 4.9,
+      "deno": 4.6,
+      "llrt": 1.3,
+      "esrun": 7.3
     },
     "http": {
-      "node": 3.9,
-      "bun": 0.8,
-      "deno": 2.7,
+      "node": 2.1,
+      "bun": 2.3,
+      "deno": 2,
       "llrt": null,
-      "esrun": 0.9
+      "esrun": 2
     },
     "websocket": {
-      "node": 2,
-      "bun": 0.9,
-      "deno": 1.5,
+      "node": 1.7,
+      "bun": 7.2,
+      "deno": 2,
       "llrt": null,
-      "esrun": 1.4
+      "esrun": 3.2
     },
     "udp_echo": {
-      "node": 1.2,
-      "bun": 2.7,
-      "deno": 1.1,
-      "llrt": 0.8,
-      "esrun": 3.8
+      "node": 2.4,
+      "bun": 2.1,
+      "deno": 5.4,
+      "llrt": 3.8,
+      "esrun": 3.1
     },
     "udp_send": {
-      "node": 5.2,
-      "bun": 2.5,
-      "deno": 2.2,
-      "llrt": 2.6,
-      "esrun": 2.5
+      "node": 3.7,
+      "bun": 1.5,
+      "deno": 2.6,
+      "llrt": 2.7,
+      "esrun": 2.1
     },
     "fsread_small": {
-      "node": 4.4,
-      "bun": 8.6,
-      "deno": 9.4,
-      "llrt": 33.6,
-      "esrun": 0.6
+      "node": 7.6,
+      "bun": 3.2,
+      "deno": 6.8,
+      "llrt": 2.7,
+      "esrun": 4.9
     },
     "fsread_large": {
-      "node": 9.5,
-      "bun": 11.3,
-      "deno": 0.8,
-      "llrt": 6.7,
-      "esrun": 3.6
+      "node": 9.6,
+      "bun": 2.6,
+      "deno": 7.1,
+      "llrt": 10.7,
+      "esrun": 2.9
     },
     "fswrite_small": {
       "node": 6.4,
-      "bun": 1.1,
-      "deno": 14.9,
-      "llrt": 7,
-      "esrun": 7.1
+      "bun": 1.4,
+      "deno": 9,
+      "llrt": 2.3,
+      "esrun": 4.1
     },
     "fswrite_large": {
-      "node": 5.6,
-      "bun": 6,
-      "deno": 13.5,
-      "llrt": 4.6,
-      "esrun": 10.2
+      "node": 8.6,
+      "bun": 4.8,
+      "deno": 3.5,
+      "llrt": 6.6,
+      "esrun": 10.8
     },
     "fsappend_small": {
-      "node": 1.6,
-      "bun": 3.9,
-      "deno": 0.5,
+      "node": 7.9,
+      "bun": 4.3,
+      "deno": 3.5,
       "llrt": null,
-      "esrun": 0.4
+      "esrun": 3.2
     },
     "fsappend_large": {
-      "node": 7.4,
-      "bun": 14.7,
-      "deno": 19.1,
+      "node": 3.5,
+      "bun": 1.4,
+      "deno": 1.5,
       "llrt": null,
-      "esrun": 28.8
+      "esrun": 3.2
     },
     "fsstat_small": {
-      "node": 9.4,
-      "bun": 13.2,
-      "deno": 7.5,
-      "llrt": 7.3,
-      "esrun": 1.1
+      "node": 7.4,
+      "bun": 9.4,
+      "deno": 5.6,
+      "llrt": 6,
+      "esrun": 3.9
     },
     "fsstat_many": {
-      "node": 7.5,
-      "bun": 3.3,
-      "deno": 3.8,
-      "llrt": 16.8,
-      "esrun": 1.5
-    },
-    "fsexists_small": {
-      "node": 9.5,
-      "bun": 2.3,
-      "deno": 7.3,
-      "llrt": 5.5,
-      "esrun": 1.9
-    },
-    "fsexists_many": {
-      "node": 5.1,
-      "bun": 1.1,
-      "deno": 9.6,
-      "llrt": 14.4,
-      "esrun": 1.4
-    },
-    "glob": {
-      "node": 6.1,
-      "bun": 1.8,
-      "deno": null,
-      "llrt": null,
-      "esrun": 0.9
-    },
-    "spawn": {
-      "node": 0.1,
-      "bun": 0.3,
-      "deno": 0.1,
-      "llrt": 2.4,
-      "esrun": 1.3
-    },
-    "jsonl_stream": {
-      "node": 2,
-      "bun": 1.4,
-      "deno": 3.5,
-      "llrt": null,
-      "esrun": 2.1
-    },
-    "jsonc_large": {
-      "node": 4.3,
-      "bun": 3.3,
-      "deno": 2.2,
-      "llrt": 0.5,
-      "esrun": 1.8
-    },
-    "json5_large": {
-      "node": 2.2,
-      "bun": 1.2,
-      "deno": 0.5,
-      "llrt": 0.8,
-      "esrun": 1.5
-    },
-    "xml_small": {
-      "node": 0.7,
-      "bun": 10.5,
-      "deno": 0.8,
-      "llrt": 0.4,
-      "esrun": 0.7
-    },
-    "xml_large": {
-      "node": 3.4,
-      "bun": 7.1,
-      "deno": 3,
-      "llrt": 1.4,
-      "esrun": 1
-    },
-    "yaml_small": {
-      "node": 0.9,
-      "bun": 0.3,
-      "deno": 0.4,
-      "llrt": 0.3,
+      "node": 7.3,
+      "bun": 2.1,
+      "deno": 5.1,
+      "llrt": 6.2,
       "esrun": 0.6
     },
-    "yaml_large": {
-      "node": 3.1,
-      "bun": 3.9,
-      "deno": 4.3,
-      "llrt": 2.3,
-      "esrun": 0.4
+    "fsexists_small": {
+      "node": 5.4,
+      "bun": 6.4,
+      "deno": 7.8,
+      "llrt": 4.3,
+      "esrun": 2.5
     },
-    "toml_small": {
-      "node": 3.7,
-      "bun": 2.9,
-      "deno": 3.5,
-      "llrt": 0.8,
-      "esrun": 2.6
-    },
-    "toml_large": {
-      "node": 2,
-      "bun": 3,
-      "deno": 4.5,
-      "llrt": 1.2,
-      "esrun": 4.5
-    },
-    "msgpack_small": {
-      "node": 1.7,
-      "bun": 0.6,
-      "deno": 0.2,
-      "llrt": 0.6,
-      "esrun": 0
-    },
-    "msgpack_large": {
-      "node": 1.7,
-      "bun": 8.5,
-      "deno": 0.5,
-      "llrt": 1.8,
-      "esrun": 0.9
-    },
-    "cbor_small": {
-      "node": 0.4,
-      "bun": 4.9,
-      "deno": 1.2,
-      "llrt": null,
+    "fsexists_many": {
+      "node": 11,
+      "bun": 3.7,
+      "deno": 3,
+      "llrt": 9.9,
       "esrun": 2.4
     },
-    "cbor_large": {
-      "node": 3.8,
-      "bun": 13.7,
-      "deno": 2.9,
+    "glob": {
+      "node": 3.4,
+      "bun": 7.5,
+      "deno": null,
       "llrt": null,
-      "esrun": 1.8
+      "esrun": 2.8
     },
-    "csv_small": {
-      "node": 7.8,
-      "bun": 0.8,
-      "deno": 1.3,
+    "spawn": {
+      "node": 2.1,
+      "bun": 2.5,
+      "deno": 1.5,
+      "llrt": 2.2,
+      "esrun": 3.2
+    },
+    "jsonl_stream": {
+      "node": 5.3,
+      "bun": 1.8,
+      "deno": 2.6,
       "llrt": null,
-      "esrun": 1.5
+      "esrun": 5.8
     },
-    "csv_large": {
-      "node": 0.6,
-      "bun": 2.6,
-      "deno": 5.9,
-      "llrt": null,
-      "esrun": 0.9
-    },
-    "csv_stream": {
-      "node": 0.6,
-      "bun": 1.5,
-      "deno": 2.9,
-      "llrt": null,
-      "esrun": 1.1
-    },
-    "protobuf_small": {
-      "node": 0.9,
-      "bun": 10.9,
-      "deno": 3.9,
-      "llrt": 3.3,
+    "jsonc_large": {
+      "node": 3.5,
+      "bun": 1.3,
+      "deno": 1.8,
+      "llrt": 1.8,
       "esrun": 2.3
     },
-    "protobuf_large": {
-      "node": 2.1,
-      "bun": 8.8,
-      "deno": 2.8,
-      "llrt": 0.7,
-      "esrun": 1.2
+    "json5_large": {
+      "node": 3.7,
+      "bun": 2.9,
+      "deno": 4.7,
+      "llrt": 2.1,
+      "esrun": 3.6
     },
-    "wasm_compile": {
-      "node": 2.5,
+    "xml_small": {
+      "node": 1.9,
       "bun": 1.7,
-      "deno": 6.7,
-      "llrt": null,
-      "esrun": 15.7
+      "deno": 5.4,
+      "llrt": 2,
+      "esrun": 2.6
     },
-    "wasm_call": {
-      "node": 0.2,
+    "xml_large": {
+      "node": 1,
       "bun": 2.6,
+      "deno": 0.9,
+      "llrt": 3.4,
+      "esrun": 4.4
+    },
+    "yaml_small": {
+      "node": 1.9,
+      "bun": 1.7,
+      "deno": 3.6,
+      "llrt": 1.3,
+      "esrun": 2.6
+    },
+    "yaml_large": {
+      "node": 1.9,
+      "bun": 2.1,
       "deno": 0.6,
+      "llrt": 1.3,
+      "esrun": 0.6
+    },
+    "toml_small": {
+      "node": 3.5,
+      "bun": 5.8,
+      "deno": 3.8,
+      "llrt": 0.8,
+      "esrun": 7.1
+    },
+    "toml_large": {
+      "node": 4.8,
+      "bun": 2.1,
+      "deno": 3.8,
+      "llrt": 0.9,
+      "esrun": 3.6
+    },
+    "msgpack_small": {
+      "node": 2.6,
+      "bun": 2,
+      "deno": 3.1,
+      "llrt": 1.5,
+      "esrun": 1.3
+    },
+    "msgpack_large": {
+      "node": 1.4,
+      "bun": 4.2,
+      "deno": 2.9,
+      "llrt": 2.7,
+      "esrun": 1.8
+    },
+    "cbor_small": {
+      "node": 6,
+      "bun": 3.7,
+      "deno": 2,
       "llrt": null,
       "esrun": 3.4
     },
-    "wasm_mem": {
-      "node": 0.5,
-      "bun": 0.4,
-      "deno": 0.5,
+    "cbor_large": {
+      "node": 3.7,
+      "bun": 6.4,
+      "deno": 3.2,
       "llrt": null,
-      "esrun": 0.2
+      "esrun": 3.2
     },
-    "wasi_start": {
-      "node": 0.4,
-      "bun": 1.2,
-      "deno": 2.1,
+    "csv_small": {
+      "node": 4.9,
+      "bun": 0.9,
+      "deno": 4.4,
+      "llrt": null,
+      "esrun": 5.9
+    },
+    "csv_large": {
+      "node": 3.7,
+      "bun": 0.4,
+      "deno": 2.7,
       "llrt": null,
       "esrun": 1.3
     },
-    "wasi_syscall": {
-      "node": 0.1,
-      "bun": 3.4,
-      "deno": 1.7,
+    "csv_stream": {
+      "node": 2.8,
+      "bun": 1.1,
+      "deno": 1.4,
       "llrt": null,
-      "esrun": 1.2
+      "esrun": 2.1
+    },
+    "protobuf_small": {
+      "node": 5.6,
+      "bun": 7.5,
+      "deno": 5,
+      "llrt": 2.1,
+      "esrun": 2.6
+    },
+    "protobuf_large": {
+      "node": 3.1,
+      "bun": 4.7,
+      "deno": 2.8,
+      "llrt": 0.7,
+      "esrun": 2
+    },
+    "wasm_compile": {
+      "node": 2.9,
+      "bun": 2.2,
+      "deno": 5.6,
+      "llrt": null,
+      "esrun": 3.9
+    },
+    "wasm_call": {
+      "node": 9.9,
+      "bun": 4.3,
+      "deno": 3.4,
+      "llrt": null,
+      "esrun": 1.6
+    },
+    "wasm_mem": {
+      "node": 1,
+      "bun": 0.7,
+      "deno": 0.4,
+      "llrt": null,
+      "esrun": 2.4
+    },
+    "wasi_start": {
+      "node": 2.4,
+      "bun": 1.7,
+      "deno": 0.7,
+      "llrt": null,
+      "esrun": 1.6
+    },
+    "wasi_syscall": {
+      "node": 4.7,
+      "bun": 3.2,
+      "deno": 6.6,
+      "llrt": null,
+      "esrun": 5.6
     },
     "rss": {
       "node": null,
@@ -2871,11 +3254,11 @@ export default {
       "esrun": 15
     },
     "rss_load": {
-      "node": 4,
-      "bun": 4,
-      "deno": 4,
-      "llrt": 4,
-      "esrun": 4
+      "node": 3,
+      "bun": 3,
+      "deno": 3,
+      "llrt": 3,
+      "esrun": 3
     },
     "compute": {
       "node": 3,
@@ -2892,18 +3275,18 @@ export default {
       "esrun": 5
     },
     "jsonbig": {
-      "node": 4,
-      "bun": 4,
-      "deno": 4,
-      "llrt": 4,
-      "esrun": 4
-    },
-    "regex": {
       "node": 3,
       "bun": 3,
       "deno": 3,
       "llrt": 3,
       "esrun": 3
+    },
+    "regex": {
+      "node": 5,
+      "bun": 5,
+      "deno": 5,
+      "llrt": 5,
+      "esrun": 5
     },
     "strings": {
       "node": 5,
@@ -2913,11 +3296,11 @@ export default {
       "esrun": 5
     },
     "structured": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
-      "llrt": 3,
-      "esrun": 3
+      "node": 5,
+      "bun": 5,
+      "deno": 5,
+      "llrt": 5,
+      "esrun": 5
     },
     "errors": {
       "node": 3,
@@ -2934,11 +3317,11 @@ export default {
       "esrun": 5
     },
     "timers": {
-      "node": 5,
-      "bun": 5,
-      "deno": 5,
-      "llrt": 5,
-      "esrun": 5
+      "node": 3,
+      "bun": 3,
+      "deno": 3,
+      "llrt": 3,
+      "esrun": 3
     },
     "url": {
       "node": 3,
@@ -2969,11 +3352,11 @@ export default {
       "esrun": 5
     },
     "encoding_large": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
-      "llrt": 3,
-      "esrun": 3
+      "node": 5,
+      "bun": 5,
+      "deno": 5,
+      "llrt": 5,
+      "esrun": 5
     },
     "base64": {
       "node": 5,
@@ -2990,25 +3373,25 @@ export default {
       "esrun": 5
     },
     "headers": {
+      "node": 3,
+      "bun": 3,
+      "deno": 3,
+      "llrt": null,
+      "esrun": 3
+    },
+    "formdata": {
+      "node": 5,
+      "bun": 5,
+      "deno": 5,
+      "llrt": 5,
+      "esrun": 5
+    },
+    "date_intl": {
       "node": 5,
       "bun": 5,
       "deno": 5,
       "llrt": null,
       "esrun": 5
-    },
-    "formdata": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
-      "llrt": 3,
-      "esrun": 3
-    },
-    "date_intl": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
-      "llrt": null,
-      "esrun": 3
     },
     "streams": {
       "node": 5,
@@ -3039,18 +3422,18 @@ export default {
       "esrun": 5
     },
     "crypto_asym": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
-      "llrt": 3,
-      "esrun": 3
+      "node": 4,
+      "bun": 4,
+      "deno": 4,
+      "llrt": 4,
+      "esrun": 4
     },
     "crypto_kdf": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
-      "llrt": 3,
-      "esrun": 3
+      "node": 5,
+      "bun": 5,
+      "deno": 5,
+      "llrt": 5,
+      "esrun": 5
     },
     "hash_hex": {
       "node": 3,
@@ -3060,11 +3443,11 @@ export default {
       "esrun": 3
     },
     "hash_chunks": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
-      "llrt": 3,
-      "esrun": 3
+      "node": 5,
+      "bun": 5,
+      "deno": 5,
+      "llrt": 5,
+      "esrun": 5
     },
     "hash_fast": {
       "node": null,
@@ -3095,25 +3478,25 @@ export default {
       "esrun": 3
     },
     "websocket": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
+      "node": 5,
+      "bun": 5,
+      "deno": 5,
       "llrt": null,
-      "esrun": 3
+      "esrun": 5
     },
     "udp_echo": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
-      "llrt": 3,
-      "esrun": 3
-    },
-    "udp_send": {
       "node": 5,
       "bun": 5,
       "deno": 5,
       "llrt": 5,
       "esrun": 5
+    },
+    "udp_send": {
+      "node": 3,
+      "bun": 3,
+      "deno": 3,
+      "llrt": 3,
+      "esrun": 3
     },
     "fsread_small": {
       "node": 5,
@@ -3144,18 +3527,18 @@ export default {
       "esrun": 5
     },
     "fsappend_small": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
-      "llrt": null,
-      "esrun": 3
-    },
-    "fsappend_large": {
       "node": 5,
       "bun": 5,
       "deno": 5,
       "llrt": null,
       "esrun": 5
+    },
+    "fsappend_large": {
+      "node": 3,
+      "bun": 3,
+      "deno": 3,
+      "llrt": null,
+      "esrun": 3
     },
     "fsstat_small": {
       "node": 5,
@@ -3200,11 +3583,11 @@ export default {
       "esrun": 3
     },
     "jsonl_stream": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
+      "node": 5,
+      "bun": 5,
+      "deno": 5,
       "llrt": null,
-      "esrun": 3
+      "esrun": 5
     },
     "jsonc_large": {
       "node": 3,
@@ -3214,11 +3597,11 @@ export default {
       "esrun": 3
     },
     "json5_large": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
-      "llrt": 3,
-      "esrun": 3
+      "node": 5,
+      "bun": 5,
+      "deno": 5,
+      "llrt": 5,
+      "esrun": 5
     },
     "xml_small": {
       "node": 5,
@@ -3228,11 +3611,11 @@ export default {
       "esrun": 5
     },
     "xml_large": {
-      "node": 5,
-      "bun": 5,
-      "deno": 5,
-      "llrt": 5,
-      "esrun": 5
+      "node": 4,
+      "bun": 4,
+      "deno": 4,
+      "llrt": 4,
+      "esrun": 4
     },
     "yaml_small": {
       "node": 3,
@@ -3249,11 +3632,11 @@ export default {
       "esrun": 3
     },
     "toml_small": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
-      "llrt": 3,
-      "esrun": 3
+      "node": 5,
+      "bun": 5,
+      "deno": 5,
+      "llrt": 5,
+      "esrun": 5
     },
     "toml_large": {
       "node": 3,
@@ -3270,18 +3653,18 @@ export default {
       "esrun": 3
     },
     "msgpack_large": {
-      "node": 5,
-      "bun": 5,
-      "deno": 5,
-      "llrt": 5,
-      "esrun": 5
-    },
-    "cbor_small": {
       "node": 3,
       "bun": 3,
       "deno": 3,
-      "llrt": null,
+      "llrt": 3,
       "esrun": 3
+    },
+    "cbor_small": {
+      "node": 5,
+      "bun": 5,
+      "deno": 5,
+      "llrt": null,
+      "esrun": 5
     },
     "cbor_large": {
       "node": 5,
@@ -3298,11 +3681,11 @@ export default {
       "esrun": 5
     },
     "csv_large": {
-      "node": 5,
-      "bun": 5,
-      "deno": 5,
+      "node": 3,
+      "bun": 3,
+      "deno": 3,
       "llrt": null,
-      "esrun": 5
+      "esrun": 3
     },
     "csv_stream": {
       "node": 3,
@@ -3333,11 +3716,11 @@ export default {
       "esrun": 5
     },
     "wasm_call": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
+      "node": 5,
+      "bun": 5,
+      "deno": 5,
       "llrt": null,
-      "esrun": 3
+      "esrun": 5
     },
     "wasm_mem": {
       "node": 3,
@@ -3354,11 +3737,11 @@ export default {
       "esrun": 3
     },
     "wasi_syscall": {
-      "node": 3,
-      "bun": 3,
-      "deno": 3,
+      "node": 5,
+      "bun": 5,
+      "deno": 5,
       "llrt": null,
-      "esrun": 3
+      "esrun": 5
     },
     "rss": {
       "node": null,
@@ -3377,515 +3760,515 @@ export default {
   },
   "results_floor_gap": {
     "startup": {
-      "node": 8.2,
-      "bun": 2.2,
-      "deno": 0,
-      "llrt": 5.9,
-      "esrun": 0
+      "node": 5.4,
+      "bun": 2.6,
+      "deno": 1.3,
+      "llrt": 0,
+      "esrun": 4.4
     },
     "bigscript": {
-      "node": 7.5,
-      "bun": 0.7,
-      "deno": 0.9,
+      "node": 6,
+      "bun": 1.4,
+      "deno": 0.4,
       "llrt": 0.9,
       "esrun": 0.5
     },
     "modules": {
-      "node": 1.5,
-      "bun": 2.4,
-      "deno": 0,
-      "llrt": 0,
-      "esrun": 0.8
+      "node": 0.8,
+      "bun": 0.8,
+      "deno": 0.3,
+      "llrt": 1.3,
+      "esrun": 2
     },
     "rss_load": {
-      "node": 0.6,
-      "bun": 3,
-      "deno": 0.8,
-      "llrt": 4,
-      "esrun": 1.3
+      "node": 2.5,
+      "bun": 3.3,
+      "deno": 2.5,
+      "llrt": 0,
+      "esrun": 0.1
     },
     "compute": {
-      "node": 2.2,
-      "bun": 0.3,
+      "node": 0.3,
+      "bun": 0.8,
       "deno": 0.5,
-      "llrt": 3.8,
-      "esrun": 0.3
+      "llrt": 0.7,
+      "esrun": 0.7
     },
     "json": {
       "node": 0.8,
-      "bun": 2.9,
-      "deno": 0.2,
+      "bun": 3.7,
+      "deno": 1.3,
       "llrt": 0.4,
-      "esrun": 1.4
+      "esrun": 0.4
     },
     "jsonbig": {
-      "node": 0.1,
-      "bun": 1.7,
-      "deno": 1.1,
-      "llrt": 0.7,
-      "esrun": 1.7
+      "node": 1.2,
+      "bun": 3.9,
+      "deno": 3.2,
+      "llrt": 0.6,
+      "esrun": 0.4
     },
     "regex": {
       "node": 0.3,
-      "bun": 0,
-      "deno": 0.5,
-      "llrt": 0.8,
-      "esrun": 0.5
+      "bun": 3.5,
+      "deno": 0.2,
+      "llrt": 0.1,
+      "esrun": 0.9
     },
     "strings": {
-      "node": 1.1,
-      "bun": 2.5,
-      "deno": 1.8,
-      "llrt": 0.9,
-      "esrun": 0.4
+      "node": 0.6,
+      "bun": 3.1,
+      "deno": 5.2,
+      "llrt": 0.7,
+      "esrun": 4.2
     },
     "structured": {
-      "node": 2.6,
+      "node": 0,
       "bun": 0,
-      "deno": 4.9,
-      "llrt": 0.5,
-      "esrun": 1.8
+      "deno": 0.5,
+      "llrt": 0.9,
+      "esrun": 1.3
     },
     "errors": {
-      "node": 0.5,
-      "bun": 0,
-      "deno": 0,
-      "llrt": 1.6,
-      "esrun": 4.1
+      "node": 1,
+      "bun": 2.2,
+      "deno": 0.8,
+      "llrt": 0.2,
+      "esrun": 1.9
     },
     "async": {
-      "node": 0.4,
-      "bun": 3.7,
-      "deno": 2.7,
-      "llrt": 0.6,
-      "esrun": 0.6
+      "node": 0.9,
+      "bun": 4.2,
+      "deno": 0.3,
+      "llrt": 1.6,
+      "esrun": 0
     },
     "timers": {
-      "node": 2.6,
-      "bun": 2.2,
-      "deno": 2.3,
-      "llrt": 2.6,
-      "esrun": 4.5
+      "node": 3.4,
+      "bun": 0.4,
+      "deno": 2.6,
+      "llrt": 0.3,
+      "esrun": 3.5
     },
     "url": {
-      "node": 3,
-      "bun": 1.3,
-      "deno": 0.5,
-      "llrt": 1.1,
-      "esrun": 8.8
+      "node": 0,
+      "bun": 5.2,
+      "deno": 0.7,
+      "llrt": 1.8,
+      "esrun": 1.1
     },
     "url_setter": {
-      "node": 5,
-      "bun": 3.4,
-      "deno": 0.9,
-      "llrt": 1.2,
-      "esrun": 2.1
+      "node": 1.2,
+      "bun": 1.2,
+      "deno": 0.2,
+      "llrt": 0.1,
+      "esrun": 2.2
     },
     "urlpattern": {
-      "node": 2.6,
-      "bun": 0.5,
-      "deno": 1.9,
+      "node": 2.5,
+      "bun": 3.7,
+      "deno": 0.5,
       "llrt": null,
-      "esrun": 0.3
+      "esrun": 1.4
     },
     "encoding": {
-      "node": 0.1,
-      "bun": 2.3,
-      "deno": 1.4,
-      "llrt": 1.7,
-      "esrun": 1.5
+      "node": 0.3,
+      "bun": 2,
+      "deno": 0.1,
+      "llrt": 0.1,
+      "esrun": 1
     },
     "encoding_large": {
       "node": 0.8,
-      "bun": 0.3,
-      "deno": 0.8,
-      "llrt": 0.4,
+      "bun": 3.3,
+      "deno": 1.6,
+      "llrt": 1.5,
       "esrun": 0.6
     },
     "base64": {
-      "node": 2.9,
-      "bun": 1.9,
-      "deno": 1.4,
-      "llrt": 0.3,
-      "esrun": 4.8
+      "node": 4.3,
+      "bun": 0,
+      "deno": 4.1,
+      "llrt": 0,
+      "esrun": 1.1
     },
     "buffers": {
-      "node": 2.2,
-      "bun": 1.8,
-      "deno": 4.6,
-      "llrt": 2.2,
-      "esrun": 0.7
-    },
-    "headers": {
-      "node": 2.9,
-      "bun": 2.2,
-      "deno": 0.5,
-      "llrt": null,
-      "esrun": 0.4
-    },
-    "formdata": {
-      "node": 2.2,
-      "bun": 3.5,
-      "deno": 3.1,
-      "llrt": 1.2,
-      "esrun": 0.7
-    },
-    "date_intl": {
-      "node": 4.4,
-      "bun": 3.1,
-      "deno": 0.8,
-      "llrt": null,
-      "esrun": 2.5
-    },
-    "streams": {
-      "node": 5.1,
-      "bun": 1.8,
-      "deno": 0.9,
-      "llrt": 0.3,
-      "esrun": 4
-    },
-    "compression": {
-      "node": 5.5,
-      "bun": 0.3,
-      "deno": 4.4,
-      "llrt": null,
-      "esrun": 3
-    },
-    "sha256": {
-      "node": 2.4,
-      "bun": 1.7,
-      "deno": 1,
-      "llrt": 0.8,
-      "esrun": 0.6
-    },
-    "crypto": {
-      "node": 21.2,
-      "bun": 1.9,
-      "deno": 4.1,
-      "llrt": 0.6,
-      "esrun": 3.6
-    },
-    "crypto_asym": {
-      "node": 0.1,
-      "bun": 6.1,
-      "deno": 1,
-      "llrt": 2.2,
-      "esrun": 2.6
-    },
-    "crypto_kdf": {
-      "node": 0.8,
-      "bun": 0.3,
-      "deno": 0.7,
-      "llrt": 0.2,
-      "esrun": 0
-    },
-    "hash_hex": {
-      "node": 0.2,
-      "bun": 0.6,
-      "deno": 1.6,
-      "llrt": 0.4,
-      "esrun": 0.3
-    },
-    "hash_chunks": {
-      "node": 0.4,
-      "bun": 0.2,
-      "deno": 0.3,
-      "llrt": 0.2,
-      "esrun": 0.6
-    },
-    "hash_fast": {
-      "node": null,
-      "bun": 0.7,
-      "deno": null,
-      "llrt": null,
-      "esrun": 0.1
-    },
-    "fetch": {
-      "node": 0.2,
-      "bun": 9.2,
-      "deno": 0.3,
-      "llrt": 2.6,
-      "esrun": 0.6
-    },
-    "fetch_upload": {
-      "node": 7.5,
-      "bun": 4.8,
-      "deno": 0.9,
-      "llrt": 0.4,
-      "esrun": 4.8
-    },
-    "http": {
-      "node": 6.6,
-      "bun": 0.8,
-      "deno": 2.3,
-      "llrt": null,
-      "esrun": 1.2
-    },
-    "websocket": {
-      "node": 3.1,
-      "bun": 1.5,
-      "deno": 0.3,
-      "llrt": null,
-      "esrun": 1.2
-    },
-    "udp_echo": {
-      "node": 0.2,
-      "bun": 1.1,
-      "deno": 1.7,
-      "llrt": 1.4,
-      "esrun": 6.5
-    },
-    "udp_send": {
-      "node": 0.6,
-      "bun": 0.8,
-      "deno": 1.3,
-      "llrt": 1.7,
-      "esrun": 3.1
-    },
-    "fsread_small": {
-      "node": 4.8,
-      "bun": 1.2,
-      "deno": 0.3,
-      "llrt": 0.8,
-      "esrun": 0.6
-    },
-    "fsread_large": {
-      "node": 14.4,
-      "bun": 0.6,
-      "deno": 0.3,
-      "llrt": 1.4,
-      "esrun": 0.4
-    },
-    "fswrite_small": {
-      "node": 8.3,
-      "bun": 0,
-      "deno": 2.1,
-      "llrt": 5.5,
-      "esrun": 0.6
-    },
-    "fswrite_large": {
-      "node": 3.1,
-      "bun": 2.1,
-      "deno": 5.5,
-      "llrt": 2.1,
-      "esrun": 6
-    },
-    "fsappend_small": {
-      "node": 0.8,
-      "bun": 5.1,
-      "deno": 0.5,
-      "llrt": null,
-      "esrun": 0.7
-    },
-    "fsappend_large": {
-      "node": 0.6,
-      "bun": 2.7,
-      "deno": 2.5,
-      "llrt": null,
-      "esrun": 4.9
-    },
-    "fsstat_small": {
-      "node": 6.7,
-      "bun": 0.8,
-      "deno": 3.6,
-      "llrt": 0.5,
-      "esrun": 1.2
-    },
-    "fsstat_many": {
-      "node": 2.1,
-      "bun": 0.6,
-      "deno": 4,
-      "llrt": 0.5,
-      "esrun": 1.8
-    },
-    "fsexists_small": {
-      "node": 0.5,
-      "bun": 0,
-      "deno": 1.5,
-      "llrt": 2,
-      "esrun": 1.5
-    },
-    "fsexists_many": {
-      "node": 1.2,
-      "bun": 0,
-      "deno": 4.2,
-      "llrt": 0.5,
-      "esrun": 0
-    },
-    "glob": {
-      "node": 3.5,
-      "bun": 1.7,
-      "deno": null,
-      "llrt": null,
-      "esrun": 0.2
-    },
-    "spawn": {
-      "node": 0.2,
-      "bun": 0.2,
-      "deno": 0,
-      "llrt": 2.1,
-      "esrun": 0.7
-    },
-    "jsonl_stream": {
-      "node": 0.6,
-      "bun": 2.3,
-      "deno": 0.6,
-      "llrt": null,
-      "esrun": 3.7
-    },
-    "jsonc_large": {
-      "node": 6.8,
-      "bun": 5.3,
-      "deno": 2.5,
-      "llrt": 0.5,
-      "esrun": 0.5
-    },
-    "json5_large": {
-      "node": 0.1,
-      "bun": 0.4,
-      "deno": 0.5,
-      "llrt": 1,
-      "esrun": 2.7
-    },
-    "xml_small": {
-      "node": 0.4,
-      "bun": 16.8,
-      "deno": 1.6,
-      "llrt": 0.4,
-      "esrun": 0.2
-    },
-    "xml_large": {
-      "node": 0.8,
-      "bun": 3.5,
-      "deno": 0.1,
-      "llrt": 0.5,
-      "esrun": 0.7
-    },
-    "yaml_small": {
-      "node": 0.2,
-      "bun": 0.1,
-      "deno": 0.4,
-      "llrt": 0,
-      "esrun": 0.2
-    },
-    "yaml_large": {
-      "node": 5.1,
-      "bun": 6.4,
-      "deno": 2.2,
-      "llrt": 0.3,
-      "esrun": 0.7
-    },
-    "toml_small": {
-      "node": 5.1,
-      "bun": 1.6,
-      "deno": 0,
-      "llrt": 1.1,
-      "esrun": 4.6
-    },
-    "toml_large": {
-      "node": 0.8,
+      "node": 0.7,
       "bun": 3.3,
       "deno": 0.8,
-      "llrt": 2,
-      "esrun": 0.4
+      "llrt": 0.6,
+      "esrun": 2.1
     },
-    "msgpack_small": {
-      "node": 1,
-      "bun": 0.9,
-      "deno": 0.3,
-      "llrt": 0.4,
-      "esrun": 0
-    },
-    "msgpack_large": {
-      "node": 0.5,
-      "bun": 4.8,
-      "deno": 0.3,
-      "llrt": 0.3,
-      "esrun": 0.5
-    },
-    "cbor_small": {
-      "node": 0,
-      "bun": 5.3,
-      "deno": 0,
-      "llrt": null,
-      "esrun": 1
-    },
-    "cbor_large": {
-      "node": 2.5,
-      "bun": 5,
-      "deno": 1.6,
+    "headers": {
+      "node": 0.8,
+      "bun": 0.8,
+      "deno": 0.9,
       "llrt": null,
       "esrun": 0.8
     },
-    "csv_small": {
+    "formdata": {
+      "node": 1.2,
+      "bun": 0.7,
+      "deno": 1,
+      "llrt": 0.2,
+      "esrun": 0.7
+    },
+    "date_intl": {
+      "node": 0.6,
+      "bun": 0.9,
+      "deno": 1.1,
+      "llrt": null,
+      "esrun": 0.1
+    },
+    "streams": {
+      "node": 1.3,
+      "bun": 0,
+      "deno": 2.8,
+      "llrt": 0.9,
+      "esrun": 2.9
+    },
+    "compression": {
       "node": 1.6,
-      "bun": 0.6,
-      "deno": 0,
+      "bun": 7.5,
+      "deno": 6.5,
       "llrt": null,
-      "esrun": 0.9
+      "esrun": 2.8
     },
-    "csv_large": {
-      "node": 0.3,
-      "bun": 2.5,
-      "deno": 0.3,
+    "sha256": {
+      "node": 5.3,
+      "bun": 0.7,
+      "deno": 2.6,
+      "llrt": 0.8,
+      "esrun": 1
+    },
+    "crypto": {
+      "node": 4.2,
+      "bun": 1.9,
+      "deno": 9.4,
+      "llrt": 2.3,
+      "esrun": 1.2
+    },
+    "crypto_asym": {
+      "node": 4.2,
+      "bun": 4.3,
+      "deno": 1.5,
+      "llrt": 2,
+      "esrun": 0.6
+    },
+    "crypto_kdf": {
+      "node": 0.4,
+      "bun": 1.6,
+      "deno": 0.8,
+      "llrt": 0.7,
+      "esrun": 0.3
+    },
+    "hash_hex": {
+      "node": 2,
+      "bun": 0.1,
+      "deno": 0.6,
+      "llrt": 0.7,
+      "esrun": 0.4
+    },
+    "hash_chunks": {
+      "node": 2.1,
+      "bun": 0.8,
+      "deno": 1.2,
+      "llrt": 0.2,
+      "esrun": 0
+    },
+    "hash_fast": {
+      "node": null,
+      "bun": 3.5,
+      "deno": null,
       "llrt": null,
-      "esrun": 0.9
+      "esrun": 0.4
     },
-    "csv_stream": {
+    "fetch": {
       "node": 1,
-      "bun": 1.2,
-      "deno": 4.5,
+      "bun": 1.3,
+      "deno": 6.7,
+      "llrt": 0,
+      "esrun": 2.1
+    },
+    "fetch_upload": {
+      "node": 0.1,
+      "bun": 2.4,
+      "deno": 2.7,
+      "llrt": 1.8,
+      "esrun": 5.2
+    },
+    "http": {
+      "node": 2.6,
+      "bun": 2.6,
+      "deno": 1.4,
       "llrt": null,
+      "esrun": 2.7
+    },
+    "websocket": {
+      "node": 2.5,
+      "bun": 2.3,
+      "deno": 2.4,
+      "llrt": null,
+      "esrun": 2
+    },
+    "udp_echo": {
+      "node": 0.1,
+      "bun": 0.1,
+      "deno": 12.2,
+      "llrt": 3.3,
+      "esrun": 0.3
+    },
+    "udp_send": {
+      "node": 5,
+      "bun": 1.5,
+      "deno": 2.3,
+      "llrt": 1.7,
       "esrun": 1.3
     },
-    "protobuf_small": {
-      "node": 0.5,
-      "bun": 18.7,
-      "deno": 1.1,
-      "llrt": 0.1,
-      "esrun": 0.1
+    "fsread_small": {
+      "node": 9.9,
+      "bun": 4.1,
+      "deno": 7.8,
+      "llrt": 2.5,
+      "esrun": 0
     },
-    "protobuf_large": {
+    "fsread_large": {
+      "node": 14.2,
+      "bun": 0,
+      "deno": 4.5,
+      "llrt": 8.5,
+      "esrun": 3.1
+    },
+    "fswrite_small": {
+      "node": 3.5,
+      "bun": 0,
+      "deno": 2.9,
+      "llrt": 0.3,
+      "esrun": 4.1
+    },
+    "fswrite_large": {
+      "node": 2,
+      "bun": 3,
+      "deno": 2.9,
+      "llrt": 4.9,
+      "esrun": 13.6
+    },
+    "fsappend_small": {
       "node": 1.5,
-      "bun": 1.4,
-      "deno": 0.7,
-      "llrt": 0.6,
-      "esrun": 0.1
-    },
-    "wasm_compile": {
-      "node": 0.8,
-      "bun": 1.3,
-      "deno": 0.3,
-      "llrt": null,
-      "esrun": 2.5
-    },
-    "wasm_call": {
-      "node": 0.1,
-      "bun": 1,
-      "deno": 0.5,
+      "bun": 3.3,
+      "deno": 4.5,
       "llrt": null,
       "esrun": 0.3
     },
-    "wasm_mem": {
-      "node": 0.9,
-      "bun": 0.1,
-      "deno": 0.5,
+    "fsappend_large": {
+      "node": 3,
+      "bun": 1.4,
+      "deno": 1.8,
       "llrt": null,
-      "esrun": 0.1
+      "esrun": 5
+    },
+    "fsstat_small": {
+      "node": 4.1,
+      "bun": 0.4,
+      "deno": 1.9,
+      "llrt": 5.9,
+      "esrun": 1.4
+    },
+    "fsstat_many": {
+      "node": 1.7,
+      "bun": 0.1,
+      "deno": 8.6,
+      "llrt": 3.7,
+      "esrun": 0
+    },
+    "fsexists_small": {
+      "node": 0.9,
+      "bun": 0,
+      "deno": 2.2,
+      "llrt": 0.4,
+      "esrun": 1.7
+    },
+    "fsexists_many": {
+      "node": 1.8,
+      "bun": 1.7,
+      "deno": 1.2,
+      "llrt": 3.3,
+      "esrun": 0.5
+    },
+    "glob": {
+      "node": 1.1,
+      "bun": 1.3,
+      "deno": null,
+      "llrt": null,
+      "esrun": 3.2
+    },
+    "spawn": {
+      "node": 1.6,
+      "bun": 1.6,
+      "deno": 1,
+      "llrt": 2.8,
+      "esrun": 3.4
+    },
+    "jsonl_stream": {
+      "node": 0.5,
+      "bun": 0.7,
+      "deno": 1.7,
+      "llrt": null,
+      "esrun": 2.5
+    },
+    "jsonc_large": {
+      "node": 3.1,
+      "bun": 1.1,
+      "deno": 1.6,
+      "llrt": 1.3,
+      "esrun": 0.6
+    },
+    "json5_large": {
+      "node": 1.8,
+      "bun": 0.8,
+      "deno": 1.1,
+      "llrt": 1.4,
+      "esrun": 0.4
+    },
+    "xml_small": {
+      "node": 0.7,
+      "bun": 1.3,
+      "deno": 2.9,
+      "llrt": 1.5,
+      "esrun": 1.7
+    },
+    "xml_large": {
+      "node": 0.8,
+      "bun": 0.6,
+      "deno": 0,
+      "llrt": 2,
+      "esrun": 5.9
+    },
+    "yaml_small": {
+      "node": 1.8,
+      "bun": 2.8,
+      "deno": 3.4,
+      "llrt": 0.4,
+      "esrun": 2.5
+    },
+    "yaml_large": {
+      "node": 2.2,
+      "bun": 3.3,
+      "deno": 0.8,
+      "llrt": 0.8,
+      "esrun": 0.5
+    },
+    "toml_small": {
+      "node": 4.4,
+      "bun": 1.1,
+      "deno": 1.4,
+      "llrt": 0.9,
+      "esrun": 1.5
+    },
+    "toml_large": {
+      "node": 6.2,
+      "bun": 0.7,
+      "deno": 1.5,
+      "llrt": 0.7,
+      "esrun": 6.4
+    },
+    "msgpack_small": {
+      "node": 4.7,
+      "bun": 3,
+      "deno": 0.3,
+      "llrt": 1.5,
+      "esrun": 1.2
+    },
+    "msgpack_large": {
+      "node": 2.1,
+      "bun": 0,
+      "deno": 3.8,
+      "llrt": 2.3,
+      "esrun": 1.4
+    },
+    "cbor_small": {
+      "node": 1.4,
+      "bun": 4.4,
+      "deno": 1.4,
+      "llrt": null,
+      "esrun": 2
+    },
+    "cbor_large": {
+      "node": 3.9,
+      "bun": 3.4,
+      "deno": 0.4,
+      "llrt": null,
+      "esrun": 1.6
+    },
+    "csv_small": {
+      "node": 1,
+      "bun": 0.9,
+      "deno": 3.8,
+      "llrt": null,
+      "esrun": 5.5
+    },
+    "csv_large": {
+      "node": 2.3,
+      "bun": 0.1,
+      "deno": 1.8,
+      "llrt": null,
+      "esrun": 2.1
+    },
+    "csv_stream": {
+      "node": 3.6,
+      "bun": 1.4,
+      "deno": 0.7,
+      "llrt": null,
+      "esrun": 3
+    },
+    "protobuf_small": {
+      "node": 1,
+      "bun": 8.3,
+      "deno": 1.5,
+      "llrt": 1.6,
+      "esrun": 1.8
+    },
+    "protobuf_large": {
+      "node": 0.3,
+      "bun": 0.7,
+      "deno": 3.7,
+      "llrt": 0.3,
+      "esrun": 2.5
+    },
+    "wasm_compile": {
+      "node": 2.4,
+      "bun": 0.4,
+      "deno": 4.1,
+      "llrt": null,
+      "esrun": 7.7
+    },
+    "wasm_call": {
+      "node": 3.6,
+      "bun": 4.3,
+      "deno": 2.2,
+      "llrt": null,
+      "esrun": 1.5
+    },
+    "wasm_mem": {
+      "node": 1.4,
+      "bun": 0.2,
+      "deno": 0.2,
+      "llrt": null,
+      "esrun": 0.4
     },
     "wasi_start": {
-      "node": 0.3,
-      "bun": 1.4,
-      "deno": 1.6,
-      "llrt": null,
-      "esrun": 1.1
-    },
-    "wasi_syscall": {
-      "node": 0,
-      "bun": 4.2,
+      "node": 3.5,
+      "bun": 2.4,
       "deno": 1.1,
       "llrt": null,
-      "esrun": 0.6
+      "esrun": 2.2
+    },
+    "wasi_syscall": {
+      "node": 1.5,
+      "bun": 2.1,
+      "deno": 0.5,
+      "llrt": null,
+      "esrun": 3.4
     },
     "rss": {
       "node": null,
@@ -4427,389 +4810,6 @@ export default {
       "deno": "ok",
       "llrt": "ok",
       "esrun": "ok"
-    }
-  },
-  "results_test_runner": {
-    "boot": {
-      "bun": 5.2,
-      "deno": 54.2,
-      "vitest": 332.2,
-      "esrun": 19
-    },
-    "one_file": {
-      "bun": 5.5,
-      "deno": 51,
-      "vitest": 332.1,
-      "esrun": 24.6
-    },
-    "one_file_large": {
-      "bun": 8.5,
-      "deno": 87.6,
-      "vitest": 407.9,
-      "esrun": 103.2
-    },
-    "many_files": {
-      "bun": 14.2,
-      "deno": 1536.8,
-      "vitest": 928,
-      "esrun": 173.3
-    },
-    "many_files_serial": {
-      "bun": 14.2,
-      "deno": 1542.9,
-      "vitest": 4096.8,
-      "esrun": 852.4
-    },
-    "ts_graph": {
-      "bun": 28.1,
-      "deno": 2190.4,
-      "vitest": 1346.8,
-      "esrun": 415.7
-    },
-    "async_tests": {
-      "bun": 9.3,
-      "deno": 87.5,
-      "vitest": 408.3,
-      "esrun": 103.6
-    }
-  },
-  "test_runner_method": {
-    "commands": {
-      "bun": "bun test",
-      "deno": "deno test",
-      "vitest": "vitest run",
-      "esrun": "esdev test"
-    },
-    "apis": {
-      "bun": "import { test, expect } from \"bun:test\";",
-      "deno": "import { assertEquals } from \"jsr:@std/assert@1\";",
-      "vitest": "import { test, expect } from \"vitest\";",
-      "esrun": "import { test, expect } from \"runtime:test\";"
-    },
-    "versions": {
-      "bun": "1.4.5",
-      "deno": "deno 2.9.7 (stable, release, x86_64-unknown-linux-gnu)",
-      "vitest": "vitest/5.1.2 linux-x64 node-v26.15.0",
-      "esrun": "esdev 0.32.0"
-    },
-    "scenarios": {
-      "boot": {
-        "label": "1 file · 1 test",
-        "files": 1,
-        "tests": 1,
-        "serial": false
-      },
-      "one_file": {
-        "label": "1 file · 25 tests",
-        "files": 1,
-        "tests": 25,
-        "serial": false
-      },
-      "one_file_large": {
-        "label": "1 file · 1000 tests",
-        "files": 1,
-        "tests": 1000,
-        "serial": false
-      },
-      "many_files": {
-        "label": "40 files · 1000 tests",
-        "files": 40,
-        "tests": 1000,
-        "serial": false
-      },
-      "many_files_serial": {
-        "label": "40 files · one at a time",
-        "files": 40,
-        "tests": 1000,
-        "serial": true
-      },
-      "ts_graph": {
-        "label": "40 .ts files · 200-module graph",
-        "files": 40,
-        "tests": 1000,
-        "serial": false
-      },
-      "async_tests": {
-        "label": "1 file · 1000 async tests",
-        "files": 1,
-        "tests": 1000,
-        "serial": false
-      }
-    },
-    "serial_flags": {
-      "bun": "",
-      "deno": "",
-      "vitest": "--no-file-parallelism",
-      "esrun": "--jobs=1"
-    },
-    "host": {
-      "cpu": "Intel(R) Core(TM) i7-8700K CPU @ 3.70GHz",
-      "cores": 12,
-      "kernel": "linux 6.12.121+deb13-amd64",
-      "fixtures_on_rotational_disk": false
-    },
-    "reps": 15,
-    "aggregate": "median",
-    "spread": "test_runner_spread holds each cell's quartiles",
-    "noise_limit": 0.1,
-    "warm": "one discarded run per cell; Deno's dependency cached before timing",
-    "parallelism": {
-      "bun": "one process, files one after another (--parallel is opt-in)",
-      "deno": "files one at a time (--parallel is opt-in)",
-      "vitest": "files in parallel in a worker pool",
-      "esrun": "files in parallel, one process each, up to min(cores, 8)"
-    },
-    "isolation": {
-      "bun": "none by default: files share one global and module registry (--isolate is opt-in)",
-      "deno": null,
-      "vitest": "each file isolated (isolate: true by default), forks pool",
-      "esrun": "each file in its own process"
-    },
-    "output": "discarded (stdout and stderr are captured only to count tests)",
-    "memory": "MB, median of 5 untimed passes, each in a cgroup of its own: results_test_runner_rss is the cgroup's memory.peak (the whole process tree, workers and per-file processes included, shared pages once; page cache an earlier run brought in is not counted), results_test_runner_rss_largest the largest single process (getrusage ru_maxrss)"
-  },
-  "results_test_runner_rss": {
-    "boot": {
-      "bun": 3,
-      "deno": 92,
-      "vitest": 100,
-      "esrun": 14
-    },
-    "one_file": {
-      "bun": 3,
-      "deno": 92,
-      "vitest": 103,
-      "esrun": 18
-    },
-    "one_file_large": {
-      "bun": 5,
-      "deno": 100,
-      "vitest": 133,
-      "esrun": 56
-    },
-    "many_files": {
-      "bun": 6,
-      "deno": 96,
-      "vitest": 345,
-      "esrun": 105
-    },
-    "many_files_serial": {
-      "bun": 6,
-      "deno": 96,
-      "vitest": 111,
-      "esrun": 20
-    },
-    "ts_graph": {
-      "bun": 17,
-      "deno": 100,
-      "vitest": 426,
-      "esrun": 128
-    },
-    "async_tests": {
-      "bun": 6,
-      "deno": 100,
-      "vitest": 132,
-      "esrun": 56
-    }
-  },
-  "results_test_runner_rss_largest": {
-    "boot": {
-      "bun": 25,
-      "deno": 113,
-      "vitest": 122,
-      "esrun": 38
-    },
-    "one_file": {
-      "bun": 26,
-      "deno": 114,
-      "vitest": 123,
-      "esrun": 46
-    },
-    "one_file_large": {
-      "bun": 31,
-      "deno": 126,
-      "vitest": 128,
-      "esrun": 87
-    },
-    "many_files": {
-      "bun": 32,
-      "deno": 118,
-      "vitest": 129,
-      "esrun": 47
-    },
-    "many_files_serial": {
-      "bun": 32,
-      "deno": 118,
-      "vitest": 129,
-      "esrun": 47
-    },
-    "ts_graph": {
-      "bun": 43,
-      "deno": 123,
-      "vitest": 135,
-      "esrun": 52
-    },
-    "async_tests": {
-      "bun": 33,
-      "deno": 126,
-      "vitest": 127,
-      "esrun": 86
-    }
-  },
-  "test_runner_spread": {
-    "boot": {
-      "bun": {
-        "p25": 5.1,
-        "p75": 5.4,
-        "n": 15
-      },
-      "deno": {
-        "p25": 51.1,
-        "p75": 55.9,
-        "n": 15
-      },
-      "vitest": {
-        "p25": 327,
-        "p75": 336.3,
-        "n": 15
-      },
-      "esrun": {
-        "p25": 18.9,
-        "p75": 19.4,
-        "n": 15
-      }
-    },
-    "one_file": {
-      "bun": {
-        "p25": 5.4,
-        "p75": 5.6,
-        "n": 15
-      },
-      "deno": {
-        "p25": 50.4,
-        "p75": 51.8,
-        "n": 15
-      },
-      "vitest": {
-        "p25": 326.4,
-        "p75": 336.1,
-        "n": 15
-      },
-      "esrun": {
-        "p25": 24.5,
-        "p75": 24.7,
-        "n": 15
-      }
-    },
-    "one_file_large": {
-      "bun": {
-        "p25": 8.4,
-        "p75": 8.7,
-        "n": 15
-      },
-      "deno": {
-        "p25": 87.2,
-        "p75": 95.9,
-        "n": 15
-      },
-      "vitest": {
-        "p25": 401.9,
-        "p75": 413.9,
-        "n": 15
-      },
-      "esrun": {
-        "p25": 102.2,
-        "p75": 105,
-        "n": 15
-      }
-    },
-    "many_files": {
-      "bun": {
-        "p25": 14,
-        "p75": 14.7,
-        "n": 15
-      },
-      "deno": {
-        "p25": 1529.6,
-        "p75": 1565.4,
-        "n": 15
-      },
-      "vitest": {
-        "p25": 916.2,
-        "p75": 939.5,
-        "n": 15
-      },
-      "esrun": {
-        "p25": 168.8,
-        "p75": 176.5,
-        "n": 15
-      }
-    },
-    "many_files_serial": {
-      "bun": {
-        "p25": 13.9,
-        "p75": 14.3,
-        "n": 15
-      },
-      "deno": {
-        "p25": 1529.1,
-        "p75": 1547.4,
-        "n": 15
-      },
-      "vitest": {
-        "p25": 4076,
-        "p75": 4113.4,
-        "n": 15
-      },
-      "esrun": {
-        "p25": 845.4,
-        "p75": 855.4,
-        "n": 15
-      }
-    },
-    "ts_graph": {
-      "bun": {
-        "p25": 27.4,
-        "p75": 28.6,
-        "n": 15
-      },
-      "deno": {
-        "p25": 2171.5,
-        "p75": 2201.3,
-        "n": 15
-      },
-      "vitest": {
-        "p25": 1341.5,
-        "p75": 1364.6,
-        "n": 15
-      },
-      "esrun": {
-        "p25": 412.2,
-        "p75": 419.8,
-        "n": 15
-      }
-    },
-    "async_tests": {
-      "bun": {
-        "p25": 9.1,
-        "p75": 9.5,
-        "n": 15
-      },
-      "deno": {
-        "p25": 86.2,
-        "p75": 88.4,
-        "n": 15
-      },
-      "vitest": {
-        "p25": 406.2,
-        "p75": 412.4,
-        "n": 15
-      },
-      "esrun": {
-        "p25": 102.3,
-        "p75": 106.8,
-        "n": 15
-      }
     }
   }
 }

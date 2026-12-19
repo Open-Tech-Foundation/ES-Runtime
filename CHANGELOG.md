@@ -66,6 +66,12 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Changed
 
+- **Site benchmark data re-measured with Node 26.15.0, Bun 1.5.0 and Deno
+  2.9.9.** A full `bench/publish.sh` run across all 16 sections (esrun 0.51.0,
+  esdev 0.32.0, PostgreSQL 18.6, MySQL 8.4) regenerates
+  `website/src/benchmarks.js` and the README table. Bun's 1.5 release cuts
+  `structuredClone` from 222 ms to 20.6 ms, halves `date_intl`, and speeds up
+  YAML/TOML parsing, `urlpattern` and FormData.
 - **`runtime:pdf` on otf-pdf 0.5.** Same API; the library moves to Fonts 0.7,
   2D-Engine 0.4 and otf-pixels 0.8, so the binary carries one copy of each.
 - **`runtime:images` on otf-pixels 0.8.** Blur is a separable Gaussian, about
