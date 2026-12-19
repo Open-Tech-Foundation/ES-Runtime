@@ -1,12 +1,13 @@
 // Tab switcher for the homepage Benchmarks section: request throughput
-// (Hono vs Elysia vs h3 per runtime), dev-server startup (vite vs oj vs esdev vs
-// bun), production build time (same four tools plus esbuild), database
-// queries/sec (Postgres and MySQL, one card per row), and test-runner wall time
-// (bun test vs deno test vs vitest vs esdev test). Every panel
-// reads the generated benchmark data; the tab state is the only thing this
-// component owns.
+// (Hono vs Elysia vs h3 per runtime), complete-stack JSON API throughput and
+// latency, dev-server startup (vite vs oj vs esdev vs bun), production build
+// time (same four tools plus esbuild), database queries/sec (Postgres and
+// MySQL, one card per row), and test-runner wall time (bun test vs deno test
+// vs vitest vs esdev test). Every panel reads the generated benchmark data;
+// the tab state is the only thing this component owns.
 import bench from "../src/benchmarks.js";
 import BuildChart from "./BuildChart.jsx";
+import CompleteStackChart from "./CompleteStackChart.jsx";
 import DevServerChart from "./DevServerChart.jsx";
 import DbQpsChart from "./DbQpsChart.jsx";
 import RpsChart from "./RpsChart.jsx";
@@ -35,6 +36,9 @@ export default function FrameworkTabs() {
         <div role="group" aria-label="Benchmark views" className="flex max-w-full items-center gap-1 overflow-x-auto rounded-full bg-zinc-100 p-1 dark:bg-zinc-800/80">
           <button type="button" aria-pressed={tab === "req"} onclick={() => (tab = "req")} className={tabClass(tab === "req")}>
             Request throughput
+          </button>
+          <button type="button" aria-pressed={tab === "app"} onclick={() => (tab = "app")} className={tabClass(tab === "app")}>
+            Complete stack
           </button>
           <button type="button" aria-pressed={tab === "dev"} onclick={() => (tab = "dev")} className={tabClass(tab === "dev")}>
             Dev server
@@ -74,6 +78,30 @@ export default function FrameworkTabs() {
             delta is route handling, not the adapter.{" "}
             <a
               href="/docs/benchmarks"
+              className="font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300"
+            >
+              How it is measured →
+            </a>
+          </p>
+        </div>
+      ) : tab === "app" ? (
+        <div>
+          <div className="mx-auto max-w-4xl rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+            <CompleteStackChart large />
+          </div>
+          <p className="mx-auto mt-8 max-w-3xl text-center text-sm text-zinc-500 dark:text-zinc-400">
+            The same Hono JSON API — Zod validation,{" "}
+            <code className="font-mono">jose</code> HS256 JWTs, transactional
+            writes with audit and PostgreSQL — on all four runtimes, with{" "}
+            <code className="font-mono">postgres.js</code> on Node, Bun and Deno
+            and esrun's <code className="font-mono">runtime:db</code> driver. A
+            deterministic Rust HTTP driver runs reads, writes, auth,
+            validation/error paths and health across a concurrency sweep; every
+            response and the final database state are verified on a fresh
+            seeded copy each repetition. Throughput and latency are the
+            best-throughput repetition.{" "}
+            <a
+              href="/docs/benchmarks#complete-stack-json-api"
               className="font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300"
             >
               How it is measured →
