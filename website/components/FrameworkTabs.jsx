@@ -98,8 +98,8 @@ export default function FrameworkTabs() {
             deterministic Rust HTTP driver runs reads, writes, auth,
             validation/error paths and health across a concurrency sweep; every
             response and the final database state are verified on a fresh
-            seeded copy each repetition. Throughput and latency are the
-            best-throughput repetition.{" "}
+            seeded copy each repetition. Throughput, latency and peak RSS are
+            the best-throughput repetition.{" "}
             <a
               href="/docs/benchmarks#complete-stack-json-api"
               className="font-medium text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300"

@@ -27,10 +27,11 @@ namespace) is unstable and may change between minor releases until the API freez
   randomized repetitions; the published `results_app` includes the winning
   repeat's latency percentiles, per-scenario latency, server CPU/RSS, driver
   CPU, PostgreSQL CPU/`pg_stat_database` rates and spread/CoV, with method
-  metadata in `app_method`. Charted on the landing page Benchmarks deck and
-  the full benchmarks page, and validated by `validate-bench-data.mjs`;
-  reproduce with `SECTIONS=app bench/gen-bench-data.sh` (needs `PG_URL`). `zod`
-  and `jose` were added to the bench dependencies.
+  metadata in `app_method`. Charted on the landing page Benchmarks deck
+  (throughput, p95 latency and peak RSS) and the full benchmarks page, and
+  validated by `validate-bench-data.mjs`; reproduce with `SECTIONS=app
+  bench/gen-bench-data.sh` (needs `PG_URL`). `zod` and `jose` were added to
+  the bench dependencies.
 
 - **h3 in the HTTP benchmark, charted beside Hono and Elysia.** A third
   framework fixture (`bench/scripts/h3.js`) serves the same JSON hello-world

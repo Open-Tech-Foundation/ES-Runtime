@@ -1,6 +1,6 @@
 // Complete-stack JSON API chart for the homepage Benchmarks section: one
 // shared Hono + Zod + jose + Postgres app across runtimes, driven by the Rust
-// load generator. Throughput and p95 latency are from each runtime's
+// load generator. Throughput, p95 latency and peak RSS are from each runtime's
 // best-throughput concurrency in the sweep.
 //
 // NOTE: same compiler constraint as RpsChart — non-render computations use
@@ -83,12 +83,15 @@ export default function CompleteStackChart({ large = false }) {
 
   const rpsVal = {};
   const p95Val = {};
+  const rssVal = {};
   for (const rt of runtimes) {
     rpsVal[rt] = data[rt].rps;
     p95Val[rt] = data[rt].latency_ms?.p95 ?? null;
+    rssVal[rt] = data[rt].peak_rss_mb ?? null;
   }
   const rpsWin = getWinner(rpsVal, runtimes, true);
   const p95Win = getWinner(p95Val, runtimes, false);
+  const rssWin = getWinner(rssVal, runtimes, false);
 
   const titleCls = large
     ? "text-sm font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400"
@@ -116,8 +119,9 @@ export default function CompleteStackChart({ large = false }) {
 
       <div className={"mb-2 grid grid-cols-12 gap-2 " + headCls}>
         <div className="col-span-3">Runtime</div>
-        <div className="col-span-5 text-left">Throughput, req/s (higher ↑)</div>
-        <div className="col-span-4 text-left">p95 latency (lower ↓)</div>
+        <div className="col-span-3 text-left">Throughput, req/s ↑</div>
+        <div className="col-span-3 text-left">p95 latency ↓</div>
+        <div className="col-span-3 text-left">Peak RSS ↓</div>
       </div>
 
       <div className={large ? "space-y-3" : "space-y-2"}>
@@ -151,12 +155,12 @@ export default function CompleteStackChart({ large = false }) {
                 <div className="min-w-0">
                   <div className={nameCls}>{LABELS[rt] || rt}</div>
                   <div className="text-[10px] font-normal tabular-nums text-zinc-400 dark:text-zinc-500">
-                    C={row.concurrency} · {fmtMb(row.peak_rss_mb)}
+                    C={row.concurrency}
                   </div>
                 </div>
               </div>
 
-              <div className="col-span-5 flex items-center gap-1.5 pr-1">
+              <div className="col-span-3 flex items-center gap-1.5 pr-1">
                 <div className={barCls}>
                   <div
                     className={"h-full rounded-full " + brand.bar}
@@ -174,7 +178,7 @@ export default function CompleteStackChart({ large = false }) {
                 </span>
               </div>
 
-              <div className="col-span-4 flex items-center gap-1.5">
+              <div className="col-span-3 flex items-center gap-1.5 pr-1">
                 <div className={barCls}>
                   <div
                     className={"h-full rounded-full opacity-80 " + brand.bar}
@@ -189,6 +193,24 @@ export default function CompleteStackChart({ large = false }) {
                   }
                 >
                   {fmtMs(p95Val[rt])}
+                </span>
+              </div>
+
+              <div className="col-span-3 flex items-center gap-1.5">
+                <div className={barCls}>
+                  <div
+                    className={"h-full rounded-full opacity-80 " + brand.bar}
+                    style={{ width: getPct(rssVal, runtimes, rt) + "%" }}
+                  />
+                </div>
+                <span
+                  className={
+                    (large ? "w-14 " : "w-12 ") +
+                    valCls +
+                    (rt === rssWin ? brand.text : brand.dimText)
+                  }
+                >
+                  {fmtMb(rssVal[rt])}
                 </span>
               </div>
             </div>
