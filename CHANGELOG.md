@@ -91,6 +91,12 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Changed
 
+- **CI skips site-only pull requests.** `ci.yml` now has an always-running
+  `what changed` job and gates the Rust jobs behind it: when every changed path
+  is under `website/` (or is the root `CHANGELOG.md` entry), formatting, clippy,
+  tests and Miri are skipped while still reporting success. `js.yml` no longer
+  treats `website/` as a JavaScript-package change. Pushes to main still run
+  everything.
 - **Site benchmark data re-measured with Node 26.15.0, Bun 1.5.0 and Deno
   2.9.9.** A full `bench/publish.sh` run across all 16 sections (esrun 0.51.0,
   esdev 0.32.0, PostgreSQL 18.6, MySQL 8.4) regenerates

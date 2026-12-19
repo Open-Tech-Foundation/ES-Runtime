@@ -50,7 +50,9 @@ jobs:
           fi
           base="${{ github.event.pull_request.base.sha }}"
           changed="$(git diff --name-only "$base"...HEAD)"
-          if printf '%s\n' "$changed" | grep -qE '^(packages/|crates/runtime/js/|crates/runtime/src/runtime_modules/|website/|bench/|biome\.json|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tasks\.toml|scripts/template-matrix\.sh|\.github/workflows/js\.yml)'; then
+          # website/ is deliberately absent: the documentation site has its own
+          # toolchain and is not covered by biome or the driver jobs.
+          if printf '%s\n' "$changed" | grep -qE '^(packages/|crates/runtime/js/|crates/runtime/src/runtime_modules/|bench/|biome\.json|package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|tasks\.toml|scripts/template-matrix\.sh|\.github/workflows/js\.yml)'; then
             echo "js=true" >> "$GITHUB_OUTPUT"
           else
             echo "js=false" >> "$GITHUB_OUTPUT"

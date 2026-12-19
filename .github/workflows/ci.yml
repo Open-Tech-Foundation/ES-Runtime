@@ -1,5 +1,6 @@
 # The core gates for ES-Runtime (SPEC.md §5): formatting, clippy, the test
-# matrix, and Miri over the unsafe FFI seam. These run on every pull request.
+# matrix, and Miri over the unsafe FFI seam. These run on every pull request
+# that changes something outside the documentation site.
 #
 # Every step is `tsr <task>`. The commands live in tasks.toml, so what CI runs
 # and what you run cannot drift — and `tsr <task> --dry-run` tells you exactly
@@ -32,8 +33,40 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  # Always runs, so every check below reports a result. Filtering on the
+  # *trigger* instead would leave these checks "expected — waiting for status"
+  # on a site-only PR, and a required check that never arrives blocks the merge
+  # forever. A skipped job reports success; a workflow that never ran does not.
+  changes:
+    name: what changed
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      # Plain git rather than a third-party action: this repo gates its own
+      # supply chain (cargo-deny, cargo-audit), so CI should not quietly grow a
+      # dependency it does not audit.
+      - id: filter
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"   # a push to main always runs everything
+            exit 0
+          fi
+          base="${{ github.event.pull_request.base.sha }}"
+          changed="$(git diff --name-only "$base"...HEAD)"
+          if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -qvE '^(website/|CHANGELOG\.md$)'; then
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
+
   fmt:
     name: rustfmt
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -45,6 +78,8 @@ jobs:
 
   clippy:
     name: clippy -D warnings
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -70,6 +105,8 @@ jobs:
   # Linux meant that leg never had a cache and rebuilt everything every run.
   test:
     name: test ${{ matrix.suite }} (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -111,6 +148,8 @@ jobs:
 
   miri:
     name: miri
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
