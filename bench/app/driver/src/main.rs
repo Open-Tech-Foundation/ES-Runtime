@@ -26,7 +26,6 @@ const ITEMS: i64 = 40_000;
 const STABLE_ID: i64 = 201;
 const SLOT_BASE: i64 = 401;
 const SLOT_STRIDE: i64 = 200;
-const MAX_OPEN: usize = 8;
 
 const WEIGHTED: &[(&str, u32)] = &[
     ("list", 12),
@@ -52,31 +51,6 @@ const WEIGHTED: &[(&str, u32)] = &[
     ("create_missing_title", 3),
     ("patch_empty", 2),
     ("malformed_json", 3),
-];
-
-// Read-only paths for the discarded warmup; no writes, same routes and
-// validation/crypto paths the measured mix exercises.
-const WARMUP_CYCLE: &[&str] = &[
-    "list",
-    "search",
-    "detail_stable",
-    "me",
-    "health",
-    "login_valid",
-    "login_wrong_password",
-    "me_missing_token",
-    "bad_query",
-    "missing_item",
-    "list",
-    "search",
-    "detail_stable",
-    "me",
-    "health",
-    "login_valid",
-    "me_invalid_token",
-    "bad_param",
-    "patch_empty",
-    "health",
 ];
 
 struct Config {
@@ -185,15 +159,212 @@ impl Rng {
     }
 }
 
-fn choose(rng: &mut Rng) -> &'static str {
-    let mut pick = (rng.next() % 100) as u32;
-    for (name, weight) in WEIGHTED {
-        if pick < *weight {
-            return name;
-        }
-        pick -= *weight;
+// Exact weight quotas are split across workers before execution: a worker
+// only runs open-item operations after its own creates, and delete never
+// outruns create. Every repetition therefore executes the published mix at
+// any concurrency, with no fallback remapping. The per-worker order is
+// seeded and deterministic; only the request counts per worker change with
+// concurrency.
+fn scenario_index(name: &str) -> usize {
+    WEIGHTED
+        .iter()
+        .position(|(scenario, _)| *scenario == name)
+        .expect("scenario in WEIGHTED")
+}
+
+fn quota_counts(requests: u64) -> Vec<usize> {
+    let total = requests as usize;
+    let mut counts: Vec<usize> = WEIGHTED
+        .iter()
+        .map(|(_, weight)| (requests as u128 * *weight as u128 / 100) as usize)
+        .collect();
+    let mut order: Vec<usize> = (0..WEIGHTED.len()).collect();
+    order.sort_by(|&a, &b| {
+        let ra = (requests as u128 * WEIGHTED[a].1 as u128) % 100;
+        let rb = (requests as u128 * WEIGHTED[b].1 as u128) % 100;
+        rb.cmp(&ra).then(a.cmp(&b))
+    });
+    let assigned: usize = counts.iter().sum();
+    for &idx in order.iter().take(total - assigned) {
+        counts[idx] += 1;
     }
-    "health"
+    counts
+}
+
+fn build_worker_sequence(
+    counts: &[usize],
+    create_idx: usize,
+    delete_idx: usize,
+    update_open_idx: usize,
+    detail_open_idx: usize,
+    seed: u64,
+) -> Result<Vec<&'static str>, String> {
+    let total: usize = counts.iter().sum();
+    let mut remaining = counts.to_vec();
+    let mut seq = Vec::with_capacity(total);
+    let mut rng = Rng::new(seed);
+    let mut open: usize = 0;
+
+    for _ in 0..total {
+        let mut candidates: Vec<(usize, usize)> = Vec::new();
+        let mut cumulative = 0usize;
+        for i in 0..remaining.len() {
+            if remaining[i] == 0 {
+                continue;
+            }
+            let mut next_open = open;
+            if i == create_idx {
+                next_open += 1;
+            } else if i == delete_idx {
+                if open == 0 {
+                    continue;
+                }
+                next_open -= 1;
+            } else if i == update_open_idx || i == detail_open_idx {
+                if open == 0 {
+                    continue;
+                }
+            }
+            let after_creates = remaining[create_idx] - usize::from(i == create_idx);
+            let after_deletes = remaining[delete_idx] - usize::from(i == delete_idx);
+            let after_nondelete_open = remaining[update_open_idx] + remaining[detail_open_idx]
+                - usize::from(i == update_open_idx || i == detail_open_idx);
+            if next_open + after_creates < after_deletes {
+                continue;
+            }
+            if after_nondelete_open > 0 && next_open + after_creates == 0 {
+                continue;
+            }
+            cumulative += remaining[i];
+            candidates.push((i, cumulative));
+        }
+        if candidates.is_empty() {
+            return Err(format!(
+                "no feasible next scenario for {} remaining requests",
+                remaining.iter().sum::<usize>()
+            ));
+        }
+        let draw = rng.below(cumulative);
+        let chosen = candidates
+            .iter()
+            .find(|(_, upto)| draw < *upto)
+            .map(|(i, _)| *i)
+            .expect("candidate");
+        remaining[chosen] -= 1;
+        if chosen == create_idx {
+            open += 1;
+        } else if chosen == delete_idx {
+            open -= 1;
+        }
+        seq.push(WEIGHTED[chosen].0);
+    }
+    Ok(seq)
+}
+
+fn build_schedule(
+    requests: u64,
+    concurrency: usize,
+    seed: u64,
+) -> Result<Vec<Vec<&'static str>>, String> {
+    if concurrency == 0 {
+        return Err("concurrency must be > 0".into());
+    }
+    let total = requests as usize;
+    let quotas = quota_counts(requests);
+    let n = WEIGHTED.len();
+    let create_idx = scenario_index("create");
+    let delete_idx = scenario_index("delete_open");
+    let update_open_idx = scenario_index("update_open");
+    let detail_open_idx = scenario_index("detail_open");
+
+    let mut per = vec![vec![0usize; n]; concurrency];
+    let mut loads = vec![0usize; concurrency];
+    for s in 0..n {
+        let base = quotas[s] / concurrency;
+        if base > 0 {
+            for w in 0..concurrency {
+                per[w][s] = base;
+                loads[w] += base;
+            }
+        }
+    }
+
+    // Extra slots go to the least-loaded eligible worker, breaking ties with
+    // the seed. Creates are distributed first so stateful scenarios only land
+    // on workers that will own a created item; deletes never exceed creates.
+    let extra_order: Vec<usize> = std::iter::once(create_idx)
+        .chain((0..n).filter(|&i| i != create_idx))
+        .collect();
+    let mut rng = Rng::new(seed ^ 0x5ca1ab1e5eed1234);
+    for s in extra_order {
+        let mut extras = quotas[s] % concurrency;
+        while extras > 0 {
+            let mut candidates = Vec::new();
+            let mut min_load = usize::MAX;
+            for w in 0..concurrency {
+                if s == delete_idx {
+                    if per[w][create_idx] <= per[w][delete_idx] {
+                        continue;
+                    }
+                } else if s == update_open_idx || s == detail_open_idx {
+                    if per[w][create_idx] == 0 {
+                        continue;
+                    }
+                }
+                if loads[w] < min_load {
+                    min_load = loads[w];
+                    candidates.clear();
+                    candidates.push(w);
+                } else if loads[w] == min_load {
+                    candidates.push(w);
+                }
+            }
+            if candidates.is_empty() {
+                return Err(format!(
+                    "cannot distribute {} for {} requests across {} workers",
+                    WEIGHTED[s].0, requests, concurrency
+                ));
+            }
+            let pick = candidates[rng.below(candidates.len())];
+            per[pick][s] += 1;
+            loads[pick] += 1;
+            extras -= 1;
+        }
+    }
+
+    let mut plans = Vec::with_capacity(concurrency);
+    let mut scheduled = 0usize;
+    for w in 0..concurrency {
+        let create_count = per[w][create_idx];
+        let delete_count = per[w][delete_idx];
+        let open_ops = per[w][update_open_idx] + per[w][detail_open_idx] + delete_count;
+        if create_count < delete_count {
+            return Err(format!(
+                "worker {w} has {delete_count} deletes but only {create_count} creates"
+            ));
+        }
+        if open_ops > 0 && create_count == 0 {
+            return Err(format!(
+                "worker {w} has stateful open operations but no creates"
+            ));
+        }
+        let plan = build_worker_sequence(
+            &per[w],
+            create_idx,
+            delete_idx,
+            update_open_idx,
+            detail_open_idx,
+            seed.wrapping_add((w as u64 + 1).wrapping_mul(0x9e3779b97f4a7c15)),
+        )?;
+        scheduled += plan.len();
+        plans.push(plan);
+    }
+    if scheduled != total {
+        return Err(format!(
+            "scheduled {scheduled} requests, expected {total}"
+        ));
+    }
+    Ok(plans)
 }
 
 type Sender = http1::SendRequest<Full<Bytes>>;
@@ -699,20 +870,20 @@ impl Worker {
 
     async fn run(
         &mut self,
-        count: u64,
+        schedule: &[&'static str],
         sender: &mut Sender,
         cfg: &Config,
         token: &str,
     ) -> Result<(), String> {
-        for _ in 0..count {
+        for raw in schedule {
             self.seq += 1;
-            let mut name = choose(&mut self.rng);
-            if matches!(name, "update_open" | "delete_open") && self.open.is_empty() {
-                name = "update_slot";
-            } else if name == "detail_open" && self.open.is_empty() {
-                name = "detail_stable";
-            } else if name == "create" && self.open.len() >= MAX_OPEN {
-                name = "update_slot";
+            let name = *raw;
+            if matches!(name, "update_open" | "delete_open" | "detail_open")
+                && self.open.is_empty()
+            {
+                return Err(format!(
+                    "stateful scenario {name} scheduled with an empty open queue"
+                ));
             }
             let started = Instant::now();
             self.execute(name, sender, cfg, token).await?;
@@ -975,22 +1146,6 @@ fn pid_cpu_ticks(pid: u32) -> Option<u64> {
     parse_cpu_ticks(&stat)
 }
 
-async fn warmup_worker(
-    cfg: Arc<Config>,
-    token: String,
-    worker: usize,
-    count: u64,
-) -> Result<(), String> {
-    let (mut sender, _conn) = connect(cfg.port).await.map_err(|e| format!("warmup w{worker}: {e}"))?;
-    for i in 0..count {
-        let name = WARMUP_CYCLE[((worker as u64 + i) as usize) % WARMUP_CYCLE.len()];
-        run_plain_scenario(name, &mut sender, &cfg, &token)
-            .await
-            .map_err(|e| format!("warmup w{worker} {name}: {e}"))?;
-    }
-    Ok(())
-}
-
 async fn parity_probe(cfg: &Config) -> Result<(String, String), String> {
     let mut sender = connect(cfg.port).await.map_err(|e| format!("probe connect: {e}"))?.0;
     let mut hash = 0xcbf29ce484222325u64;
@@ -1092,21 +1247,31 @@ async fn run() -> Result<(), String> {
     let concurrency = cfg.concurrency;
     let (token, parity) = parity_probe(&cfg).await?;
 
-    // Discarded warmup: read-only requests on fresh connections.
-    let warmup_base = cfg.warmup / concurrency as u64;
-    let warmup_rem = cfg.warmup % concurrency as u64;
-    let mut warmup_set: JoinSet<Result<(), String>> = JoinSet::new();
-    for w in 0..concurrency {
-        let count = warmup_base + if (w as u64) < warmup_rem { 1 } else { 0 };
-        if count == 0 {
-            continue;
+    // Discarded warmup: the weighted mix including writes on fresh
+    // connections, so write routes, transactions and prepared statements are
+    // warm. run.sh clears its database effects before the measured window.
+    if cfg.warmup > 0 {
+        let warmup_plans =
+            build_schedule(cfg.warmup, concurrency, cfg.seed ^ 0x9e3779b97f4a7c15)?;
+        let mut warmup_set: JoinSet<Result<(), String>> = JoinSet::new();
+        for (w, plan) in warmup_plans.into_iter().enumerate() {
+            let cfg = Arc::clone(&cfg);
+            let token = token.clone();
+            warmup_set.spawn(async move {
+                let (mut sender, _conn) = connect(cfg.port)
+                    .await
+                    .map_err(|e| format!("warmup w{w}: {e}"))?;
+                let mut worker = Worker::new(w, &cfg);
+                worker
+                    .run(&plan, &mut sender, &cfg, &token)
+                    .await
+                    .map_err(|e| format!("warmup w{w}: {e}"))?;
+                Ok(())
+            });
         }
-        let cfg = Arc::clone(&cfg);
-        let token = token.clone();
-        warmup_set.spawn(async move { warmup_worker(cfg, token, w, count).await });
-    }
-    while let Some(res) = warmup_set.join_next().await {
-        res.map_err(|e| format!("warmup task: {e}"))??;
+        while let Some(res) = warmup_set.join_next().await {
+            res.map_err(|e| format!("warmup task: {e}"))??;
+        }
     }
     if cfg.mode == "warmup" {
         return Ok(());
@@ -1117,11 +1282,9 @@ async fn run() -> Result<(), String> {
     let (ready_tx, mut ready_rx) = mpsc::channel::<Result<(), String>>(concurrency);
     let (go_tx, _) = watch::channel(false);
     let mut set: JoinSet<Result<WorkerResult, String>> = JoinSet::new();
-    let base = cfg.requests / concurrency as u64;
-    let rem = cfg.requests % concurrency as u64;
+    let plans = build_schedule(cfg.requests, concurrency, cfg.seed)?;
 
-    for w in 0..concurrency {
-        let count = base + if (w as u64) < rem { 1 } else { 0 };
+    for (w, plan) in plans.into_iter().enumerate() {
         let cfg = Arc::clone(&cfg);
         let token = token.clone();
         let ready_tx = ready_tx.clone();
@@ -1145,7 +1308,7 @@ async fn run() -> Result<(), String> {
             }
             let mut worker = Worker::new(w, &cfg);
             worker
-                .run(count, &mut sender, &cfg, &token)
+                .run(&plan, &mut sender, &cfg, &token)
                 .await
                 .map_err(|e| format!("w{w}: {e}"))?;
             Ok(WorkerResult {
@@ -1310,6 +1473,97 @@ async fn run() -> Result<(), String> {
     let line = serde_json::to_string(&out).map_err(|e| format!("serialize result: {e}"))?;
     println!("{line}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan_counts(plans: &[Vec<&'static str>]) -> BTreeMap<&'static str, usize> {
+        let mut counts = BTreeMap::new();
+        for plan in plans {
+            for name in plan {
+                *counts.entry(*name).or_insert(0usize) += 1;
+            }
+        }
+        counts
+    }
+
+    #[test]
+    fn schedule_executes_exact_weight_quotas_at_every_concurrency() {
+        let quotas = quota_counts(12_000);
+        assert_eq!(quotas.iter().sum::<usize>(), 12_000);
+        for (idx, (name, weight)) in WEIGHTED.iter().enumerate() {
+            assert_eq!(quotas[idx], 120 * *weight as usize, "{name}");
+        }
+        for concurrency in [1usize, 4, 16, 32, 64, 128] {
+            let plans = build_schedule(12_000, concurrency, 20261219)
+                .unwrap_or_else(|e| panic!("concurrency {concurrency}: {e}"));
+            assert_eq!(plans.len(), concurrency);
+            assert_eq!(plans.iter().map(|p| p.len()).sum::<usize>(), 12_000);
+            for (w, plan) in plans.iter().enumerate() {
+                let mut open = 0usize;
+                for name in plan {
+                    match *name {
+                        "create" => open += 1,
+                        "delete_open" => {
+                            assert!(open > 0, "C={concurrency} w={w}: delete with empty queue");
+                            open -= 1;
+                        }
+                        "update_open" | "detail_open" => {
+                            assert!(open > 0, "C={concurrency} w={w}: {name} with empty queue");
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let counts = plan_counts(&plans);
+            for (idx, (name, _)) in WEIGHTED.iter().enumerate() {
+                assert_eq!(
+                    counts.get(name).copied().unwrap_or(0),
+                    quotas[idx],
+                    "C={concurrency}: {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn schedule_matches_quotas_for_arbitrary_request_counts_and_is_seeded() {
+        for (requests, concurrency) in [
+            (1u64, 1usize),
+            (7, 4),
+            (99, 8),
+            (375, 16),
+            (1_000, 16),
+            (1_000, 64),
+            (1_000, 128),
+            (12_000, 128),
+        ] {
+            let quotas = quota_counts(requests);
+            let quotas_sum: usize = quotas.iter().sum();
+            assert_eq!(quotas_sum as u64, requests);
+            let plans = build_schedule(requests, concurrency, 42)
+                .unwrap_or_else(|e| panic!("{requests}/{concurrency}: {e}"));
+            assert_eq!(plans.iter().map(|p| p.len()).sum::<usize>() as u64, requests);
+            let counts = plan_counts(&plans);
+            for (idx, (name, _)) in WEIGHTED.iter().enumerate() {
+                assert_eq!(
+                    counts.get(name).copied().unwrap_or(0),
+                    quotas[idx],
+                    "{requests}/{concurrency}: {name}"
+                );
+            }
+        }
+        assert_ne!(
+            build_schedule(1_000, 16, 1).unwrap(),
+            build_schedule(1_000, 16, 2).unwrap()
+        );
+        assert_eq!(
+            build_schedule(1_000, 16, 42).unwrap(),
+            build_schedule(1_000, 16, 42).unwrap()
+        );
+    }
 }
 
 fn main() {

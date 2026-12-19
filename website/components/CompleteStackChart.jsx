@@ -1,7 +1,9 @@
 // Complete-stack JSON API chart for the homepage Benchmarks section: one
 // shared Hono + Zod + jose + Postgres app across runtimes, driven by the Rust
-// load generator. Throughput, p95 latency and peak RSS are from each runtime's
-// best-throughput concurrency in the sweep.
+// load generator. All three bars are read at the highest concurrency common
+// to every runtime (C=128 in the published sweep), so throughput, p95 latency
+// and peak RSS compare the same fixed concurrency rather than mixing each
+// runtime's peak-throughput C.
 //
 // NOTE: same compiler constraint as RpsChart — non-render computations use
 // plain loops, dynamic styles are objects.
@@ -63,7 +65,7 @@ function getPct(values, runtimes, rt) {
 }
 
 function fmtRps(v) {
-  return typeof v === "number" ? v.toLocaleString("en-US") : "n/a";
+  return typeof v === "number" ? Math.round(v).toLocaleString("en-US") : "n/a";
 }
 
 function fmtMs(v) {
@@ -77,25 +79,58 @@ function fmtMb(v) {
 export default function CompleteStackChart({ large = false }) {
   const source = bench.results_app || null;
   const data = source ?? {};
-  const runtimes = ORDER.filter((rt) => data[rt] && typeof data[rt].rps === "number")
+  const available = ORDER.filter(
+    (rt) => data[rt] && typeof data[rt].rps === "number",
+  );
+
+  // Compare at the highest concurrency present in every runtime's sweep.
+  let fixedLevel = 0;
+  for (const rt of available) {
+    const sweep = data[rt].by_concurrency ?? {};
+    for (const key of Object.keys(sweep)) {
+      const level = Number(key);
+      if (!Number.isInteger(level) || level <= 0 || level <= fixedLevel) continue;
+      let common = true;
+      for (const other of available) {
+        if (!data[other].by_concurrency?.[key]) {
+          common = false;
+          break;
+        }
+      }
+      if (common) fixedLevel = level;
+    }
+  }
+
+  const entries = {};
+  for (const rt of available) {
+    entries[rt] =
+      (fixedLevel && data[rt].by_concurrency?.[String(fixedLevel)]) || data[rt];
+  }
+  const runtimes = available
+    .filter((rt) => entries[rt] && typeof entries[rt].rps === "number")
     .slice()
-    .sort((a, b) => data[b].rps - data[a].rps);
+    .sort((a, b) => entries[b].rps - entries[a].rps);
 
   const rpsVal = {};
   const p95Val = {};
   const rssVal = {};
   for (const rt of runtimes) {
-    rpsVal[rt] = data[rt].rps;
-    p95Val[rt] = data[rt].latency_ms?.p95 ?? null;
-    rssVal[rt] = data[rt].peak_rss_mb ?? null;
+    const row = entries[rt];
+    rpsVal[rt] = row.rps;
+    p95Val[rt] = row.latency_ms?.p95 ?? null;
+    rssVal[rt] = row.peak_rss_mb ?? null;
   }
   const rpsWin = getWinner(rpsVal, runtimes, true);
   const p95Win = getWinner(p95Val, runtimes, false);
   const rssWin = getWinner(rssVal, runtimes, false);
+  const shownLevel = fixedLevel || entries[runtimes[0] || ""]?.concurrency || null;
 
   const titleCls = large
     ? "text-sm font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400"
     : "text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400";
+  const subCls = large
+    ? "mt-1 text-xs text-zinc-400 dark:text-zinc-500"
+    : "mt-1 text-[10px] text-zinc-400 dark:text-zinc-500";
   const headCls = large
     ? "text-xs font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500"
     : "text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500";
@@ -111,10 +146,14 @@ export default function CompleteStackChart({ large = false }) {
 
   return source && runtimes.length > 0 ? (
     <div>
-      <div className="mb-3 flex items-center justify-between">
-        <span className={titleCls}>
+      <div className="mb-3">
+        <div className={titleCls}>
           Complete-stack JSON API · Hono + Zod + jose + Postgres
-        </span>
+        </div>
+        <div className={subCls}>
+          {shownLevel ? "C=" + shownLevel + " fixed concurrency · " : ""}
+          throughput, p95 latency and peak RSS at the same load
+        </div>
       </div>
 
       <div className={"mb-2 grid grid-cols-12 gap-2 " + headCls}>
@@ -126,7 +165,7 @@ export default function CompleteStackChart({ large = false }) {
 
       <div className={large ? "space-y-3" : "space-y-2"}>
         {runtimes.map((rt) => {
-          const row = data[rt];
+          const row = entries[rt];
           const lat = row.latency_ms ?? {};
           const brand = BRAND[rt] || {
             bar: "bg-zinc-400 dark:bg-zinc-500",
@@ -138,7 +177,7 @@ export default function CompleteStackChart({ large = false }) {
               <div
                 className="col-span-3 flex min-w-0 items-center gap-1.5"
                 title={
-                  "Best throughput at C=" +
+                  "C=" +
                   row.concurrency +
                   " · p50 " +
                   lat.p50 +

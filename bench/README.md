@@ -150,7 +150,11 @@ paths are deliberately a small share of the mix.
 
 The driver is a standalone Rust HTTP/1.1 load generator (`bench/app/driver`,
 one keep-alive connection per worker, `APP_DRIVER_THREADS` worker threads). It
-runs a deterministic weighted mix of authenticated reads (list, search, detail,
+splits the exact weighted quotas (largest-remainder split of the request count)
+across workers at every concurrency, then generates a seeded per-worker order
+in which open-item operations only run after that worker's creates and deletes
+never exceed its creates. There is no fallback remapping: every repetition
+executes exactly the published mix of authenticated reads (list, search, detail,
 me), transactional writes with audit (create, update, slot update, delete),
 auth paths (valid/wrong/unknown login, missing/invalid/expired JWT), validation
 and error paths (malformed JSON, bad query/param, missing fields, missing item)
@@ -160,9 +164,12 @@ status, 5xx, timeout, connection failure or body mismatch fails the section.
 The driver also tracks every write so `bench/app/db-setup.mjs verify` checks
 final item count, priority sum, changed rows and audit counts against the
 expected-state JSON; a cross-runtime FNV-1a parity checksum over deterministic
-probe responses must agree. A discarded read-only warmup runs before each
-measurement. Every measured repetition starts from a fresh copy of the seeded
-template database (200 users, 40,000 items, indexes plus `ANALYZE`).
+probe responses must agree. A discarded warmup runs the same weighted mix
+including writes on fresh connections so write routes, transactions and
+prepared statements are warm; its database effects are cleared by direct SQL
+before the measured window, keeping the server process warm while every
+measured repetition still starts from the seeded template state (200 users,
+40,000 items, indexes plus `ANALYZE`).
 
 Each runtime is measured at concurrency levels `16 32 64 128`, interleaved in
 randomized runtime order per repetition (default `REPS=3`). The published result
@@ -170,11 +177,21 @@ per runtime and concurrency is the best-throughput repetition, with its latency
 p50/p95/p99, server CPU µs/request, peak RSS (VmHWM), load-driver CPU, Postgres
 CPU from the postmaster process tree, `pg_stat_database` deltas (transactions
 and tuples per second, cache hit ratio) and spread/CoV. The headline result is
-the highest-throughput concurrency. Method metadata, weights, environment,
-pool settings, scenario details and the randomized run order are published as
-`app_method`; per-request latency by scenario comes from the winning repetition.
-The server and load driver are pinned to disjoint CPU halves like `bench/rps.sh`;
-PostgreSQL is a local container and is not pinned.
+the highest-throughput concurrency in the sweep, which is capped at C=128: where
+a runtime is still rising at the top level, that headline is the best tested
+concurrency, not a saturation ceiling. Pool max is 32 connections, so above C=32
+extra requests mostly wait for a pooled connection in each runtime's driver
+(`postgres.js` queue vs `runtime:db` acquire queue). Aggregation and validation
+reject a repetition whose executed scenario counts differ from the weighted
+quotas or whose cell spread/CoV exceeds 10%, as well as any parity or error
+mismatch. Method metadata, weights, environment, pool settings, quality gates,
+scenario details and the randomized run order are published as `app_method`;
+per-request latency by scenario comes from the winning repetition. The server
+and load driver are pinned to disjoint logical CPU halves like `bench/rps.sh`
+(on SMT CPUs the halves can be sibling threads of the same physical cores);
+PostgreSQL is a local container and is not pinned. The site's landing chart and
+fixed-concurrency table compare all metrics at the highest common sweep level
+(C=128) so latency and RSS are not compared across different concurrency levels.
 
 ```sh
 tsr build   # builds packages/postgres/dist and the CLI/drivers

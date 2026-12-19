@@ -16,6 +16,7 @@ import postgres from "postgres";
 import { derivePassword } from "./auth.mjs";
 import {
   ITEMS,
+  MAX_SLOTS,
   PBKDF2_ITERATIONS,
   SLOT_BASE_ID,
   SLOT_STRIDE,
@@ -263,6 +264,40 @@ export function expectedSlotId(worker) {
   return SLOT_BASE_ID + worker * SLOT_STRIDE;
 }
 
+// Warmup runs the measured mixed app including writes on fresh connections so
+// the server's write routes, transactions and prepared-statement caches are
+// warm. Its database effects are removed directly before the measured window,
+// leaving the seeded template state (and keeping the server's warm caches).
+export async function cleanupWarmup(pgUrl) {
+  const names = appDbNames(pgUrl);
+  const sql = postgres(names.workingUrl, {
+    max: 1,
+    idle_timeout: 5,
+    ssl: false,
+    fetch_types: false,
+    onnotice: () => {},
+  });
+  const maxSlot = SLOT_BASE_ID + (MAX_SLOTS - 1) * SLOT_STRIDE;
+  try {
+    await sql.begin(async (tx) => {
+      await tx.unsafe("DELETE FROM items WHERE id > $1", [ITEMS]);
+      await tx.unsafe(
+        "UPDATE items SET title = 'item-' || lpad(id::text, 7, '0'), " +
+          "body = 'seeded body ' || id, priority = id % 6 " +
+          "WHERE id BETWEEN $1 AND $2 AND (id - $1) % $3 = 0",
+        [SLOT_BASE_ID, maxSlot, SLOT_STRIDE],
+      );
+      await tx.unsafe("DELETE FROM audit");
+      await tx.unsafe("SELECT setval(pg_get_serial_sequence('items', 'id'), $1, true)", [
+        ITEMS,
+      ]);
+      await tx.unsafe("SELECT setval(pg_get_serial_sequence('audit', 'id'), 1, false)");
+    });
+  } finally {
+    await sql.end({ timeout: 5 });
+  }
+}
+
 async function cli() {
   const [mode, arg] = process.argv.slice(2);
   const pgUrl = process.env.PG_URL || process.env.APP_PG_URL;
@@ -275,8 +310,13 @@ async function cli() {
     if (!arg) throw new Error("verify needs an expected-state JSON path");
     await verifyWorking(pgUrl, arg);
     console.log(JSON.stringify({ ok: true }));
+  } else if (mode === "cleanup-warmup") {
+    await cleanupWarmup(pgUrl);
+    console.log(JSON.stringify({ ok: true }));
   } else {
-    console.error("usage: node bench/app/db-setup.mjs seed|reset|verify <expected.json>");
+    console.error(
+      "usage: node bench/app/db-setup.mjs seed|reset|verify <expected.json>|cleanup-warmup",
+    );
     process.exit(2);
   }
 }

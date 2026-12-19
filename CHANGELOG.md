@@ -18,20 +18,25 @@ namespace) is unstable and may change between minor releases until the API freez
   writes with an audit table and PostgreSQL — unmodified on Node, Bun, Deno
   and esrun, with only the HTTP server glue and Postgres adapter differing
   (`postgres.js` on the first three, esrun's `runtime:db` built-in driver).
-  A standalone Rust HTTP/1.1 load driver pinned to separate cores runs a
-  deterministic weighted mix of reads, writes, auth, validation/error paths
-  and health, validates every status/body against expected 4xx outcomes,
-  checks cross-runtime parity and verifies the final database state from a
-  fresh copy of a seeded template before every repetition. Each runtime is
-  swept over concurrency levels with discarded warmups and interleaved
-  randomized repetitions; the published `results_app` includes the winning
-  repeat's latency percentiles, per-scenario latency, server CPU/RSS, driver
-  CPU, PostgreSQL CPU/`pg_stat_database` rates and spread/CoV, with method
-  metadata in `app_method`. Charted on the landing page Benchmarks deck
-  (throughput, p95 latency and peak RSS) and the full benchmarks page, and
-  validated by `validate-bench-data.mjs`; reproduce with `SECTIONS=app
-  bench/gen-bench-data.sh` (needs `PG_URL`). `zod` and `jose` were added to
-  the bench dependencies.
+  A standalone Rust HTTP/1.1 load driver runs the exact weighted scenario
+  quotas at every concurrency — split across workers with stateful order
+  constraints and no fallback remapping — validates every status/body against
+  expected 4xx outcomes, checks cross-runtime parity and verifies the final
+  database state from a fresh copy of a seeded template before every
+  repetition. Its discarded warmup runs the same mix including write paths,
+  then clears its database effects by direct SQL so write routes,
+  transactions and prepared-statement caches stay warm. Each runtime is
+  swept over concurrency levels with interleaved randomized repetitions; the
+  published `results_app` includes the winning repeat's latency percentiles,
+  per-scenario latency, server CPU/RSS, driver CPU, PostgreSQL
+  CPU/`pg_stat_database` rates and spread/CoV, with method metadata in
+  `app_method`. Aggregation and validation reject executed-count mismatches,
+  spread/CoV above 10%, parity/error mismatches and incomplete state; the
+  fixed-concurrency landing chart and benchmarks tables compare latency, RSS
+  and CPU at one C (while the sweep headline is the best tested level, capped
+  at C=128), with pool-queue and SMT-pinning caveats disclosed. Reproduce
+  with `SECTIONS=app bench/gen-bench-data.sh` (needs `PG_URL`). `zod` and
+  `jose` were added to the bench dependencies.
 
 - **h3 in the HTTP benchmark, charted beside Hono and Elysia.** A third
   framework fixture (`bench/scripts/h3.js`) serves the same JSON hello-world

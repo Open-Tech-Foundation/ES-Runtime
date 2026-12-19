@@ -151,9 +151,12 @@ cores. Only the server boot glue and the PostgreSQL adapter differ per runtime.
 The driver validates every response's status, JSON shape and fields — including
 the expected 4xx outcomes for missing/invalid tokens, malformed JSON, bad
 queries and missing fields — and verifies the final database rows and audit
-counts after each repetition. Every measured repetition starts from a fresh
-copy of the seeded database (200 users, 40,000 items); a 5xx, timeout,
-validation mismatch or cross-runtime parity difference fails the run.
+counts after each repetition. Every repetition executes the exact weighted
+scenario quotas (checked against the weights, with no fallback remapping),
+starts from a fresh copy of the seeded database (200 users, 40,000 items)
+after a discarded warmup that includes writes, and fails on any 5xx, timeout,
+validation mismatch, cross-runtime parity difference or cell spread/CoV above
+10%.
 
 <AppTable data={bench.results_app} method={bench.app_method} />
 
@@ -163,10 +166,14 @@ validation mismatch or cross-runtime parity difference fails the run.
   `postgres.js`, while esrun uses its own driver (the Database QPS benchmark
   on the home page isolates the driver). PostgreSQL is a local
   container sharing the machine and is not CPU-pinned; the dataset is small
-  enough to stay in memory and page cache. Throughput is the best repetition
-  per runtime and concurrency level; latency is from that winning repetition.
-  Reproduce with `SECTIONS=app bench/gen-bench-data.sh`; method metadata is
-  published as `app_method`.
+  enough to stay in memory and page cache. Best throughput is the highest
+  concurrency measured, and the sweep stops at C=128 — where a runtime is still
+  rising there, the peak is best tested, not a saturation ceiling. Pool max is
+  32 connections, so levels above C=32 mostly queue for Postgres connections.
+  Latency, CPU and RSS are compared at fixed concurrency; rows labelled with
+  different C values are not a same-load latency comparison. Reproduce with
+  `SECTIONS=app bench/gen-bench-data.sh`; method metadata is published as
+  `app_method`.
 </Callout>
 
 ## Filesystem

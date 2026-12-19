@@ -18,6 +18,69 @@ function fail(message) {
   throw new Error(`app aggregate: ${message}`);
 }
 
+const mixWeights = method?.app?.workload?.mix_weights;
+if (
+  !mixWeights ||
+  typeof mixWeights !== "object" ||
+  Array.isArray(mixWeights) ||
+  Object.keys(mixWeights).length === 0
+) {
+  fail("method app.workload.mix_weights is missing");
+}
+const weightNames = Object.keys(mixWeights);
+let weightTotal = 0;
+for (const name of weightNames) {
+  const weight = mixWeights[name];
+  if (typeof weight !== "number" || !Number.isFinite(weight) || weight <= 0) {
+    fail(`mix_weights.${name} is not a positive number`);
+  }
+  weightTotal += weight;
+}
+if (weightTotal !== 100) fail(`mix_weights sums to ${weightTotal}, expected 100`);
+
+// Same largest-remainder split the Rust driver uses for quota_counts().
+function expectedCounts(requests) {
+  const counts = {};
+  for (const name of weightNames) {
+    counts[name] = Math.floor((requests * mixWeights[name]) / 100);
+  }
+  let assigned = 0;
+  for (const name of weightNames) assigned += counts[name];
+  const order = weightNames.map((name, index) => ({
+    name,
+    remainder: (requests * mixWeights[name]) % 100,
+    index,
+  }));
+  order.sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+  for (let i = 0; i < requests - assigned; i++) counts[order[i].name] += 1;
+  return counts;
+}
+
+function checkScenarioMix(path, record) {
+  const expected = expectedCounts(record.requests);
+  const scenarios = record.by_scenario || {};
+  let executed = 0;
+  for (const name of weightNames) {
+    const want = expected[name] ?? 0;
+    const got = scenarios[name]?.count ?? 0;
+    if (got !== want) {
+      fail(
+        `${path}: scenario ${name} executed ${got}, expected ${want} from mix_weights`,
+      );
+    }
+  }
+  for (const name of Object.keys(scenarios)) {
+    if (!(name in expected)) fail(`${path}: unexpected scenario ${name}`);
+    executed += scenarios[name].count;
+  }
+  if (executed !== record.requests) {
+    fail(`${path}: scenario counts sum to ${executed}, expected ${record.requests}`);
+  }
+}
+
+const MAX_APP_SPREAD_PCT = 10;
+const MAX_APP_COV_PCT = 10;
+
 function checkLatency(path, latency, errors) {
   for (const key of ["p50", "p95", "p99"]) {
     if (typeof latency?.[key] !== "number" || !Number.isFinite(latency[key]) || latency[key] < 0) {
@@ -49,6 +112,7 @@ for (const r of records) {
     fail(`${r.runtime}: missing per-scenario breakdown`);
   }
   if (typeof r.parity !== "string" || r.parity.length === 0) fail(`${r.runtime}: missing parity`);
+  checkScenarioMix(`${r.runtime} conc ${r.concurrency} rep ${r.rep}`, r);
   if (parity === null) parity = r.parity;
   else if (parity !== r.parity) {
     fail(`${r.runtime} parity ${r.parity} != ${parity} — runtimes disagree on the checksum`);
@@ -85,6 +149,16 @@ for (const rt of runtimes) {
     const variance = Math.max(0, sum2 / reps.length - mean * mean);
     const cov = mean > 0 ? (Math.sqrt(variance) / mean) * 100 : null;
     const spread = best.rps > 0 ? ((best.rps - worstRps) / best.rps) * 100 : null;
+    if (spread !== null && spread > MAX_APP_SPREAD_PCT) {
+      fail(
+        `${rt} conc ${conc}: spread ${spread.toFixed(1)}% exceeds ${MAX_APP_SPREAD_PCT}% — re-run`,
+      );
+    }
+    if (cov !== null && cov > MAX_APP_COV_PCT) {
+      fail(
+        `${rt} conc ${conc}: coefficient of variation ${cov.toFixed(1)}% exceeds ${MAX_APP_COV_PCT}% — re-run`,
+      );
+    }
     const entry = {
       concurrency: conc,
       reps: reps.length,

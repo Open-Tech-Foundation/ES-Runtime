@@ -22,6 +22,7 @@ if (!candidatePath) {
 const data = JSON.parse(readFileSync(candidatePath, "utf8"));
 const errors = [];
 const warnings = [];
+const APP_NOISE_LIMIT_PCT = 10;
 
 // --- what the site asks for -------------------------------------------------
 
@@ -199,6 +200,19 @@ function checkAppStats(path, entry, errors) {
   if (typeof entry.rps !== "number" || !Number.isFinite(entry.rps) || entry.rps <= 0) {
     errors.push(`${path}.rps is not a positive number: ${JSON.stringify(entry.rps)}`);
   }
+  if (typeof entry.requests !== "number" || !Number.isInteger(entry.requests) || entry.requests <= 0) {
+    errors.push(`${path}.requests is not a positive integer: ${JSON.stringify(entry.requests)}`);
+  }
+  for (const key of ["spread_pct", "cov_pct"]) {
+    const value = entry[key];
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+      errors.push(`${path}.${key} is not a usable percentage: ${JSON.stringify(value)}`);
+    } else if (value > APP_NOISE_LIMIT_PCT) {
+      errors.push(
+        `${path}.${key} is ${value}% — exceeds the ${APP_NOISE_LIMIT_PCT}% spread/CoV gate; re-run`,
+      );
+    }
+  }
   if (entry.error_pct !== 0) {
     errors.push(
       `${path}.error_pct is ${JSON.stringify(entry.error_pct)} — the driver aborts on any failed request`,
@@ -231,6 +245,60 @@ function checkAppStats(path, entry, errors) {
   }
 }
 
+function checkAppMix(path, entry, weights, errors) {
+  if (!weights || typeof weights !== "object" || Array.isArray(weights)) return;
+  const names = Object.keys(weights);
+  if (names.length === 0) return;
+  if (!entry.by_scenario || typeof entry.by_scenario !== "object" || Array.isArray(entry.by_scenario)) {
+    errors.push(`${path}.by_scenario is missing — scenario quotas were not published`);
+    return;
+  }
+  const requests = entry.requests;
+  if (!Number.isInteger(requests) || requests <= 0) return;
+  let totalWeight = 0;
+  for (const name of names) {
+    const weight = weights[name];
+    if (typeof weight !== "number" || !Number.isFinite(weight) || weight < 0) return;
+    totalWeight += weight;
+  }
+  if (totalWeight !== 100) return;
+  const allIntegers = names.every((name) => Number.isInteger(weights[name]));
+  const rows = names.map((name, index) => {
+    const exact = (requests * weights[name]) / 100;
+    const base = Math.floor(exact);
+    const remainder = allIntegers
+      ? ((requests * weights[name]) % 100)
+      : exact - base;
+    return { name, index, count: base, remainder };
+  });
+  let assigned = 0;
+  for (const row of rows) assigned += row.count;
+  rows.sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+  for (let i = 0; i < requests - assigned; i++) rows[i].count += 1;
+  const expected = new Map(rows.map((row) => [row.name, row.count]));
+  let executed = 0;
+  for (const name of names) {
+    const want = expected.get(name) ?? 0;
+    const got = entry.by_scenario[name]?.count ?? 0;
+    if (!Number.isInteger(got) || got !== want) {
+      errors.push(
+        `${path}.by_scenario counts do not match mix_weights: ${name} executed ${got}, expected ${want}`,
+      );
+      return;
+    }
+  }
+  for (const name of Object.keys(entry.by_scenario)) {
+    if (!expected.has(name)) {
+      errors.push(`${path}.by_scenario has unexpected scenario ${name}`);
+      return;
+    }
+    executed += entry.by_scenario[name].count;
+  }
+  if (executed !== requests) {
+    errors.push(`${path}.by_scenario counts sum to ${executed}, expected ${requests}`);
+  }
+}
+
 const app = data.results_app;
 const appMethod = data.app_method;
 if (app && typeof app === "object") {
@@ -238,6 +306,7 @@ if (app && typeof app === "object") {
   // HTTP server and is not part of this comparison.
   const required = new Set(["node", "bun", "deno", "esrun"]);
   const appParities = new Map();
+  const appWeights = appMethod?.app?.workload?.mix_weights;
   for (const rt of required) {
     const path = `results_app.${rt}`;
     const entry = app[rt];
@@ -246,6 +315,7 @@ if (app && typeof app === "object") {
       continue;
     }
     checkAppStats(path, entry, errors);
+    checkAppMix(path, entry, appWeights, errors);
     if (typeof entry.concurrency !== "number" || !Number.isInteger(entry.concurrency) || entry.concurrency < 1) {
       errors.push(`${path}.concurrency is not a usable concurrency level: ${JSON.stringify(entry.concurrency)}`);
     }
@@ -281,8 +351,28 @@ if (app && typeof app === "object") {
           continue;
         }
         checkAppStats(lpath, stats, errors);
+        checkAppMix(lpath, stats, appWeights, errors);
         if (stats.concurrency !== Number(level)) {
           errors.push(`${lpath}.concurrency is ${JSON.stringify(stats.concurrency)}, expected ${level}`);
+        }
+      }
+      const headlineLevel = entry.by_concurrency[String(entry.concurrency)];
+      if (!headlineLevel) {
+        errors.push(`${path}.concurrency ${JSON.stringify(entry.concurrency)} is not in by_concurrency`);
+      } else {
+        let maxRps = -Infinity;
+        for (const [level, stats] of Object.entries(entry.by_concurrency)) {
+          if (typeof stats?.rps === "number" && stats.rps > maxRps) maxRps = stats.rps;
+        }
+        if (typeof headlineLevel.rps === "number" && headlineLevel.rps !== entry.rps) {
+          errors.push(
+            `${path}.rps ${JSON.stringify(entry.rps)} disagrees with by_concurrency["${entry.concurrency}"].rps ${JSON.stringify(headlineLevel.rps)}`,
+          );
+        }
+        if (typeof headlineLevel.rps === "number" && headlineLevel.rps < maxRps) {
+          errors.push(
+            `${path}.concurrency ${entry.concurrency} is not the highest-throughput level (${headlineLevel.rps} < ${maxRps})`,
+          );
         }
       }
     } else {

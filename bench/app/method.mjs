@@ -110,12 +110,25 @@ const method = {
         concurrency_levels: env.APP_CONCURRENCIES.split(/\s+/).map(Number),
         requests_per_rep: Number(env.APP_REQUESTS),
         warmup_requests: Number(env.APP_WARMUP),
-        warmup: "discarded, read-only, on fresh connections, before the measured window",
+        warmup:
+          "discarded weighted mix on fresh connections, including write routes, transactions and prepared statements; its database effects are cleared by direct SQL cleanup before the measured window so the server process stays warm and every measured rep starts from the seeded template state",
         reps_per_runtime_concurrency: Number(env.APP_REPS),
         aggregate:
-          "best throughput rep per runtime and concurrency; headline published result is the highest-throughput concurrency in the sweep",
+          "best throughput rep per runtime and concurrency; headline published result is the highest-throughput concurrency in the sweep (capped at C=128 — best tested, not a saturation ceiling)",
         timeout_ms: 10_000,
         parity_algorithm: "FNV-1a checksum over deterministic probe responses",
+        schedule:
+          "exact weighted quotas split across workers at every concurrency and runtime; each worker's seeded order executes open-item operations only after its own creates and never deletes more items than it created, so there is no fallback remapping and the executed mix matches the weights",
+        quality_gates: {
+          executed_mix:
+            "every measured rep's scenario counts must equal the largest-remainder split of requests by the published weights; any difference, unexpected scenario or missing scenario fails aggregation and validation",
+          spread_pct: "reject a runtime/concurrency cell whose worst-to-best throughput spread exceeds 10%",
+          cov_pct: "reject a runtime/concurrency cell whose throughput coefficient of variation exceeds 10%",
+          errors:
+            "any unexpected status/body, 5xx, timeout or connection failure aborts the run",
+        },
+        sweep_note:
+          "the driver caps concurrency at 128; a peak at the top level is the best tested, not a measured saturation point",
         fidelity:
           "every response status and JSON shape/fields validated; writes tracked and final DB state verified after every measured rep",
         scenarios:
@@ -146,6 +159,8 @@ const method = {
         sslmode: "disable",
         asymmetry:
           "runtime:db has an explicit 10s acquireTimeout and a 100-statement cache cap; postgres.js has no acquire-timeout option and caches prepared statements per connection without a size option",
+        concurrency_note:
+          "pool max is 32 connections; at concurrency above 32 extra requests can wait for a pooled connection in each runtime's driver, so those levels include pool-queue time",
       },
       fresh_state:
         "working database recreated from a seeded template database before every measured rep; template seeded once per run",
@@ -181,6 +196,8 @@ const method = {
         server: env.APP_SERVER_CPUS || null,
         driver: env.APP_LOAD_CPUS || null,
         postgres: "unpinned (local container shares the machine)",
+        note:
+          "pinning uses logical CPU numbers; on SMT CPUs the two halves can be sibling threads of the same physical cores, so isolation is logical rather than physical (the same split applies to every runtime)",
       },
       driver_threads: Number(env.APP_DRIVER_THREADS),
       latency: "request latency over all measured requests of the winning rep; p50/p95/p99",
@@ -209,7 +226,10 @@ const method = {
       postgres: db.server_version ?? null,
     },
     caveats: [
-      "Single machine; server and load driver are pinned to disjoint CPU sets, PostgreSQL is a local container and is not pinned.",
+      "Single machine; server and load driver are pinned to disjoint logical CPU sets (on SMT CPUs these can share physical cores), PostgreSQL is a local container and is not pinned; the same split applies to every runtime.",
+      "Pool max is 32 connections: above C=32, extra requests mostly wait for a pooled connection in each runtime's driver (postgres.js queue vs runtime:db acquire queue).",
+      "The concurrency sweep stops at C=128; Node, Bun and Deno were still gaining throughput at the top of the sweep, so the published peak is the best tested concurrency, not a saturation ceiling.",
+      "Warmup includes writes; its database effects are cleared by direct SQL before each measured window while the server's routes and prepared-statement caches stay warm.",
       "esrun uses its own runtime:db Postgres driver while Node, Bun and Deno use postgres.js — the comparison is the complete stack each runtime would ship, not Postgres drivers alone (see the PostgreSQL driver benchmark).",
       "PBKDF2 runs in WebCrypto crypto.subtle on every runtime; login paths (valid, wrong password, unknown user) are a deliberately small share of the mix.",
       "The dataset is small enough to stay in memory and page cache; this measures runtime + framework + validation + auth + driver + local Postgres, not disk I/O.",

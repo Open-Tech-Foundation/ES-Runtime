@@ -67,15 +67,46 @@ export default function AppTable({ data, method }) {
   for (const rt of ORDER) if (tableData[rt]) rows.push(rt);
 
   // Headline: each runtime's best-throughput concurrency from the sweep.
+  // Only req/s is a peak metric here; all other figures on that row belong to
+  // that row's own concurrency and are deliberately not crowned across C.
   const bestRps = bestOf(rows, tableData, (r) => r.rps, true);
-  const bestP50 = bestOf(rows, tableData, (r) => r.latency_ms?.p50, false);
-  const bestP95 = bestOf(rows, tableData, (r) => r.latency_ms?.p95, false);
-  const bestP99 = bestOf(rows, tableData, (r) => r.latency_ms?.p99, false);
-  const bestCpu = bestOf(rows, tableData, (r) => r.server_cpu_us_per_request, false);
-  const bestRss = bestOf(rows, tableData, (r) => r.peak_rss_mb, false);
-  const bestDriverCpu = bestOf(rows, tableData, (r) => r.driver_cpu_pct, false);
-  const bestDbCpu = bestOf(rows, tableData, (r) => r.db_cpu_pct, false);
-  const bestXact = bestOf(rows, tableData, (r) => r.db_xact_per_s, true);
+
+  // Highest concurrency present for every runtime, used for the fixed-load
+  // comparison and per-scenario display so latency/RSS/CPU compare equally.
+  let fixedConcurrency = null;
+  let maxSweepLevel = 0;
+  for (const rt of rows) {
+    const sweep = tableData[rt].by_concurrency ?? {};
+    for (const key of Object.keys(sweep)) {
+      const level = Number(key);
+      if (!Number.isInteger(level) || level <= 0) continue;
+      if (level > maxSweepLevel) maxSweepLevel = level;
+      if (fixedConcurrency !== null && level <= fixedConcurrency) continue;
+      let common = true;
+      for (const other of rows) {
+        if (!tableData[other].by_concurrency?.[key]) {
+          common = false;
+          break;
+        }
+      }
+      if (common) fixedConcurrency = level;
+    }
+  }
+  const fixedEntries = {};
+  for (const rt of rows) {
+    const cell = fixedConcurrency !== null ? tableData[rt].by_concurrency?.[String(fixedConcurrency)] : null;
+    fixedEntries[rt] = cell ?? tableData[rt];
+  }
+  const fixedShown = fixedConcurrency ?? fixedEntries[rows[0]]?.concurrency ?? null;
+  const fixedBestRps = bestOf(rows, fixedEntries, (r) => r.rps, true);
+  const fixedBestP50 = bestOf(rows, fixedEntries, (r) => r.latency_ms?.p50, false);
+  const fixedBestP95 = bestOf(rows, fixedEntries, (r) => r.latency_ms?.p95, false);
+  const fixedBestP99 = bestOf(rows, fixedEntries, (r) => r.latency_ms?.p99, false);
+  const fixedBestCpu = bestOf(rows, fixedEntries, (r) => r.server_cpu_us_per_request, false);
+  const fixedBestRss = bestOf(rows, fixedEntries, (r) => r.peak_rss_mb, false);
+  const fixedBestDriverCpu = bestOf(rows, fixedEntries, (r) => r.driver_cpu_pct, false);
+  const fixedBestDbCpu = bestOf(rows, fixedEntries, (r) => r.db_cpu_pct, false);
+  const fixedBestXact = bestOf(rows, fixedEntries, (r) => r.db_xact_per_s, true);
 
   // Concurrency sweep columns, unioned across runtimes.
   const levels = [];
@@ -104,7 +135,7 @@ export default function AppTable({ data, method }) {
   const weights = method?.workload?.mix_weights ?? {};
   for (const name of Object.keys(weights)) scenarioOrder.push(name);
   for (const rt of rows) {
-    const scenarios = tableData[rt].by_scenario ?? {};
+    const scenarios = fixedEntries[rt].by_scenario ?? {};
     for (const name of Object.keys(scenarios)) {
       if (!scenarioOrder.includes(name)) scenarioOrder.push(name);
     }
@@ -113,7 +144,7 @@ export default function AppTable({ data, method }) {
   for (const name of scenarioOrder) {
     let best = null;
     for (const rt of rows) {
-      const value = tableData[rt].by_scenario?.[name]?.p50_ms;
+      const value = fixedEntries[rt].by_scenario?.[name]?.p50_ms;
       if (typeof value !== "number" || !Number.isFinite(value)) continue;
       if (best === null || value < best) best = value;
     }
@@ -123,9 +154,14 @@ export default function AppTable({ data, method }) {
   return hasData && rows.length > 0 ? (
     <div className="mt-3 space-y-6">
       <div>
-        <div className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-          Best throughput in the sweep (higher req/s wins; lower latency, CPU and RSS win)
+        <div className="mb-1 text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          Best tested throughput per runtime (sweep up to C={maxSweepLevel || "n/a"}; each row at the C shown)
         </div>
+        <p className="mb-2 text-xs text-zinc-500 dark:text-zinc-400">
+          Only req/s is a sweep peak (higher wins). Latency, CPU, RSS and DB
+          cells belong to that row's own concurrency and are not compared across
+          different C values; the fixed-C table below compares them at one load.
+        </p>
         <div className={BOX}>
           <table className="w-full text-left text-sm">
             <thead className={HEAD}>
@@ -148,37 +184,86 @@ export default function AppTable({ data, method }) {
               {rows.map((rt) => {
                 const r = tableData[rt];
                 const lat = r.latency_ms ?? {};
+                const neutral = "px-3 py-3 text-right font-mono tabular-nums " + PLAIN;
                 return (
                   <tr>
                     <td className="px-3 py-3 font-mono text-zinc-900 dark:text-zinc-100">{LABELS[rt] || rt}</td>
                     <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(r.rps, bestRps)}>
                       {fmtInt(r.rps)}
                     </td>
-                    <td className="px-3 py-3 text-right font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
-                      {r.concurrency}
+                    <td className={neutral}>{r.concurrency}</td>
+                    <td className={neutral}>{fmtMs(lat.p50)}</td>
+                    <td className={neutral}>{fmtMs(lat.p95)}</td>
+                    <td className={neutral}>{fmtMs(lat.p99)}</td>
+                    <td className={neutral}>{fmtNum(r.server_cpu_us_per_request, 0)}</td>
+                    <td className={neutral}>{fmtNum(r.peak_rss_mb)}</td>
+                    <td className={neutral}>{fmtPct(r.driver_cpu_pct)}</td>
+                    <td className={neutral}>{fmtPct(r.db_cpu_pct)}</td>
+                    <td className={neutral}>{fmtInt(r.db_xact_per_s)}</td>
+                    <td className={neutral}>
+                      {fmtPct(r.spread_pct)} / {fmtPct(r.cov_pct)}
                     </td>
-                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(lat.p50, bestP50)}>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div>
+        <div className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          Fixed concurrency C={fixedShown} — comparable across runtimes
+        </div>
+        <div className={BOX}>
+          <table className="w-full text-left text-sm">
+            <thead className={HEAD}>
+              <tr>
+                <th className="px-3 py-3 font-semibold">Runtime</th>
+                <th className="px-3 py-3 text-right font-semibold">req/s</th>
+                <th className="px-3 py-3 text-right font-semibold">p50</th>
+                <th className="px-3 py-3 text-right font-semibold">p95</th>
+                <th className="px-3 py-3 text-right font-semibold">p99</th>
+                <th className="px-3 py-3 text-right font-semibold">CPU µs/req</th>
+                <th className="px-3 py-3 text-right font-semibold">RSS MB</th>
+                <th className="px-3 py-3 text-right font-semibold">Driver CPU</th>
+                <th className="px-3 py-3 text-right font-semibold">Postgres CPU</th>
+                <th className="px-3 py-3 text-right font-semibold">DB xact/s</th>
+                <th className="px-3 py-3 text-right font-semibold">Spread / CoV</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+              {rows.map((rt) => {
+                const r = fixedEntries[rt];
+                const lat = r.latency_ms ?? {};
+                return (
+                  <tr>
+                    <td className="px-3 py-3 font-mono text-zinc-900 dark:text-zinc-100">{LABELS[rt] || rt}</td>
+                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(r.rps, fixedBestRps)}>
+                      {fmtInt(r.rps)}
+                    </td>
+                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(lat.p50, fixedBestP50)}>
                       {fmtMs(lat.p50)}
                     </td>
-                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(lat.p95, bestP95)}>
+                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(lat.p95, fixedBestP95)}>
                       {fmtMs(lat.p95)}
                     </td>
-                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(lat.p99, bestP99)}>
+                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(lat.p99, fixedBestP99)}>
                       {fmtMs(lat.p99)}
                     </td>
-                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(r.server_cpu_us_per_request, bestCpu)}>
+                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(r.server_cpu_us_per_request, fixedBestCpu)}>
                       {fmtNum(r.server_cpu_us_per_request, 0)}
                     </td>
-                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(r.peak_rss_mb, bestRss)}>
+                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(r.peak_rss_mb, fixedBestRss)}>
                       {fmtNum(r.peak_rss_mb)}
                     </td>
-                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(r.driver_cpu_pct, bestDriverCpu)}>
+                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(r.driver_cpu_pct, fixedBestDriverCpu)}>
                       {fmtPct(r.driver_cpu_pct)}
                     </td>
-                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(r.db_cpu_pct, bestDbCpu)}>
+                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(r.db_cpu_pct, fixedBestDbCpu)}>
                       {fmtPct(r.db_cpu_pct)}
                     </td>
-                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(r.db_xact_per_s, bestXact)}>
+                    <td className={"px-3 py-3 text-right font-mono tabular-nums " + tone(r.db_xact_per_s, fixedBestXact)}>
                       {fmtInt(r.db_xact_per_s)}
                     </td>
                     <td className="px-3 py-3 text-right font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
@@ -196,6 +281,11 @@ export default function AppTable({ data, method }) {
         <div className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
           Concurrency sweep — req/s (p50 latency below each cell)
         </div>
+        <p className="mb-2 text-xs text-zinc-500 dark:text-zinc-400">
+          Pool max is 32 connections; above C=32, extra requests mostly wait for
+          a pooled Postgres connection in each runtime's driver. Every level
+          executes the same weighted scenario quotas across runtimes.
+        </p>
         <div className={BOX}>
           <table className="w-full text-left text-sm">
             <thead className={HEAD}>
@@ -231,7 +321,7 @@ export default function AppTable({ data, method }) {
 
       <div>
         <div className="mb-2 text-xs font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-          Per-scenario p50 latency (p95 below) at each runtime's best concurrency
+          Per-scenario p50 latency (p95 below) at fixed C={fixedShown}
         </div>
         <div className={BOX}>
           <table className="w-full text-left text-sm">
@@ -252,7 +342,7 @@ export default function AppTable({ data, method }) {
                     {typeof weights[name] === "number" ? `${weights[name]}%` : "—"}
                   </td>
                   {rows.map((rt) => {
-                    const s = tableData[rt].by_scenario?.[name];
+                    const s = fixedEntries[rt].by_scenario?.[name];
                     return (
                       <td
                         className={

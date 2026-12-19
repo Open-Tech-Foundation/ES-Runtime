@@ -222,9 +222,15 @@ test("app aggregate publishes the best rep per concurrency with parity and scena
     const aggregate = new URL("./app/aggregate.mjs", import.meta.url).pathname;
     const methodPath = join(dir, "method.json");
     const recordsPath = join(dir, "records.json");
-    writeFileSync(methodPath, JSON.stringify({ app: { name: "app" }, database: { engine: "PostgreSQL" } }));
+    writeFileSync(
+      methodPath,
+      JSON.stringify({
+        app: { name: "app", workload: { mix_weights: { health: 100 } } },
+        database: { engine: "PostgreSQL" },
+      }),
+    );
     const scenario = {
-      health: { count: 10, rps: 5, p50_ms: 1, p95_ms: 2, p99_ms: 3 },
+      health: { count: 1200, rps: 600, p50_ms: 1, p95_ms: 2, p99_ms: 3 },
     };
     const record = (runtime, concurrency, rep, rps, parity = "0123456789abcdef") => ({
       runtime,
@@ -294,6 +300,21 @@ test("app aggregate publishes the best rep per concurrency with parity and scena
     const badScenarios = run(missingScenarios);
     assert.notEqual(badScenarios.status, 0);
     assert.match(badScenarios.stderr, /by_scenario|per-scenario/);
+
+    const wrongMix = good.slice();
+    wrongMix[0] = {
+      ...wrongMix[0],
+      by_scenario: { health: { ...scenario.health, count: scenario.health.count - 1 } },
+    };
+    const badMix = run(wrongMix);
+    assert.notEqual(badMix.status, 0);
+    assert.match(badMix.stderr, /mix_weights|scenario/);
+
+    const noisySpread = good.slice();
+    noisySpread[1] = { ...noisySpread[1], rps: 1400 };
+    const badSpread = run(noisySpread);
+    assert.notEqual(badSpread.status, 0);
+    assert.match(badSpread.stderr, /spread/);
   });
 });
 
@@ -465,6 +486,49 @@ test("validator rejects incomplete or inconsistent complete-stack app results", 
         },
         /sums to/,
       ],
+      [
+        "executed mix differs from quotas",
+        (d) => {
+          d.results_app.esrun.by_scenario.create.count += 1;
+        },
+        /by_scenario counts|mix_weights/,
+      ],
+      [
+        "nested by_concurrency scenario counts differ from quotas",
+        (d) => {
+          d.results_app.esrun.by_concurrency["16"].by_scenario.delete_open.count += 1;
+        },
+        /by_scenario counts|mix_weights/,
+      ],
+      [
+        "nested by_concurrency omits scenario breakdown",
+        (d) => {
+          delete d.results_app.esrun.by_concurrency["16"].by_scenario;
+        },
+        /by_scenario/,
+      ],
+      [
+        "spread above gate",
+        (d) => {
+          d.results_app.esrun.spread_pct = 25;
+        },
+        /spread/,
+      ],
+      [
+        "noisy per-concurrency CoV",
+        (d) => {
+          d.results_app.esrun.by_concurrency["16"].cov_pct = 25;
+        },
+        /cov/,
+      ],
+      [
+        "headline is not the highest-throughput concurrency",
+        (d) => {
+          d.results_app.esrun.concurrency = 16;
+          d.results_app.esrun.rps = d.results_app.esrun.by_concurrency["16"].rps;
+        },
+        /highest-throughput/,
+      ],
     ];
     for (const [name, mutate, pattern] of cases) {
       const candidate = structuredClone(base);
@@ -499,6 +563,25 @@ test("complete-stack app driver weights sum to 100 and match method extraction",
   }
   assert.ok(entries >= 20);
   assert.equal(total, 100);
+  assert.match(source, /fn quota_counts\(requests: u64\)/);
+  assert.match(source, /fn build_worker_sequence\(/);
+  assert.match(source, /fn build_schedule\(\s*requests: u64,\s*concurrency: usize,\s*seed: u64,\s*\)/);
+  assert.match(source, /build_schedule\(cfg\.warmup, concurrency/);
+  assert.match(source, /let plans = build_schedule\(cfg\.requests, concurrency, cfg\.seed\)\?;/);
+  assert.match(source, /worker\s*\.run\(&plan,/);
+  assert.doesNotMatch(source, /fn choose\(/);
+  assert.doesNotMatch(source, /name = "update_slot"|name = "detail_stable"/);
+});
+
+test("complete-stack warmup covers writes, cleans up, and keeps the initial order seed", () => {
+  const runner = read("app/run.sh");
+  assert.match(runner, /db-setup\.mjs" cleanup-warmup/);
+  assert.match(runner, /const initialSeed = seed;/);
+  assert.match(runner, /order_seed: initialSeed/);
+  const setup = read("app/db-setup.mjs");
+  assert.match(setup, /export async function cleanupWarmup/);
+  assert.match(setup, /DELETE FROM audit/);
+  assert.match(setup, /pg_get_serial_sequence\('items', 'id'\)/);
 });
 
 for (const name of ["rps.sh", "http2.sh"]) {

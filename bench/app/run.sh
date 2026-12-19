@@ -134,6 +134,7 @@ const concs = concArg.trim().split(/\s+/).map(Number);
 const runtimes = ["node", "bun", "deno", "esrun"];
 let seed = seedArg ? Number(seedArg) : (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0;
 if (!Number.isFinite(seed) || seed === 0) seed = 1;
+const initialSeed = seed;
 function next() {
   seed = (seed + 0x9e3779b9) >>> 0;
   let z = seed;
@@ -152,7 +153,7 @@ for (const concurrency of concs) {
     for (const runtime of order) entries.push({ concurrency, rep, runtime });
   }
 }
-fs.writeFileSync(outPath, JSON.stringify({ order_seed: seed, entries }));
+fs.writeFileSync(outPath, JSON.stringify({ order_seed: initialSeed, entries }));
 EOF
 ORDER_SEED="$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).order_seed)' "$WORK/plan.json")"
 log "plan: $REPS reps x concurrency [$CONCURRENCY_LIST], order seed $ORDER_SEED, $PIN_DESC"
@@ -268,6 +269,13 @@ while IFS=$'\t' read -r conc rep rt; do
     log "$rt conc=$conc rep=$rep warmup driver failed:"
     sed 's/^/  /' "$WORK/warmup.json.err" | tail -30 >&2
     sed 's/^/  /' "$slog" | tail -30 >&2
+    stop_server
+    exit 1
+  fi
+
+  if ! PG_URL="$PG_URL" node "$here/db-setup.mjs" cleanup-warmup >"$WORK/cleanup.json" 2>"$WORK/cleanup.err"; then
+    log "$rt conc=$conc rep=$rep warmup database cleanup failed:"
+    cat "$WORK/cleanup.err" >&2
     stop_server
     exit 1
   fi
