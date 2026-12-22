@@ -1323,7 +1323,10 @@ dependencies = [
  "md-5",
  "ml-dsa",
  "ml-kem",
+ "otf-2d-engine-draw",
  "otf-compress",
+ "otf-fonts-bundled",
+ "otf-fonts-core",
  "otf-pdf",
  "otf-pixels",
  "p256",
@@ -3051,10 +3054,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
+name = "otf-2d-engine-cache"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8310606ff250d8c3859ff1e77e6cb384e54b3b4403bc25211fd16ffb164175e0"
+
+[[package]]
 name = "otf-2d-engine-color"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "220cb4f0ded49d2c0f1e66c18c25cb7419c43795647e6a4ecceefc876462d8e1"
+
+[[package]]
+name = "otf-2d-engine-cpu"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5e2bbc0f4b3276506c35675bcc6146e5499fa686935a8eaf2851e3c891782ea"
+dependencies = [
+ "otf-2d-engine-cache",
+ "otf-2d-engine-color",
+ "otf-2d-engine-geom",
+ "otf-2d-engine-raster",
+ "otf-2d-engine-scene",
+]
+
+[[package]]
+name = "otf-2d-engine-draw"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "57c39ae0b5efd05f9bda2d36d755604bf7dacd97303db3b06464b8385b5c2189"
+dependencies = [
+ "otf-2d-engine-color",
+ "otf-2d-engine-geom",
+ "otf-2d-engine-scene",
+ "otf-fonts-core",
+ "otf-fonts-layout",
+ "otf-fonts-shape",
+]
 
 [[package]]
 name = "otf-2d-engine-geom"
@@ -3095,6 +3131,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "otf-fonts-bundled"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ae304d63294ddc8521996cd24503a89054653013bf3623e6eebf3e9775eef34a"
+dependencies = [
+ "otf-fonts-core",
+]
+
+[[package]]
 name = "otf-fonts-core"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3102,6 +3147,18 @@ checksum = "84519e2a800a51ec782b3cc68948fec4244a9a8cb802b206c3b52e1cc152de87"
 dependencies = [
  "read-fonts",
  "skrifa",
+]
+
+[[package]]
+name = "otf-fonts-layout"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06ca4d3cc8c5a0fed071a7313053c71239d20feec7c64c573946b931eea25983"
+dependencies = [
+ "icu_properties",
+ "icu_segmenter",
+ "otf-fonts-core",
+ "otf-fonts-shape",
 ]
 
 [[package]]
@@ -3226,6 +3283,10 @@ version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ff6f3b46387b25926422963ef17e8e4e1fe0d420c76db354cb9e467c4859870"
 dependencies = [
+ "otf-2d-engine-color",
+ "otf-2d-engine-cpu",
+ "otf-2d-engine-geom",
+ "otf-2d-engine-scene",
  "otf-pixels-codec-avif",
  "otf-pixels-codec-gif",
  "otf-pixels-codec-jpeg",

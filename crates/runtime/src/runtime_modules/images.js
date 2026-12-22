@@ -414,6 +414,236 @@ function overlayOf(entry) {
   return { image, placement };
 }
 
+// ---- draw (D283) -----------------------------------------------------------
+
+// The fields each step kind takes, on top of the style ones. Anything else is
+// a TypeError at the call, so a misspelt field is not silently ignored.
+const STYLE_FIELDS = ["fill", "stroke", "opacity", "transform"];
+const DRAW_FIELDS = {
+  rect: ["x", "y", "width", "height", "radius", ...STYLE_FIELDS],
+  ellipse: ["cx", "cy", "rx", "ry", ...STYLE_FIELDS],
+  line: ["points", ...STYLE_FIELDS],
+  path: ["d", ...STYLE_FIELDS],
+  image: ["input", "raw", "x", "y", "width", "height", "fit", "radius", "opacity"],
+  text: [
+    "text", "x", "y", "width", "height", "font", "align", "valign", "lineHeight",
+    "maxLines", "ellipsis", "direction", "background", "padding", ...STYLE_FIELDS,
+  ],
+  group: ["steps", "clip", "opacity", "transform"],
+};
+const DRAW_REQUIRED = {
+  rect: ["x", "y", "width", "height"],
+  ellipse: ["cx", "cy", "rx", "ry"],
+  line: ["points"],
+  path: ["d"],
+  image: ["input", "x", "y", "width", "height"],
+  text: ["text", "x", "y", "font"],
+  group: ["steps"],
+};
+// What 2D-Engine's drawing API cannot do yet: named, so the call fails
+// rather than drawing something else.
+const DRAW_NOT_YET = {
+  blend: "blend modes other than source-over are not supported in draw yet",
+  shadow: "shadows are not supported in draw yet",
+  shadows: "shadows are not supported in draw yet",
+};
+const DRAW_LIMITS = { steps: 10_000, depth: 32, text: 1 << 20, path: 1 << 20, fonts: 64, images: 64 };
+
+// A draw call's steps, checked for shape and normalised to `{ kind, ... }`.
+// Values only the host can judge — a CSS colour, a font, path data — are
+// checked there and reject the terminal with a RangeError naming the field.
+function drawSteps(steps, path, depth, state) {
+  if (!Array.isArray(steps)) throw new TypeError(`${path} must be an array of steps`);
+  if (depth > DRAW_LIMITS.depth) throw new RangeError(`draw: groups nest more than ${DRAW_LIMITS.depth} deep`);
+  return steps.map((step, i) => drawStep(step, `${path}[${i}]`, depth, state));
+}
+
+function drawStep(step, path, depth, state) {
+  if (step === null || typeof step !== "object" || Array.isArray(step)) {
+    throw new TypeError(`${path} must be an object such as { rect: { … } }`);
+  }
+  const keys = Object.keys(step);
+  if (keys.length !== 1 || !(keys[0] in DRAW_FIELDS)) {
+    throw new TypeError(`${path} must have exactly one key: ${Object.keys(DRAW_FIELDS).join(", ")}`);
+  }
+  if (++state.steps > DRAW_LIMITS.steps) throw new RangeError(`draw: more than ${DRAW_LIMITS.steps} steps`);
+  const kind = keys[0];
+  const at = `${path}.${kind}`;
+  const o = step[kind];
+  if (o === null || typeof o !== "object" || Array.isArray(o)) throw new TypeError(`${at} must be an object`);
+  for (const key of Object.keys(o)) {
+    if (o[key] === undefined) continue;
+    if (key in DRAW_NOT_YET) throw new TypeError(`${at}.${key}: ${DRAW_NOT_YET[key]}`);
+    if (!DRAW_FIELDS[kind].includes(key)) throw new TypeError(`${at}.${key} is not a ${kind} field`);
+  }
+  for (const key of DRAW_REQUIRED[kind]) {
+    if (o[key] === undefined || o[key] === null) throw new TypeError(`${at}.${key} is required`);
+  }
+  const out = { kind };
+  for (const [key, value] of Object.entries(o)) {
+    if (value === undefined || value === null) continue;
+    const field = `${at}.${key}`;
+    switch (key) {
+      case "steps":
+        out.steps = drawSteps(value, field, depth + 1, state);
+        break;
+      case "input": {
+        if (state.images.length >= DRAW_LIMITS.images) {
+          throw new RangeError(`draw: more than ${DRAW_LIMITS.images} image inputs`);
+        }
+        const image = value instanceof Image ? value : new Image(value, o.raw === undefined ? undefined : { raw: o.raw });
+        out.image = state.images.push(image) - 1;
+        break;
+      }
+      case "raw":
+        break;
+      case "text":
+        if (typeof value !== "string") throw new TypeError(`${field} must be a string`);
+        state.text += value.length;
+        if (state.text > DRAW_LIMITS.text) throw new RangeError(`draw: more than ${DRAW_LIMITS.text} characters of text`);
+        out.text = value;
+        break;
+      case "d":
+        if (typeof value !== "string") throw new TypeError(`${field} must be SVG path data`);
+        state.path += value.length;
+        if (state.path > DRAW_LIMITS.path) throw new RangeError(`draw: more than ${DRAW_LIMITS.path} characters of path data`);
+        out.d = value;
+        break;
+      case "font":
+      case "fit":
+      case "align":
+      case "valign":
+      case "direction":
+        if (typeof value !== "string") throw new TypeError(`${field} must be a string`);
+        out[key] = value;
+        break;
+      case "ellipsis":
+        out.ellipsis = Boolean(value);
+        break;
+      case "points":
+        if (!Array.isArray(value)) throw new TypeError(`${field} must be an array of [x, y] points`);
+        out.points = value.map((p, i) => drawPoint(p, `${field}[${i}]`));
+        break;
+      case "transform":
+        out.transform = drawMatrix(value, field);
+        break;
+      case "radius":
+        out.radius = Array.isArray(value) ? value.map((r, i) => finite(r, `${field}[${i}]`)) : finite(value, field);
+        break;
+      case "fill":
+      case "background":
+        out[key] = drawFill(value, field);
+        break;
+      case "stroke":
+        out.stroke = drawStroke(value, field);
+        break;
+      case "clip":
+        out.clip = drawClip(value, field, state);
+        break;
+      default:
+        out[key] = finite(value, field);
+    }
+  }
+  return out;
+}
+
+function drawPoint(value, what) {
+  if (!Array.isArray(value) || value.length !== 2) throw new TypeError(`${what} must be [x, y]`);
+  return [finite(value[0], `${what}[0]`), finite(value[1], `${what}[1]`)];
+}
+
+function drawMatrix(value, what) {
+  if (!Array.isArray(value) || value.length !== 6) throw new TypeError(`${what} must be [a, b, c, d, e, f]`);
+  return value.map((n, i) => finite(n, `${what}[${i}]`));
+}
+
+// A colour is a CSS colour string; a gradient is { linear: { from, to, stops } }
+// or { radial: { center, radius, stops } }, each stop [offset, colour].
+function drawFill(value, what) {
+  if (typeof value === "string") return value;
+  if (value === null || typeof value !== "object") throw new TypeError(`${what} must be a CSS colour string or a gradient`);
+  const kind = "linear" in value ? "linear" : "radial" in value ? "radial" : null;
+  if (kind === null) throw new TypeError(`${what} must be a CSS colour string, { linear } or { radial }`);
+  const g = value[kind];
+  const at = `${what}.${kind}`;
+  if (g === null || typeof g !== "object") throw new TypeError(`${at} must be an object`);
+  if (!Array.isArray(g.stops) || g.stops.length === 0) throw new TypeError(`${at}.stops must be a non-empty array`);
+  const out = {
+    stops: g.stops.map((stop, i) => {
+      if (!Array.isArray(stop) || stop.length !== 2 || typeof stop[1] !== "string") {
+        throw new TypeError(`${at}.stops[${i}] must be [offset, colour]`);
+      }
+      return [finite(stop[0], `${at}.stops[${i}][0]`), stop[1]];
+    }),
+  };
+  if (g.extend !== undefined) out.extend = String(g.extend);
+  if (kind === "linear") {
+    out.from = drawPoint(g.from, `${at}.from`);
+    out.to = drawPoint(g.to, `${at}.to`);
+  } else {
+    out.center = drawPoint(g.center, `${at}.center`);
+    out.radius = finite(g.radius, `${at}.radius`);
+  }
+  return { [kind]: out };
+}
+
+function drawStroke(value, what) {
+  const o = optionsObject(value, what);
+  if (o.color === undefined) throw new TypeError(`${what}.color is required`);
+  const out = { color: drawFill(o.color, `${what}.color`), width: finite(o.width, `${what}.width`) };
+  for (const key of ["cap", "join"]) if (o[key] !== undefined) out[key] = String(o[key]);
+  if (o.dash !== undefined) {
+    if (!Array.isArray(o.dash)) throw new TypeError(`${what}.dash must be an array of lengths`);
+    out.dash = o.dash.map((n, i) => finite(n, `${what}.dash[${i}]`));
+  }
+  if (o.dashOffset !== undefined) out.dashOffset = finite(o.dashOffset, `${what}.dashOffset`);
+  return out;
+}
+
+function drawClip(value, what, state) {
+  const o = optionsObject(value, what);
+  if ("rect" in o) {
+    const r = optionsObject(o.rect, `${what}.rect`);
+    const out = { x: finite(r.x, `${what}.rect.x`), y: finite(r.y, `${what}.rect.y`) };
+    out.width = finite(r.width, `${what}.rect.width`);
+    out.height = finite(r.height, `${what}.rect.height`);
+    if (r.radius !== undefined) {
+      out.radius = Array.isArray(r.radius) ? r.radius.map((n, i) => finite(n, `${what}.rect.radius[${i}]`)) : finite(r.radius, `${what}.rect.radius`);
+    }
+    return { rect: out };
+  }
+  if ("ellipse" in o) {
+    const e = optionsObject(o.ellipse, `${what}.ellipse`);
+    return { ellipse: { cx: finite(e.cx, `${what}.ellipse.cx`), cy: finite(e.cy, `${what}.ellipse.cy`), rx: finite(e.rx, `${what}.ellipse.rx`), ry: finite(e.ry, `${what}.ellipse.ry`) } };
+  }
+  if ("path" in o) {
+    const d = optionsObject(o.path, `${what}.path`).d;
+    if (typeof d !== "string") throw new TypeError(`${what}.path.d must be SVG path data`);
+    state.path += d.length;
+    if (state.path > DRAW_LIMITS.path) throw new RangeError(`draw: more than ${DRAW_LIMITS.path} characters of path data`);
+    return { path: { d } };
+  }
+  throw new TypeError(`${what} must be { rect }, { ellipse } or { path }`);
+}
+
+// Where the drawing lands: unset, one unit is one pixel from the top-left;
+// { left, top } offsets it; { dpi, unit } scales a drawing laid out in "pt",
+// "mm" or "px" (the CSS pixel); { transform } takes any matrix.
+function drawPlacement(value) {
+  if (value === undefined) return undefined;
+  const o = optionsObject(value, "placement");
+  if (o.transform !== undefined) return { transform: drawMatrix(o.transform, "placement.transform") };
+  if (o.dpi !== undefined) {
+    const dpi = finite(o.dpi, "placement.dpi");
+    if (!(dpi > 0)) throw new RangeError("placement.dpi must be positive");
+    if (!["pt", "mm", "px"].includes(o.unit)) throw new TypeError('placement.unit must be "pt", "mm" or "px"');
+    return { dpi, unit: o.unit };
+  }
+  if ((o.left === undefined) !== (o.top === undefined)) throw new TypeError("placement needs both left and top, or neither");
+  if (o.left === undefined) return undefined;
+  return { left: finite(o.left, "placement.left"), top: finite(o.top, "placement.top") };
+}
+
 const MIME = {
   jpeg: "image/jpeg",
   png: "image/png",
@@ -479,9 +709,26 @@ export class Image {
   // when the terminal was called, as without overlays.
   #snapshotSteps(pending) {
     return this.#steps.map((step) => {
+      if (step[0] === "draw") return ["draw", Image.#snapshotDraw(step[1], pending)];
       if (step[0] !== "composite") return step;
       return ["composite", step[1].map(({ image, placement }) => image.#snapshot(pending, placement))];
     });
+  }
+
+  // A draw call with its image inputs resolved as overlays are and its fonts
+  // read to bytes: a file() font through runtime:fs, under FileRead.
+  static #snapshotDraw(draw, pending) {
+    const fonts = draw.fonts.map((source, i) => {
+      if (source.file === undefined) return source.bytes.slice();
+      pending.push(source.file.bytes().then((bytes) => (fonts[i] = bytes)));
+      return undefined;
+    });
+    return {
+      steps: draw.steps,
+      placement: draw.placement,
+      fonts,
+      images: draw.images.map((image) => image.#snapshot(pending, {})),
+    };
   }
 
   // `placement` is filled in, not spread, so a file's bytes land in the
@@ -526,7 +773,7 @@ export class Image {
     const fromFile = this.#source.path !== undefined;
     const name = `image_${kind}${fromFile ? "_file" : ""}`;
     const invoke = (source, steps) => ops[name](source, this.#open, steps, ...rest, cancel);
-    if (!this.#steps.some((step) => step[0] === "composite")) {
+    if (!this.#steps.some((step) => step[0] === "composite" || step[0] === "draw")) {
       return invoke(fromFile ? this.#source.path : this.#source.bytes, this.#steps);
     }
     const pending = [];
@@ -892,6 +1139,36 @@ export class Image {
   composite(overlays) {
     if (!Array.isArray(overlays)) throw new TypeError("composite takes an array of overlays");
     return this.#with(["composite", overlays.map(overlayOf)]);
+  }
+
+  /**
+   * Draw shapes, text and images over this image, the first step lowest
+   * (D283). A step is one object naming its kind: `{ rect }`, `{ ellipse }`,
+   * `{ line }`, `{ path }`, `{ image }`, `{ text }` or `{ group }`. Options:
+   * `fonts`, font files (bytes, a Blob or a file(), read at the terminal),
+   * tried before the bundled Noto Sans; `placement`, where the drawing lands.
+   */
+  draw(steps, options) {
+    const o = optionsObject(options, "draw");
+    const state = { steps: 0, text: 0, path: 0, images: [] };
+    const normalised = drawSteps(steps, "steps", 1, state);
+    let fonts = [];
+    if (o.fonts !== undefined) {
+      if (!Array.isArray(o.fonts)) throw new TypeError("draw fonts must be an array of font files");
+      if (o.fonts.length > DRAW_LIMITS.fonts) throw new RangeError(`draw: more than ${DRAW_LIMITS.fonts} fonts`);
+      fonts = o.fonts.map((font, i) => {
+        if (typeof font === "string" || font instanceof URL) {
+          throw new TypeError(`draw fonts[${i}] must be bytes, a Blob or a file(), not a path`);
+        }
+        try {
+          return sourceOf(font);
+        } catch {
+          throw new TypeError(`draw fonts[${i}] must be bytes, a Blob or a file()`);
+        }
+      });
+    }
+    const placement = drawPlacement(o.placement);
+    return this.#with(["draw", { steps: normalised, fonts, images: state.images, placement }]);
   }
 
   /** Copy the source's EXIF into the output, which strips it by default. */

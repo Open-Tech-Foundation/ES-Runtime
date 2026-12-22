@@ -13,6 +13,20 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Added
 
+- **`image.draw()` in `runtime:images` (D283): shapes, text and images
+  over an image.** Steps are plain objects (`{ rect }`, `{ ellipse }`,
+  `{ line }`, `{ path }`, `{ image }`, `{ text }`, `{ group }`) with CSS
+  colours, linear and radial gradients, strokes, opacity and transforms.
+  Text takes the CSS `font` shorthand, wraps, aligns, cuts to `maxLines`
+  with an ellipsis and sets right to left where the text is. Fonts are lent
+  as bytes, a `Blob` or a `file()` (read under `--allow-read`), with Noto
+  Sans bundled as the fallback; system fonts are never read. `placement`
+  offsets the drawing or scales one laid out in points, millimetres or CSS
+  pixels to a DPI. Built on 2D-Engine's drawing API and Pixels' tiled
+  rendering, so translucency mixes in sRGB as in a browser and memory stays
+  bounded by the tiles in flight. Errors name the field as written
+  (`steps[0].group.steps[2].rect.width`).
+
 - **API stack benchmark.** A new `bench/app` section runs one
   shared Hono JSON API — Zod validation, `jose` HS256 JWTs, transactional
   writes with an audit table and PostgreSQL — unmodified on Node, Bun, Deno

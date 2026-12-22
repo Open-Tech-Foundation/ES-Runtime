@@ -69,7 +69,13 @@ serde-transcode = "1.1.1"
 brotli = "9"
 # runtime:images (DECISIONS.md D159). The 0.x minor is pinned, as its
 # embedding guide asks: a 0.x minor may change the API.
-otf-pixels = "0.8.0"
+otf-pixels = { version = "0.8.0", features = ["draw"] }
+# `image.draw()` (D283): 2D-Engine's stateless drawing API builds the scene
+# Pixels renders over the image; fonts are otf-fonts-core's, with Noto Sans
+# bundled (OFL-1.1) as the fallback when a call lends none.
+otf-2d-engine-draw = "0.4.0"
+otf-fonts-core = "0.7.0"
+otf-fonts-bundled = "0.7.0"
 # runtime:pdf (D190): pure Rust, `unsafe` forbidden, no I/O of its own.
 otf-pdf = "0.5.0"
 

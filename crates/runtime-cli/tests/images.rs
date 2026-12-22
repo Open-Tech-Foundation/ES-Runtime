@@ -726,3 +726,168 @@ w.onmessage = (e) => { console.log(e.data); w.terminate(); };
     );
     assert_eq!(out.trim(), "gif");
 }
+
+// ---- draw (D283) -----------------------------------------------------------
+
+/// Shapes, gradients, text, image inputs and groups land where they say, and
+/// translucency mixes in sRGB as a browser mixes it: 60 % white over black is
+/// 153, not linear light's 203. Bytes in and out need no capability.
+#[test]
+fn draw_paints_shapes_text_and_images() {
+    let out = run(
+        "images_draw_paint.mjs",
+        r##"
+import { Image } from "runtime:images";
+const canvas = (w, h, background) => new Image({ create: { width: w, height: h, channels: 3, background } });
+const logo = canvas(10, 10, "#00ff00");
+const drawn = canvas(400, 200, "#000000").draw([
+  { rect: { x: 10, y: 10, width: 100, height: 50, radius: 8, fill: "rgb(255 0 0)" } },
+  { rect: { x: 0, y: 100, width: 400, height: 20, fill: { linear: { from: [0, 0], to: [400, 0], stops: [[0, "#000"], [1, "#fff"]] } } } },
+  { text: { text: "Hello", x: 150, y: 20, font: "bold 24px sans-serif", fill: "white" } },
+  { image: { input: logo, x: 300, y: 150, width: 20, height: 20 } },
+  { group: { opacity: 0.6, steps: [{ rect: { x: 200, y: 150, width: 40, height: 40, fill: "white" } }] } },
+  { ellipse: { cx: 50, cy: 160, rx: 20, ry: 20, stroke: { color: "oklch(0.7 0.2 250)", width: 4 } } },
+]);
+const raw = await drawn.raw().bytes();
+const px = (x, y) => [...raw.slice((y * 400 + x) * 3, (y * 400 + x) * 3 + 3)];
+eq(px(50, 30), [255, 0, 0], "fill");
+eq(px(10, 10), [0, 0, 0], "rounded corner left clear");
+eq(px(310, 160), [0, 255, 0], "image input");
+eq(px(220, 170), [153, 153, 153], "60% white over black, in sRGB");
+eq(px(200, 110), [128, 128, 128], "gradient midpoint");
+eq(px(50, 160), [0, 0, 0], "a stroke leaves the inside");
+let lit = 0;
+for (let y = 15; y < 55; y++) for (let x = 150; x < 260; x++) if (px(x, y)[0] > 128) lit++;
+if (lit < 100) throw new Error(`text drew only ${lit} pixels`);
+eq((await drawn.metadata()).width, 400, "size kept");
+console.log("ok");
+"##,
+        &[],
+    );
+    assert_eq!(out.trim(), "ok");
+}
+
+/// A lent font is read through runtime:fs, under FileRead, and used: Hebrew,
+/// which the bundled Noto Sans lacks, draws differently once its font is
+/// lent. Bytes need no capability; a font that is not one is a RangeError
+/// naming it; a path string is refused at the call.
+#[test]
+fn draw_fonts_come_through_runtime_fs() {
+    place("NotoSansHebrew-Regular.ttf", "images_draw_hebrew.ttf");
+    place(
+        "NotoSansHebrew-Regular.ttf",
+        "images_draw_hebrew_denied.ttf",
+    );
+    let source = r##"
+import { Image } from "runtime:images";
+import { file } from "runtime:fs";
+const render = (fonts) => new Image({ create: { width: 200, height: 50, channels: 3, background: "#000" } })
+  .draw([{ text: { text: "שלום", x: 10, y: 10, font: "24px 'Noto Sans Hebrew'", fill: "#fff" } }], { fonts })
+  .raw().bytes();
+const bundled = await render([]);
+const lent = await render([file("images_draw_hebrew.ttf")]);
+const same = bundled.length === lent.length && bundled.every((b, i) => b === lent[i]);
+eq(same, false, "the lent font is used");
+const fromBytes = await render([await file("images_draw_hebrew.ttf").bytes()]);
+eq(fromBytes.every((b, i) => b === lent[i]), true, "bytes and file() lend the same font");
+await rejects(render([new Uint8Array([1, 2, 3])]), (e) => {
+  eq(e.name, "RangeError", "not a font");
+  if (!e.message.includes("fonts[0]")) throw new Error(e.message);
+}, "not a font");
+throws(() => render(["images_draw_hebrew.ttf"]), (e) => eq(e.name, "TypeError", "path string"), "path string");
+console.log("ok");
+"##;
+    assert_eq!(
+        run("images_draw_fonts.mjs", source, &["--allow-read=."]).trim(),
+        "ok"
+    );
+
+    let denied = exec(
+        "images_draw_fonts_denied.mjs",
+        r##"
+import { Image } from "runtime:images";
+import { file } from "runtime:fs";
+await new Image({ create: { width: 10, height: 10, channels: 3, background: "#000" } })
+  .draw([], { fonts: [file("images_draw_hebrew_denied.ttf")] }).png().bytes();
+"##,
+        &[],
+    );
+    assert!(
+        !denied.status.success(),
+        "a file() font without --allow-read must fail"
+    );
+    assert!(
+        stderr(&denied).contains("capability denied: FileRead"),
+        "{}",
+        stderr(&denied)
+    );
+}
+
+/// Shape errors are TypeErrors at the call and name the field as written;
+/// what only the host can judge (a colour, path data, a negative size) is a
+/// RangeError from the terminal naming it the same way. Limits are
+/// RangeErrors at the call. What 2D-Engine cannot draw yet is refused.
+#[test]
+fn draw_errors_name_the_field() {
+    let out = run(
+        "images_draw_errors.mjs",
+        r##"
+import { Image } from "runtime:images";
+const base = () => new Image({ create: { width: 20, height: 20, channels: 3, background: "#000" } });
+const named = (name, field) => (e) => {
+  eq(e.name, name, field);
+  if (!e.message.includes(field)) throw new Error(`${field} not in: ${e.message}`);
+};
+throws(() => base().draw([{ star: {} }]), named("TypeError", "steps[0]"), "kind");
+throws(() => base().draw([{ rect: { x: 0, y: 0, width: 5 } }]), named("TypeError", "steps[0].rect.height"), "required");
+throws(() => base().draw([{ rect: { x: 0, y: 0, width: 5, height: 5, fil: "red" } }]), named("TypeError", "steps[0].rect.fil"), "typo");
+throws(() => base().draw([{ rect: { x: 0, y: 0, width: 5, height: 5, shadows: [] } }]), named("TypeError", "shadows"), "shadows");
+throws(() => base().draw([{ group: { steps: [{ rect: { x: "1", y: 0, width: 5, height: 5 } }] } }]), named("TypeError", "steps[0].group.steps[0].rect.x"), "nested");
+const deep = (n) => (n === 0 ? [] : [{ group: { steps: deep(n - 1) } }]);
+throws(() => base().draw(deep(33)), named("RangeError", "32"), "depth");
+throws(() => base().draw(Array.from({ length: 10001 }, () => ({ rect: { x: 0, y: 0, width: 1, height: 1 } }))), named("RangeError", "10000"), "steps");
+throws(() => base().draw([], { fonts: Array.from({ length: 65 }, () => new Uint8Array(1)) }), named("RangeError", "64"), "fonts");
+throws(() => base().draw([], { placement: { dpi: 300, unit: "in" } }), named("TypeError", "placement.unit"), "unit");
+await rejects(base().draw([{ rect: { x: 0, y: 0, width: 5, height: 5, fill: "notacolour" } }]).png().bytes(), named("RangeError", "steps[0].rect.fill"), "colour");
+await rejects(base().draw([{ path: { d: "M 0 0 Q", fill: "red" } }]).png().bytes(), named("RangeError", "steps[0].path.d"), "path data");
+await rejects(base().draw([{ group: { steps: [{ rect: { x: 0, y: 0, width: -5, height: 5 } }] } }]).png().bytes(), named("RangeError", "steps[0].group.steps[0].rect.width"), "negative");
+await rejects(base().draw([{ text: { text: "a", x: 0, y: 0, font: "12px" } }]).png().bytes(), named("RangeError", "steps[0].text.font"), "font");
+console.log("ok");
+"##,
+        &[],
+    );
+    assert_eq!(out.trim(), "ok");
+}
+
+/// `placement` maps drawing units to pixels: an offset, a print unit at a
+/// DPI, or any matrix. A drawing over an animation draws on every frame.
+#[test]
+fn draw_placement_and_animation() {
+    let source = format!(
+        r##"
+import {{ Image }} from "runtime:images";
+const square = [{{ rect: {{ x: 0, y: 0, width: 10, height: 10, fill: "#fff" }} }}];
+const at = async (placement, x, y) => {{
+  const raw = await new Image({{ create: {{ width: 40, height: 40, channels: 3, background: "#000" }} }})
+    .draw(square, {{ placement }}).raw().bytes();
+  return raw[(y * 40 + x) * 3];
+}};
+eq([await at(undefined, 5, 5), await at(undefined, 15, 15)], [255, 0], "one unit a pixel");
+eq([await at({{ left: 20, top: 20 }}, 25, 25), await at({{ left: 20, top: 20 }}, 5, 5)], [255, 0], "offset");
+eq([await at({{ dpi: 192, unit: "px" }}, 15, 15), await at({{ dpi: 192, unit: "px" }}, 25, 25)], [255, 0], "CSS px at 2x");
+eq(await at({{ dpi: 144, unit: "pt" }}, 15, 15), 255, "points at 144 dpi");
+eq(await at({{ transform: [1, 0, 0, 1, 30, 0] }}, 35, 5), 255, "matrix");
+
+const anim = new Image({bytes}, {{ animated: true }});
+// The fixture is 8 px wide: a dot, so the frames stay different and the GIF
+// encoder keeps both.
+const dot = [{{ rect: {{ x: 0, y: 0, width: 2, height: 2, fill: "#fff" }} }}];
+eq((await anim.draw(dot).metadata()).frames, 2, "every frame drawn on");
+const drawn = await new Image(await anim.draw(dot).gif().bytes(), {{ animated: true }}).metadata();
+eq(drawn.frames, 2, "every frame kept in the file");
+console.log("ok");
+"##,
+        bytes = bytes_literal("animated.gif")
+    );
+    assert_eq!(run("images_draw_placement.mjs", &source, &[]).trim(), "ok");
+}

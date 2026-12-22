@@ -74,6 +74,28 @@ Its encoded bytes cross to the host with the base's, and a `file()` overlay is
 read in JavaScript through `runtime:fs` before the call, so the op that runs the
 pipeline only ever reads the file its own source names.
 
+## Drawing
+
+`draw` steps cross to the host with the rest of the chain, as plain data.
+There, 2D-Engine's drawing API turns them into a scene: text is shaped and
+wrapped by otf-fonts, path data parsed, every limit checked, all before a
+pixel is touched. Pixels then renders that scene over the image tile by
+tile. Each tile renders only its own window of the scene, so memory stays
+bounded by the tiles in flight, not by the image, and a tiled result is byte
+for byte the same as rendering the whole image at once.
+
+The scene composites in gamma-encoded sRGB, as CSS and Canvas 2D specify, so
+60 % white over black is 153, as a browser shows it. (2D-Engine's own model
+blends in linear light; a scene declares which applies, and a drawing
+declares sRGB.)
+
+**Fonts come only from the call.** Fonts are read from what `fonts` lends
+(through `runtime:fs`, under the read permission, when the terminal runs),
+then from Noto Sans compiled into the binary. The system's font directories
+are never read. Reading them would be a file read outside the permission
+model, and the same program would draw differently on every machine. The
+bundled faces are parsed once per process and shared by every call.
+
 ## Speed
 
 The [benchmarks](/docs/benchmarks#images) measure `runtime:images` against

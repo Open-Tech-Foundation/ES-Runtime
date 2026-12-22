@@ -81,6 +81,7 @@ Each returns a new `Image` and leaves the original unchanged.
 | `extend(n \| { top?, right?, bottom?, left?, extendWith?, background? })` | Grow the canvas by `n` on every side, or by each margin given. `extendWith` fills the margin with `"background"` (default), `"copy"` (the edge, repeated), `"repeat"` or `"mirror"`; `background` defaults to opaque black, and a translucent one adds alpha. |
 | `trim({ background?, threshold?, lineArt? })` | Cut away a border near `background` (default: the top-left pixel's colour), within `threshold` (default `10`). `lineArt` keeps one-pixel lines. The chain before it runs in memory, so trim after shrinking. `margin` is a `TypeError`. |
 | `composite(overlays)` | Draw images over this one. See [Composite](#composite). |
+| `draw(steps, options?)` | Draw shapes, text and images over this one. See [Drawing](#drawing). |
 | `frame(index)` | Frame `index` of an animation (counted from `page`), every transform so far applied, as a still. Past the last frame is a `RangeError` from the terminal. |
 | `stackFrames()` | Every frame of an animation, every transform so far applied, stacked top to bottom into one still. A still is unchanged. |
 | `timeout({ seconds })` | Stop each terminal call that runs longer than `seconds`, counted from the call; it rejects with a `TimeoutError`. `0` removes the deadline. See [Cancelling](#cancelling). |
@@ -110,6 +111,76 @@ as the base's are.
 ```js
 const watermarked = await new Image(photo)
   .composite([{ input: file("logo.png"), gravity: "southeast" }])
+  .jpeg()
+  .bytes();
+```
+
+## Drawing
+
+`draw(steps, { fonts?, placement? })` paints each step in order, the first
+lowest, and returns a new `Image`. A step is one object with one key naming
+its kind. Coordinates are drawing units, one pixel each unless `placement`
+says otherwise.
+
+| Step | Fields |
+| --- | --- |
+| `{ rect }` | `x`, `y`, `width`, `height`; `radius`: a number or `[topLeft, topRight, bottomRight, bottomLeft]` |
+| `{ ellipse }` | `cx`, `cy`, `rx`, `ry` |
+| `{ line }` | `points`: `[[x, y], …]`, an open line, stroked only |
+| `{ path }` | `d`: SVG path data |
+| `{ image }` | `input` (an `Image` or anything `new Image` takes; a `file()` is read at the terminal under **FileRead**), `raw`, `x`, `y`, `width`, `height`, `fit` (`"fill"` default, `"contain"`, `"cover"`, `"none"`), `radius`, `opacity` |
+| `{ text }` | `text`, `x`, `y`, `font`; `width` (wrap width), `height`, `align` (`"start"` default, `"end"`, `"left"`, `"right"`, `"center"`), `valign` (`"top"` default, `"middle"`, `"bottom"`), `lineHeight` (a multiple of the size), `maxLines`, `ellipsis`, `direction` (`"auto"` default, `"ltr"`, `"rtl"`), `background`, `padding` |
+| `{ group }` | `steps`; `clip` (`{ rect }`, `{ ellipse }` or `{ path: { d } }`), `opacity`, `transform` |
+
+Every step but `image` and `group` also takes the style fields:
+
+| Field | Description |
+| --- | --- |
+| `fill` | A CSS colour string (named, hex, `rgb()`, `hsl()`, `oklch()`, `oklab()`), `{ linear: { from: [x, y], to: [x, y], stops } }` or `{ radial: { center: [x, y], radius, stops } }`; each stop is `[offset, colour]`, and `extend` is `"pad"` (default), `"repeat"` or `"reflect"`. Text defaults to black; other shapes have no fill unless given one. |
+| `stroke` | `{ color, width, cap?, join?, dash?, dashOffset? }`: `cap` `"butt"` (default), `"round"` or `"square"`; `join` `"miter"` (default), `"round"` or `"bevel"`; `dash` a list of lengths. |
+| `opacity` | From 0 to 1. |
+| `transform` | `[a, b, c, d, e, f]`, applied to the step. |
+
+`font` is the CSS shorthand, as `ctx.font` takes it: `"bold 24px/1.3 Inter, sans-serif"`.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `fonts` | `[]` | Font files (TrueType, OpenType or a collection) as bytes, a `Blob` or a `runtime:fs` `file()`, read at the terminal; a `file()` needs **FileRead**. A path string is a `TypeError`. |
+| `placement` | one unit, one pixel, from the top-left | `{ left, top }` offsets the drawing; `{ dpi, unit }` scales a drawing laid out in `"pt"`, `"mm"` or `"px"` (the CSS pixel, 1/96 inch) to `dpi` pixels per inch; `{ transform: [a, b, c, d, e, f] }` takes any matrix. |
+
+Text uses the lent fonts first, by family name. Every family list ends in
+the bundled Noto Sans, and the generic families (`sans-serif`, `serif`,
+`monospace`, `system-ui`, …) resolve to it, so a family that matches nothing
+falls back rather than failing. The bundled fonts cover Latin, Greek and
+Cyrillic and common symbols; lend a font for any other script. A weight or
+style no face has is synthesized. No system font is ever read.
+
+Translucency mixes in sRGB, as in a browser or Canvas 2D. On an animation,
+every frame is drawn on.
+
+| Limit | Value |
+| --- | --- |
+| Steps, groups' included | 10,000 |
+| Group nesting | 32 |
+| Text, all steps | 1,048,576 characters; 10,000 in one text box |
+| Path data, all steps | 1,048,576 characters; 100,000 commands in one path |
+| Gradient stops | 256 |
+| Fonts, image inputs | 64 each |
+
+A misspelt or mistyped field is a `TypeError` at the call, naming it as
+written (`steps[0].group.steps[2].rect.height`). A value only the host can
+judge (a colour, a font, path data, a negative size, a font file that is not
+one) is a `RangeError` from the terminal, named the same way. `blend` and
+`shadows` are not supported yet and are a `TypeError`; a CMYK or spot colour
+is a `RangeError`.
+
+```js
+const card = await new Image(file("photo.jpg"))
+  .resize(1200, 630, { fit: "cover" })
+  .draw([
+    { rect: { x: 0, y: 450, width: 1200, height: 180, fill: "rgb(15 23 42 / 0.75)" } },
+    { text: { text: "Summer sale", x: 60, y: 480, width: 1080, font: "bold 64px sans-serif", fill: "white" } },
+  ])
   .jpeg()
   .bytes();
 ```

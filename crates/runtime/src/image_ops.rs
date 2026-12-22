@@ -44,6 +44,9 @@ use otf_pixels::{
 use crate::Result;
 use crate::blocking::offload;
 
+#[path = "image_draw.rs"]
+mod draw;
+
 /// Where the encoded bytes come from.
 enum Source {
     Bytes(Vec<u8>),
@@ -205,6 +208,8 @@ enum Step {
     },
     /// Overlays in drawing order, the first lowest.
     Composite(Vec<OverlayStep>),
+    /// Shapes, text and images drawn over the image (D283).
+    Draw(Box<draw::DrawStep>),
 }
 
 /// One `composite` overlay: a whole pipeline of its own, already in bytes —
@@ -569,6 +574,7 @@ fn apply(image: Image, step: Step, cancel: &Cancel) -> std::result::Result<Image
                 .collect::<std::result::Result<Vec<_>, PixelsError>>()?;
             image.composite_overlays(overlays)
         }
+        Step::Draw(step) => draw::apply(image, *step, cancel)?,
     })
 }
 
@@ -1164,6 +1170,7 @@ fn parse_step(value: &Value) -> std::result::Result<Step, OpError> {
                     .collect::<std::result::Result<_, _>>()?,
             )
         }
+        "draw" => Step::Draw(Box::new(draw::parse(parts.get(1))?)),
         other => return Err(OpError::type_error(format!("unknown image step {other:?}"))),
     })
 }

@@ -54,7 +54,13 @@ allow = [
     # it had been failing the gate unnoticed until the licence audit in D67.
     "BSL-1.0",
 ]
-exceptions = []
+# The bundled Noto Sans that `image.draw()` falls back to (D283) is font data
+# under the SIL Open Font License 1.1: permissive for embedding and
+# redistribution, but not on the list above, so it is allowed for this one
+# crate rather than everywhere.
+exceptions = [
+    { crate = "otf-fonts-bundled", allow = ["OFL-1.1"] },
+]
 
 [bans]
 # Surface duplicate versions (bloat / audit-surface) without failing the build
