@@ -5730,7 +5730,7 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 
 **Rejected:** rewriting the SQL text, in the runtime or in each adapter, which means finding the target in text the engine is about to parse anyway. A vendored `turso_core`, a large crate to carry for one line.
 
-**Consequences:** a statement inside a trigger is still affected, since the parsed form of a trigger's `UPDATE` has no place for an alias. The dialect goes when the engine folds the name itself; `update_and_delete_find_columns_of_a_table_with_capitals_in_its_name` says whether it does.
+**Consequences:** the parsed form of a trigger's `UPDATE` or `DELETE` has no place for an alias, so there the name itself is put in lower case, and is stored so in the trigger's text (D291). A trigger already in the file, made by an earlier version or another program, is not parsed through the dialect and is affected until it is created again. The dialect goes when the engine folds the name itself; `update_and_delete_find_columns_of_a_table_with_capitals_in_its_name` says whether it does.
 
 ### D287 — Prisma 7: a driver adapter, and a plugin for its one WASM import · *Accepted (2026-12-22)* · *applies D284*
 
@@ -5788,3 +5788,15 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - **Migrations are Kysely's `Migrator`.** On CockroachDB, whose lack of advisory locks (D289) would fail it with an unknown function, the dialect says so, and `migrationLock: false` turns the lock off for whoever runs migrations from one place.
 
 **Rejected:** finding a `db` used inside its own transaction on a single connection, as Drizzle's adapter does. Kysely runs the callback itself, so the driver cannot mark what runs inside it; the query waits for the transaction, as with Kysely's own SQLite dialect.
+
+### D291 — `runtime:db`: `PRAGMA foreign_key_check` is ours, and a PostgreSQL `infinity` is a number · *Accepted (2026-12-22)* · *amends D56*
+
+**Context:** `turso_core` has no `foreign_key_check`, and ignores a pragma it does not know, as SQLite does. The check therefore found nothing in any database, which is the answer that says the data is sound; SQLite's own procedure for rebuilding a table ends with it. Separately, a PostgreSQL date, timestamp or interval can be `infinity`, which `Temporal` and `Date` cannot, and reading one threw.
+
+**Decision:**
+
+- **The SQLite provider answers `PRAGMA foreign_key_check` itself,** from the engine's own `foreign_key_list`: for each key, the rows where it is set and has no parent, with SQLite's columns and its "foreign key mismatch" error. Each key is a query of its own; 600 of them in one `UNION ALL` overflowed the engine's stack.
+- **`infinity` is read as `Infinity`, and `-infinity` as `-Infinity`,** with Temporal values and with `temporal: false`, alone and in arrays. The driver already sent those numbers as those words, so a value read can be written back. It is what `pg` returns.
+- **The adapters keep their ORM's answer:** Drizzle's columns are given the word, as they are on `pg`. Prisma's `DateTime` cannot hold it, so reading one is an error that names it.
+
+**Rejected:** refusing `foreign_key_check`, which would be honest and would stop every migration that ends with it. `null` for an infinite date, which says there is none.

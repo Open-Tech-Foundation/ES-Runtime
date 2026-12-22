@@ -454,7 +454,8 @@ declare module "runtime:db" {
   /**
    * What a PostgreSQL column can produce: wider than {@link DbOutput}, since
    * `timestamptz` decodes to a `Temporal.Instant`, `jsonb` to the document and
-   * an array type to an array.
+   * an array type to an array. A date, timestamp or interval that is `infinity`
+   * or `-infinity` is the number `Infinity` or `-Infinity`.
    */
   export type PgValue = DbOutput | boolean | Date | readonly unknown[] | object;
 

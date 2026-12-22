@@ -42,6 +42,37 @@ function pgText(bytes, _view, start, length) {
   return PG_DECODER.decode(bytes.subarray(start, start + length));
 }
 
+/// PostgreSQL's `infinity` and `-infinity`, which dates, timestamps and
+/// intervals can all hold and neither `Date` nor Temporal can: the numbers
+/// JavaScript has for them. On the wire they are the type's extreme values.
+const PG_INFINITE_TEXT = { infinity: Infinity, "-infinity": -Infinity };
+const PG_INT32_MAX = 0x7fffffff;
+const PG_INT32_MIN = -0x80000000;
+const PG_INT64_MAX = 0x7fffffffffffffffn;
+const PG_INT64_MIN = -0x8000000000000000n;
+
+function pgFiniteText(decode) {
+  return (t) => PG_INFINITE_TEXT[t] ?? decode(t);
+}
+
+function pgFiniteDays(decode) {
+  return (_b, view, start) => {
+    const days = view.getInt32(start);
+    if (days === PG_INT32_MAX) return Infinity;
+    if (days === PG_INT32_MIN) return -Infinity;
+    return decode(days);
+  };
+}
+
+function pgFiniteMicros(decode) {
+  return (_b, view, start) => {
+    const micros = view.getBigInt64(start);
+    if (micros === PG_INT64_MAX) return Infinity;
+    if (micros === PG_INT64_MIN) return -Infinity;
+    return decode(micros);
+  };
+}
+
 /// Decoders written against text rather than byte spans, because array
 /// elements arrive as substrings of the array literal.
 const PG_FROM_TEXT = {
@@ -60,9 +91,9 @@ const PG_FROM_TEXT = {
   [OID.numeric]: (t) => t,
   [OID.json]: JSON.parse,
   [OID.jsonb]: JSON.parse,
-  [OID.timestamptz]: (t) => new Date(t),
-  [OID.timestamp]: (t) => new Date(`${t}Z`),
-  [OID.date]: (t) => t,
+  [OID.timestamptz]: pgFiniteText((t) => new Date(t)),
+  [OID.timestamp]: pgFiniteText((t) => new Date(`${t}Z`)),
+  [OID.date]: pgFiniteText((t) => t),
   [OID.time]: (t) => t,
   [OID.bytea]: (t) => {
     if (!t.startsWith("\\x")) return PG_ENCODER.encode(t);
@@ -145,6 +176,10 @@ const PG_EPOCH_MS = 946_684_800_000;
 const PG_EPOCH_US = 946_684_800_000_000n;
 const PG_EPOCH_DATE = "2000-01-01";
 
+function dateFromMicros(micros) {
+  return new Date(Number(micros / 1000n) + PG_EPOCH_MS);
+}
+
 function instantFromMicros(micros) {
   return Temporal.Instant.fromEpochNanoseconds((micros + PG_EPOCH_US) * 1000n);
 }
@@ -166,41 +201,45 @@ const PG_BINARY = {
     for (let i = 0; i < 16; i++) hex += bytes[start + i].toString(16).padStart(2, "0");
     return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
   },
-  [OID.timestamptz]: (_b, view, start) =>
-    new Date(Number(view.getBigInt64(start) / 1000n) + PG_EPOCH_MS),
-  [OID.timestamp]: (_b, view, start) =>
-    new Date(Number(view.getBigInt64(start) / 1000n) + PG_EPOCH_MS),
+  [OID.timestamptz]: pgFiniteMicros(dateFromMicros),
+  [OID.timestamp]: pgFiniteMicros(dateFromMicros),
   // A calendar day, not an instant: the same `YYYY-MM-DD` the text format sends.
-  [OID.date]: (_b, view, start) =>
-    new Date(view.getInt32(start) * 86_400_000 + PG_EPOCH_MS).toISOString().slice(0, 10),
+  [OID.date]: pgFiniteDays((days) =>
+    new Date(days * 86_400_000 + PG_EPOCH_MS).toISOString().slice(0, 10),
+  ),
 };
 
 /// Text decoders that produce Temporal values. PostgreSQL writes a space where
 /// ISO wants a `T`, and `+00` where it wants `+00:00`.
 const PG_FROM_TEXT_TEMPORAL = {
-  [OID.date]: (t) => Temporal.PlainDate.from(t),
+  [OID.date]: pgFiniteText((t) => Temporal.PlainDate.from(t)),
   [OID.time]: (t) => Temporal.PlainTime.from(t),
-  [OID.timestamp]: (t) => Temporal.PlainDateTime.from(t.replace(" ", "T")),
-  [OID.timestamptz]: (t) => Temporal.Instant.from(t.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00")),
+  [OID.timestamp]: pgFiniteText((t) => Temporal.PlainDateTime.from(t.replace(" ", "T"))),
+  [OID.timestamptz]: pgFiniteText((t) =>
+    Temporal.Instant.from(t.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00")),
+  ),
   // ISO-8601, because the connection asks the server for that style.
-  [OID.interval]: (t) => Temporal.Duration.from(t),
+  [OID.interval]: pgFiniteText((t) => Temporal.Duration.from(t)),
 };
 
 /// Binary decoders that produce Temporal values.
 const PG_BINARY_TEMPORAL = {
-  [OID.date]: (_b, view, start) =>
-    Temporal.PlainDate.from(PG_EPOCH_DATE).add({ days: view.getInt32(start) }),
+  [OID.date]: pgFiniteDays((days) => Temporal.PlainDate.from(PG_EPOCH_DATE).add({ days })),
   [OID.time]: (_b, view, start) =>
     Temporal.PlainTime.from("00:00:00").add({ microseconds: Number(view.getBigInt64(start)) }),
-  [OID.timestamp]: (_b, view, start) =>
-    instantFromMicros(view.getBigInt64(start)).toZonedDateTimeISO("UTC").toPlainDateTime(),
-  [OID.timestamptz]: (_b, view, start) => instantFromMicros(view.getBigInt64(start)),
+  [OID.timestamp]: pgFiniteMicros((micros) =>
+    instantFromMicros(micros).toZonedDateTimeISO("UTC").toPlainDateTime(),
+  ),
+  [OID.timestamptz]: pgFiniteMicros(instantFromMicros),
   // Months, days and microseconds stay separate: a month is not thirty days.
   // Split into hours/minutes/seconds so it prints as the text path does.
   [OID.interval]: (_b, view, start) => {
     const total = view.getBigInt64(start);
     const days = view.getInt32(start + 8);
     const months = view.getInt32(start + 12);
+    // Infinite only when all three are: a long finite one may max out one.
+    if (total === PG_INT64_MAX && days === PG_INT32_MAX && months === PG_INT32_MAX) return Infinity;
+    if (total === PG_INT64_MIN && days === PG_INT32_MIN && months === PG_INT32_MIN) return -Infinity;
     const hours = Number(total / 3_600_000_000n);
     const afterHours = total % 3_600_000_000n;
     const minutes = Number(afterHours / 60_000_000n);

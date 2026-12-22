@@ -191,7 +191,7 @@ pub(crate) fn install(
                 slots.checkin(id, connection);
                 Ok(match result {
                     Ok(started) => started_value(started, status, aside),
-                    Err(failure) => failure_value(failure, aside),
+                    Err(failure) => failed_exchange(failure, status, aside),
                 })
             })
         }))?;
@@ -220,7 +220,7 @@ pub(crate) fn install(
                         push_aside(&mut out, aside);
                         Value::Object(out)
                     }
-                    Err(failure) => failure_value(failure, aside),
+                    Err(failure) => failed_exchange(failure, status, aside),
                 })
             })
         }))?;
@@ -248,7 +248,7 @@ pub(crate) fn install(
                         push_aside(&mut out, aside);
                         Value::Object(out)
                     }
-                    Err(failure) => failure_value(failure, aside),
+                    Err(failure) => failed_exchange(failure, status, aside),
                 })
             })
         }))?;
@@ -283,7 +283,7 @@ pub(crate) fn install(
                         push_aside(&mut out, aside);
                         Value::Object(out)
                     }
-                    Err(failure) => failure_value(failure, aside),
+                    Err(failure) => failed_exchange(failure, status, aside),
                 })
             })
         }))?;
@@ -357,7 +357,7 @@ pub(crate) fn install(
                         push_aside(&mut out, aside);
                         Value::Object(out)
                     }
-                    Err(failure) => failure_value(failure, aside),
+                    Err(failure) => failed_exchange(failure, status, aside),
                 })
             })
         }))?;
@@ -518,6 +518,17 @@ fn answer(failure: Failure, aside: Aside) -> std::result::Result<Value, OpError>
         }
         other => Ok(failure_value(other, aside)),
     }
+}
+
+/// A failure in an exchange, with the transaction status it left: the server
+/// answers a failed statement with a `ReadyForQuery` too, and inside a
+/// transaction that is where `T` becomes `E`.
+fn failed_exchange(failure: Failure, status: u8, aside: Aside) -> Value {
+    let mut value = failure_value(failure, aside);
+    if let Value::Object(out) = &mut value {
+        out.push(("status".to_string(), status_value(status)));
+    }
+    value
 }
 
 fn failure_value(failure: Failure, aside: Aside) -> Value {

@@ -59,7 +59,7 @@ and the URL over the `PG*` environment variables, which are read only with the
 | `connectTimeout` | `number` | Milliseconds for the connection and its handshake. Default `10000`; `0` waits forever. The URL's `connect_timeout` is in seconds. |
 | `statementTimeout` | `number` | Milliseconds, enforced by the server on every statement. |
 | `preparedStatementCacheSize` | `number` | Prepared statements kept per connection. Default `100`; `0` prepares every query. |
-| `temporal` | `boolean` | Decode dates and times to Temporal values (default) or to `Date` and strings. |
+| `temporal` | `boolean` | Decode dates and times to Temporal values (default) or to `Date` and strings. `infinity` is the number `Infinity` in both, except an `interval`, which stays a string with `false`. |
 | `applicationName` | `string` | Reported to the server as `application_name`. |
 
 A `postgres` connection also has `executeScript(sql)` (several statements, no

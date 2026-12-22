@@ -153,4 +153,14 @@ is(
 );
 is(describeError(new TypeError("no")), undefined, "not a database error");
 
+for (const oid of [1082, 1114, 1184]) {
+  let message;
+  try {
+    fromDriver(-Infinity, oid);
+  } catch (error) {
+    message = error.message;
+  }
+  is(message, "the date -infinity is not one a DateTime can hold", `an infinite date, ${oid}`);
+}
+is(fromDriver(Infinity, 701), Infinity, "an infinite float is a number");
 if (report("values") > 0) throw new Error("failed");

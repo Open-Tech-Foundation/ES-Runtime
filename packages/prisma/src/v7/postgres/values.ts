@@ -80,6 +80,13 @@ function scalar(value: unknown, oid: number): unknown {
   switch (typeof value) {
     case "bigint":
       return value.toString();
+    case "number":
+      if (!Number.isFinite(value) && (SCALARS[oid] === Day || SCALARS[oid] === DateTime)) {
+        throw new RangeError(
+          `the date ${value > 0 ? "infinity" : "-infinity"} is not one a DateTime can hold`,
+        );
+      }
+      return value;
     case "string":
       // "$1,234.50": Prisma wants the number.
       if (oid === MONEY) return value.replace(/[^\d.-]/g, "");

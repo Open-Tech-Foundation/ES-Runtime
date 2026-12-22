@@ -142,6 +142,20 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **PostgreSQL `connection.status` is `E` after a statement fails in a
+  transaction.** It stayed `T` until the next statement that succeeded.
+
+- **A PostgreSQL `infinity` can be read (D291).** An infinite date, timestamp or
+  interval is `Infinity` or `-Infinity`, where reading one threw.
+
+- **`PRAGMA foreign_key_check` works on `sqlite` (D291).** It reported no rows
+  whatever the tables held.
+
+- **An `UPDATE` or `DELETE` inside a SQLite trigger finds the columns of a table
+  with capitals in its name (D286).** The statement that fired the trigger
+  failed with `no such table`. A trigger created before this needs creating
+  again.
+
 - **MySQL dates with a zero month or day are readable.** One such as
   `2026-00-00` threw; with `temporal: false` it became another date. It is now
   text, as `0000-00-00` was.

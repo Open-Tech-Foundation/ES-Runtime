@@ -21,6 +21,9 @@ is(toDriverValue(new Date(0), 1184), "1970-01-01 00:00:00.000+00", "Date with a 
 is(toDriverValue(new Date(0), 1114), "1970-01-01 00:00:00.000", "Date without one");
 is(toDriverValue([new Date(0), null], 1115), ["1970-01-01 00:00:00.000", null], "an array");
 ok(Number.isNaN(toDriverValue(new Date(Number.NaN), 1184).getTime()), "an invalid Date passes");
+is(toDriverValue(Infinity, 1184), "infinity", "infinity");
+is(toDriverValue([-Infinity, null], 1182), ["-infinity", null], "-infinity in an array");
+is(toDriverValue(Infinity, 701), Infinity, "an infinite float is a number");
 is(toDriverValue({ a: 1 }, 3802), { a: 1 }, "a document is left alone");
 is(toDriverValue(null, 1184), null, "null");
 is(toDriverValue("x", 25), "x", "text");

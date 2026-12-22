@@ -90,6 +90,63 @@ const changed = await db.transaction(async (tx) => {
   return tx.execute("UPDATE native_t SET x = x + 1");
 });
 is([changed.changes, db.status], [2, "I"], "a transaction commits and the connection is idle");
+
+// A failed statement leaves its transaction failed, and says so.
+await db.execute("BEGIN");
+is(db.status, "T", "in a transaction");
+for (const failing of [
+  () => db.query("SELECT 1/0"),
+  () => db.executeScript("SELECT 1; SELECT 1/0"),
+  // Fails after rows have been read.
+  async () => (await db.query("SELECT 1/(40000-n) FROM generate_series(1, 90000) n")).toArray(),
+]) {
+  await db.execute("SAVEPOINT s");
+  await failing().catch(() => {});
+  is([db.status, db.reusable], ["E", false], "a failure leaves the transaction failed");
+  await db.execute("ROLLBACK TO s");
+  is(db.status, "T", "and a savepoint brings it back");
+}
+await db.execute("ROLLBACK");
+await db.query("SELECT 1/0").catch(() => {});
+is([db.status, db.reusable], ["I", true], "outside a transaction, a failure leaves nothing");
+
+// `infinity`, which neither Temporal nor Date has, is JavaScript's own. In
+// binary, in text, and in arrays.
+const endless = `SELECT 'infinity'::timestamptz AS a, '-infinity'::timestamp AS b,
+  'infinity'::date AS c, '-infinity'::date AS d,
+  ARRAY['infinity', NULL, '-infinity']::timestamptz[] AS e, ARRAY['infinity']::date[] AS f`;
+const infinite = [
+  Infinity,
+  -Infinity,
+  Infinity,
+  -Infinity,
+  [Infinity, null, -Infinity],
+  [Infinity],
+];
+for (const options of [
+  {},
+  { temporal: false },
+  { preparedStatementCacheSize: 0 },
+  { preparedStatementCacheSize: 0, temporal: false },
+]) {
+  const c = await connect(url, { driver: postgres, ...options });
+  is(
+    (await (await c.query(endless)).first()).values(),
+    infinite,
+    `infinity, ${JSON.stringify(options)}`,
+  );
+  const back = await c.query(
+    "SELECT $1::timestamptz = 'infinity' AS a, $2::date = '-infinity' AS b",
+    [Infinity, -Infinity],
+  );
+  is((await back.first()).values(), [true, true], "and binds as itself");
+  if (Number(c.parameters.server_version.split(".")[0]) >= 17) {
+    const spans = await c.query("SELECT 'infinity'::interval AS a, '-infinity'::interval AS b");
+    const expected = options.temporal === false ? ["infinity", "-infinity"] : [Infinity, -Infinity];
+    is((await spans.first()).values(), expected, "an interval too");
+  }
+  await c.close();
+}
 await db.close();
 
 // Scripts: several statements, one string, each reporting its command.

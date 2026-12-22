@@ -194,8 +194,8 @@ try {
 - **A `timestamp` in `string` mode** is always in UTC
   (`2026-01-02 03:04:05.678+00`, and on MySQL without the `+00`), whatever the session's time zone.
 - **An `interval`** is an ISO 8601 string (`P1DT2H`).
-- **An `infinity` timestamp or date** cannot be read, because `Temporal` has no
-  such value.
+- **An `infinity` timestamp or date** is the string `infinity` in `string` mode,
+  and an invalid `Date` in `date` mode, as on Node.
 - **SQLite `blob()` columns** need Node's `Buffer`, which esrun does not have.
   Declare one with `customType`:
 

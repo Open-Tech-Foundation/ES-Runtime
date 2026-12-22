@@ -1986,3 +1986,122 @@ fn update_and_delete_find_columns_of_a_table_with_capitals_in_its_name() {
         ]
     );
 }
+
+/// The same inside a trigger, whose statements have no alias to give.
+#[test]
+fn a_trigger_finds_columns_of_a_table_with_capitals_in_its_name() {
+    let out = run(
+        "trigger-capitals",
+        r#"
+        import { connect, sqlite } from "runtime:db";
+        const open = () => connect("sqlite:./app.db", { driver: sqlite });
+        let db = await open();
+        await db.executeScript(`
+          CREATE TABLE User (id INTEGER PRIMARY KEY, posts INT DEFAULT 0);
+          CREATE TABLE "Order" (id INTEGER PRIMARY KEY, userId INT);
+          CREATE TABLE Post (id INTEGER PRIMARY KEY, userId INT);
+          INSERT INTO User (id) VALUES (1), (2);
+          CREATE TRIGGER Added AFTER INSERT ON Post BEGIN
+            UPDATE User SET posts = User.posts + 1 WHERE User.id = NEW.userId;
+            INSERT INTO "Order" VALUES (NEW.id, NEW.userId);
+          END;
+          CREATE TRIGGER Removed AFTER DELETE ON Post BEGIN
+            DELETE FROM "Order" WHERE "Order".id = OLD.id;
+          END;
+        `);
+        const show = async () => {
+          const users = await (await db.query("SELECT User.posts FROM User ORDER BY id")).toArray();
+          const orders = await (await db.query('SELECT id FROM "Order"')).toArray();
+          console.log(users.map((r) => r.posts).join(","), orders.map((r) => r.id).join(","));
+        };
+        await db.execute("INSERT INTO Post VALUES (10, 1), (11, 2), (12, 2)");
+        await show();
+        // Read back from the file, and after the table is renamed.
+        await db.close();
+        db = await open();
+        await db.execute("DELETE FROM Post WHERE Post.id = 11");
+        await show();
+        await db.execute("ALTER TABLE User RENAME TO Member");
+        await db.execute("INSERT INTO Post VALUES (13, 1)");
+        console.log((await (await db.query("SELECT posts FROM Member WHERE id = 1")).first()).posts);
+        await db.close();
+        "#,
+        &[],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(
+        stdout(&out).lines().collect::<Vec<_>>(),
+        ["1,2 10,11,12", "1,2 10,12", "2"]
+    );
+}
+
+/// The engine ignores `PRAGMA foreign_key_check`, so it found nothing in any
+/// database. The engine keeps table names in lower case, so those are the
+/// names here.
+#[test]
+fn foreign_key_check_reports_rows_without_a_parent() {
+    let out = run(
+        "fk-check",
+        r#"
+        import { connect, sqlite } from "runtime:db";
+        const db = await connect("sqlite:./app.db", { driver: sqlite });
+        const check = async (q = "PRAGMA foreign_key_check") => {
+          const rows = await (await db.query(q)).toArray();
+          console.log(rows.map((r) => r.values().join(":")).sort().join(" ") || "none");
+        };
+        await check();
+        await db.executeScript(`
+          CREATE TABLE User (id INTEGER PRIMARY KEY, email TEXT COLLATE NOCASE UNIQUE);
+          CREATE TABLE Pair (a INT, b INT, PRIMARY KEY (b, a));
+          CREATE TABLE "It's ""odd""" (id INTEGER PRIMARY KEY, "user id" INT REFERENCES User,
+            email TEXT REFERENCES User (email));
+          CREATE TABLE Child (id INTEGER PRIMARY KEY, x INT, y INT, up INT REFERENCES Child (id),
+            FOREIGN KEY (x, y) REFERENCES Pair);
+          CREATE TABLE Lost (id INTEGER PRIMARY KEY, n INT REFERENCES Nowhere (id));
+          INSERT INTO User VALUES (1, 'Ada@x');
+          INSERT INTO Pair VALUES (1, 2);
+          INSERT INTO "It's ""odd""" VALUES (1, 1, 'ada@X'), (2, 9, NULL), (3, NULL, 'bob@x');
+          INSERT INTO Child VALUES (1, 2, 1, 1), (2, 1, 2, 1), (3, 1, NULL, 8);
+          INSERT INTO Lost VALUES (5, 1), (6, NULL);
+        `);
+        await check();
+        await check("pragma main.Foreign_Key_Check('child') -- one table");
+        await check("PRAGMA foreign_key_check(User)");
+        const rows = await db.query("PRAGMA foreign_key_check(Lost)");
+        console.log(rows.columns.map((c) => c.name).join(","));
+        console.log(JSON.stringify((await rows.toArray())[0].toObject()));
+        // Asked again, it looks again: at the rows, and at the schema.
+        await db.executeScript("DELETE FROM Lost; CREATE TABLE Nowhere (id INTEGER PRIMARY KEY)");
+        await check("PRAGMA foreign_key_check(Lost)");
+        await db.execute("INSERT INTO Lost VALUES (7, 1)");
+        await check("PRAGMA foreign_key_check(Lost)");
+        console.log((await (await db.query("SELECT 'foreign_key_check' AS a")).first()).a);
+        // As many keys as a large schema has.
+        const many = Array.from({ length: 600 }, (_, i) =>
+          `CREATE TABLE t${i} (id INTEGER PRIMARY KEY, u INT REFERENCES User (id));`);
+        await db.executeScript(many.join("") + "INSERT INTO t599 VALUES (1, 77)");
+        console.log((await (await db.query("PRAGMA foreign_key_check")).toArray()).length);
+        await db.execute("CREATE TABLE Bad (x INT REFERENCES Pair)");
+        await check("PRAGMA foreign_key_check(Bad)").catch((e) => console.log(e.message));
+        await db.close();
+        "#,
+        &[],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(
+        stdout(&out).lines().collect::<Vec<_>>(),
+        [
+            "none",
+            "child:2:pair:0 child:3:child:1 it's \"odd\":2:user:1 it's \"odd\":3:user:0 lost:5:nowhere:0",
+            "child:2:pair:0 child:3:child:1",
+            "none",
+            "table,rowid,parent,fkid",
+            r#"{"table":"lost","rowid":5,"parent":"nowhere","fkid":0}"#,
+            "none",
+            "lost:7:nowhere:0",
+            "foreign_key_check",
+            "6",
+            "foreign key mismatch - \"bad\" referencing \"pair\"",
+        ]
+    );
+}

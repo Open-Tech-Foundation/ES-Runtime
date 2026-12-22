@@ -48,7 +48,9 @@ use turso_core::{
     OpenOptions, PlatformIO, SqliteDialect, Statement, StepResult, TempStore, Value as TursoValue,
     WallClockInstant,
 };
-use turso_parser::ast::{Cmd, CreateTableBody, Name, QualifiedName, Stmt, Update};
+use turso_parser::ast::{
+    Cmd, CreateTableBody, Expr, Literal, Name, PragmaBody, QualifiedName, Stmt, TriggerCmd, Update,
+};
 
 use crate::jail::Jail;
 #[cfg(unix)]
@@ -363,17 +365,206 @@ impl ConnEntry {
     /// Named parameters are resolved by the engine rather than by rewriting the
     /// SQL a layer up: the statement already knows where its names are, and
     /// finding them anywhere else would mean parsing SQL twice.
-    fn prepare(&self, sql: &str, params: DbParams) -> Result<Statement, ProviderError> {
-        let cached = self.statements.lock().unwrap().take(sql);
+    ///
+    /// Returned with the text it was prepared from, which is what
+    /// [`recycle`](Self::recycle) keeps it under.
+    fn prepare(
+        &self,
+        mut sql: String,
+        params: DbParams,
+    ) -> Result<(Statement, String), ProviderError> {
+        let cached = self.statements.lock().unwrap().take(&sql);
         let mut stmt = match cached {
             Some(stmt) => stmt,
             None => {
-                check_one_statement(sql)?;
-                self.conn.prepare(sql).map_err(engine_error)?
+                check_one_statement(&sql)?;
+                if let Some(found) = self.foreign_key_check(&sql)? {
+                    sql = FOREIGN_KEY_CHECK_ROWS.to_string();
+                    let mut stmt = self.conn.prepare(&sql).map_err(engine_error)?;
+                    stmt.bind_at(NonZero::<usize>::MIN, TursoValue::build_text(found))
+                        .map_err(engine_error)?;
+                    return Ok((stmt, sql));
+                }
+                self.conn.prepare(&sql).map_err(engine_error)?
             }
         };
         bind(&mut stmt, params)?;
-        Ok(stmt)
+        Ok((stmt, sql))
+    }
+
+    /// What `PRAGMA foreign_key_check` finds, as the JSON
+    /// [`FOREIGN_KEY_CHECK_ROWS`] reads (D291).
+    ///
+    /// The engine does not have the pragma, and ignores one it does not have as
+    /// SQLite does: a check that found nothing, whatever the tables held. Each
+    /// foreign key is a `SELECT` of the rows whose key is set and has no parent.
+    /// One at a time: joined into one statement, the keys of a large schema
+    /// overflow the engine's stack. `None` for any other statement.
+    fn foreign_key_check(&self, sql: &str) -> Result<Option<String>, ProviderError> {
+        const NAME: &[u8] = b"foreign_key_check";
+        if !sql
+            .as_bytes()
+            .windows(NAME.len())
+            .any(|w| w.eq_ignore_ascii_case(NAME))
+        {
+            return Ok(None);
+        }
+        let Some(Ok(Cmd::Stmt(Stmt::Pragma { name, body }))) =
+            turso_parser::parser::Parser::new(sql.as_bytes()).next()
+        else {
+            return Ok(None);
+        };
+        if !name.name.as_str().as_bytes().eq_ignore_ascii_case(NAME) {
+            return Ok(None);
+        }
+        let schema = name
+            .db_name
+            .as_ref()
+            .map(|db| format!("{}.", quoted(db.as_str())))
+            .unwrap_or_default();
+        let only = match body {
+            None => None,
+            Some(PragmaBody::Equals(value) | PragmaBody::Call(value)) => match *value {
+                Expr::Name(name) => Some(name.as_str().to_string()),
+                Expr::Literal(Literal::Keyword(word)) => Some(word),
+                _ => {
+                    return Err(other("PRAGMA foreign_key_check takes the name of a table"));
+                }
+            },
+        };
+
+        let mut found = Vec::new();
+        let tables = self.rows(&format!(
+            "SELECT name FROM {schema}sqlite_schema WHERE type = 'table' ORDER BY rowid"
+        ))?;
+        for table in tables.iter().map(|row| text(&row[0])) {
+            if only
+                .as_ref()
+                .is_some_and(|only| !only.eq_ignore_ascii_case(&table))
+            {
+                continue;
+            }
+            // id, seq, table, from, to, …: a row for each column of each key.
+            let mut keys: Vec<ForeignKey> = Vec::new();
+            for row in self.rows(&format!(
+                "PRAGMA {schema}foreign_key_list({})",
+                quoted(&table)
+            ))? {
+                let (id, parent) = (text(&row[0]), text(&row[2]));
+                let columns = (text(&row[3]), text(&row[4]));
+                match keys.last_mut() {
+                    Some(key) if key.id == id => key.pairs.push(columns),
+                    _ => keys.push(ForeignKey {
+                        id,
+                        parent,
+                        pairs: vec![columns],
+                    }),
+                }
+            }
+            if keys.is_empty() {
+                continue;
+            }
+            let rowid = if self.without_rowid(&schema, &table)? {
+                "NULL"
+            } else {
+                "c.rowid"
+            };
+            for ForeignKey {
+                id,
+                parent,
+                mut pairs,
+            } in keys
+            {
+                let mut key = Vec::new();
+                let mut exists = false;
+                // cid, name, type, notnull, dflt_value, pk
+                for row in self.rows(&format!("PRAGMA {schema}table_info({})", quoted(&parent)))? {
+                    exists = true;
+                    if let Ok(at @ 1..) = text(&row[5]).parse::<usize>() {
+                        key.push((at, text(&row[1])));
+                    }
+                }
+                // `REFERENCES parent`, without columns, means its primary key.
+                if exists && pairs.iter().any(|(_, to)| to.is_empty()) {
+                    key.sort();
+                    if key.len() != pairs.len() {
+                        return Err(other(&format!(
+                            "foreign key mismatch - {} referencing {}",
+                            quoted(&table),
+                            quoted(&parent)
+                        )));
+                    }
+                    for ((_, to), (_, name)) in pairs.iter_mut().zip(key) {
+                        *to = name;
+                    }
+                }
+                let set = pairs
+                    .iter()
+                    .map(|(from, _)| format!("c.{} IS NOT NULL", quoted(from)))
+                    .collect::<Vec<_>>()
+                    .join(" AND ");
+                // The parent's column on the left: its collation is the one a
+                // foreign key compares by. A parent that does not exist has no
+                // rows to find.
+                let orphaned = if exists {
+                    let equal = pairs
+                        .iter()
+                        .map(|(from, to)| format!("p.{} = c.{}", quoted(to), quoted(from)))
+                        .collect::<Vec<_>>()
+                        .join(" AND ");
+                    format!(
+                        " AND NOT EXISTS (SELECT 1 FROM {schema}{} AS p WHERE {equal})",
+                        quoted(&parent)
+                    )
+                } else {
+                    String::new()
+                };
+                for row in self.rows(&format!(
+                    "SELECT {rowid} FROM {schema}{} AS c WHERE {set}{orphaned}",
+                    quoted(&table)
+                ))? {
+                    let rowid = match &row[0] {
+                        TursoValue::Null => "null".to_string(),
+                        value => value.to_string(),
+                    };
+                    found.push(format!(
+                        "[{},{rowid},{},{id}]",
+                        serde_json::Value::from(table.as_str()),
+                        serde_json::Value::from(parent.as_str()),
+                    ));
+                }
+            }
+        }
+        Ok(Some(format!("[{}]", found.join(","))))
+    }
+
+    fn without_rowid(&self, schema: &str, table: &str) -> Result<bool, ProviderError> {
+        // schema, name, type, ncol, wr, strict
+        let rows = self.rows(&format!("PRAGMA {schema}table_list({})", quoted(table)))?;
+        Ok(rows.first().is_some_and(|row| text(&row[4]) == "1"))
+    }
+
+    /// Every row of one of our own short queries.
+    fn rows(&self, sql: &str) -> Result<Vec<Vec<TursoValue>>, ProviderError> {
+        let mut stmt = self.conn.prepare(sql).map_err(engine_error)?;
+        let mut rows = Vec::new();
+        loop {
+            match stmt.step().map_err(engine_error)? {
+                StepResult::Row => {
+                    let row = stmt
+                        .row()
+                        .ok_or_else(|| other("the engine reported a row and had none"))?;
+                    rows.push(row.get_values().cloned().collect());
+                }
+                StepResult::Done => return Ok(rows),
+                StepResult::Busy => return Err(busy()),
+                StepResult::Interrupt => {
+                    return Err(coded(ErrorCode::Cancelled, "the query was interrupted"));
+                }
+                StepResult::IO | StepResult::Yield => continue,
+                StepResult::Sleep { duration } => wait_as_asked(duration),
+            }
+        }
     }
 
     /// Hands a statement that ran to the end back for the next caller.
@@ -391,6 +582,30 @@ impl ConnEntry {
         self.statements.lock().unwrap().put(sql, stmt);
     }
 }
+
+fn text(value: &TursoValue) -> String {
+    match value {
+        TursoValue::Null => String::new(),
+        value => value.to_string(),
+    }
+}
+
+/// A foreign key, as `PRAGMA foreign_key_list` describes it.
+struct ForeignKey {
+    id: String,
+    parent: String,
+    /// The child's column and the parent's, which is empty when not written.
+    pairs: Vec<(String, String)>,
+}
+
+/// A name as an SQL identifier.
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+/// The rows of `PRAGMA foreign_key_check`, from what
+/// [`ConnEntry::foreign_key_check`] found.
+const FOREIGN_KEY_CHECK_ROWS: &str = r#"SELECT value ->> 0 AS "table", value ->> 1 AS "rowid", value ->> 2 AS "parent", value ->> 3 AS "fkid" FROM json_each(?1)"#;
 
 /// Prepared statements by their text, least recently used evicted first.
 ///
@@ -613,7 +828,7 @@ impl EmbeddedDb for SystemEmbeddedDb {
         Box::pin(async move {
             let entry = entry?;
             let (columns, cursor, first) = blocking(move || {
-                let stmt = entry.prepare(&sql, params)?;
+                let (stmt, sql) = entry.prepare(sql, params)?;
                 let mut cursor = CursorEntry {
                     stmt,
                     done: false,
@@ -723,7 +938,7 @@ impl EmbeddedDb for SystemEmbeddedDb {
         Box::pin(async move {
             let entry = entry?;
             blocking(move || {
-                let mut stmt = entry.prepare(&sql, params)?;
+                let (mut stmt, sql) = entry.prepare(sql, params)?;
                 run_to_completion(&mut stmt)?;
                 entry.recycle(sql, stmt);
                 Ok(ExecuteResult {
@@ -751,7 +966,7 @@ impl EmbeddedDb for SystemEmbeddedDb {
                 let mut changes = 0u64;
                 // Prepared once, reset between sets. Preparing per set would
                 // put the parser back on the hot path this exists to clear.
-                let mut stmt = entry.prepare(&sql, DbParams::default())?;
+                let (mut stmt, sql) = entry.prepare(sql, DbParams::default())?;
                 for set in params {
                     stmt.reset().map_err(engine_error)?;
                     stmt.clear_bindings();
@@ -1164,6 +1379,18 @@ impl Dialect for EsrunSqlite {
             let normal = written.to_ascii_lowercase();
             if normal != written {
                 tbl_name.alias = Some(Name::exact(normal));
+            }
+        }
+        // A trigger's statements have no place for an alias, and are stored as
+        // parsed here: the name itself is written in lower case, which names
+        // the same table.
+        if let Some(Cmd::Stmt(Stmt::CreateTrigger { commands, .. })) = &mut cmd {
+            for command in commands {
+                if let TriggerCmd::Update { tbl_name, .. } | TriggerCmd::Delete { tbl_name, .. } =
+                    command
+                {
+                    *tbl_name = Name::exact(tbl_name.as_str().to_ascii_lowercase());
+                }
             }
         }
         Ok((cmd, end))

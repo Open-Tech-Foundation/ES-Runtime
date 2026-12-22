@@ -176,5 +176,5 @@ try {
   `interval`, as text instead of failing.
 - **A MySQL date or time a `DateTime` cannot hold**, such as `0000-00-00` or a
   `TIME` of 24 hours or more, is an error when read.
-- **An `infinity` timestamp or date** cannot be read, because `Temporal` has no
-  such value.
+- **An `infinity` timestamp or date** is an error when read, because a
+  `DateTime` cannot hold one.
