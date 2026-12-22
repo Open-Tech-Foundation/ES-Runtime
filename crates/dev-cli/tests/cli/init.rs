@@ -112,6 +112,27 @@ fn init_starts_a_bare_project() {
         !dir.join("node_modules").exists(),
         "installed despite --no-install"
     );
+    // The version the registry has now, not whatever `latest` is on the day of
+    // the next install.
+    assert!(
+        manifest.contains("\"@opentf/esrun-types\": \"1.2.3\""),
+        "{manifest}"
+    );
+
+    // With no registry to ask, it is still a project.
+    let out = esdev()
+        .args(["init", "offline", "--language=ts", "-y", "--no-install"])
+        .env("npm_config_registry", "http://127.0.0.1:9")
+        .current_dir(&parent)
+        .output()
+        .expect("spawn esdev init");
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    let manifest = std::fs::read_to_string(parent.join("offline/package.json")).expect("read");
+    assert!(
+        manifest.contains("\"@opentf/esrun-types\": \"latest\"")
+            && manifest.contains("\"typescript\": \"latest\""),
+        "{manifest}"
+    );
 
     let _ = std::fs::remove_dir_all(&parent);
 }
@@ -226,6 +247,28 @@ fn init_adopts_an_existing_project() {
         stdout(&out).contains("types not installed"),
         "{}",
         stdout(&out)
+    );
+
+    // `--no-install` leaves the types out, and `--install` has nothing to do.
+    std::fs::remove_file(dir.join("esdev.json")).expect("start over");
+    let refused = esdev_in(&dir)
+        .args(["init", "-y", "--install"])
+        .output()
+        .expect("spawn esdev init");
+    assert!(
+        !refused.status.success() && stderr(&refused).contains("--install decides"),
+        "{}",
+        stderr(&refused)
+    );
+    let bare = esdev_in(&dir)
+        .args(["init", "-y", "--no-install"])
+        .output()
+        .expect("spawn esdev init");
+    assert!(bare.status.success(), "{}{}", stdout(&bare), stderr(&bare));
+    assert!(
+        stdout(&bare).contains("run `esdev --install-types` to add them"),
+        "{}",
+        stdout(&bare)
     );
 
     // Twice is a refusal, never an overwrite.

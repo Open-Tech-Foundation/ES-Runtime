@@ -439,9 +439,13 @@ fn reload_client(port: u16, serves_page: bool) -> String {
          var id=++last;asked[id]={{yes:yes,no:no}};\
          sock.send(JSON.stringify({{type:\"pull\",id:id,query:query}}));\
          }});}};\
+         hot.reload=function(why){{\
+         if(sock&&sock.readyState===1)sock.send(JSON.stringify({{type:\"reloading\",why:String(why||\"\")}}));\
+         location.reload();\
+         }};\
          function patch(m){{\
-         if(!hot.update){{location.reload();return;}}\
-         hot.update(m).then(function(ok){{if(!ok)location.reload();}});\
+         if(!hot.update){{hot.reload(\"it has no hot reload runtime\");return;}}\
+         hot.update(m).then(function(ok){{if(!ok)hot.reload(hot.why);}});\
           }}\
           {overlay}\
           var at=[{own}location.hostname+\":{port}\"],n=0;\
@@ -1273,10 +1277,10 @@ class EsdevRuntime extends DevRuntime {
       onModuleCacheRemoval: function () {},
       onReloadNeeded: function (reason) {
         console.info("[esdev] reloading: " + reason);
-        location.reload();
+        __esdev_hot.reload(reason);
       },
       onCaughtUp: function () {
-        self._update().then(function (ok) { if (!ok) location.reload(); });
+        self._update().then(function (ok) { if (!ok) __esdev_hot.reload(__esdev_hot.why); });
       },
     };
   }
@@ -1332,7 +1336,7 @@ class EsdevRuntime extends DevRuntime {
     // Outside an update there is nothing to re-walk, so the honest answer is a
     // reload; during one it is a second attempt from this module's importers.
     if (this._invalidated) this._invalidated.push(id);
-    else location.reload();
+    else __esdev_hot.reload("a module called invalidate()");
   }
   /**
    * The modules to re-run for `changedIds`, or `null` when nobody accepts and
@@ -1424,9 +1428,14 @@ class EsdevRuntime extends DevRuntime {
       return this._updating.then(function (ok) { return ok && self._changed.size ? self._update() : ok; });
     }
     this._updating = this._walk()
-      .catch(function (e) { console.error("[esdev] hot update failed, reloading", e); return false; })
+      .catch(function (e) { console.error("[esdev] hot update failed, reloading", e); return self._refuse("the update failed: " + (e && e.message || e)); })
       .finally(function () { self._updating = null; });
     return this._updating;
+  }
+  /** The page has to reload, and this is why: esdev's terminal says it. */
+  _refuse(why) {
+    __esdev_hot.why = why;
+    return false;
   }
   async _walk() {
     var ids = new Set(), skip = new Set();
@@ -1436,13 +1445,13 @@ class EsdevRuntime extends DevRuntime {
       this._changed.forEach(function (id) { ids.add(id); });
       this._changed.clear();
       var found = this._boundaries(Array.from(ids), skip);
-      if (!found) return false;
+      if (!found) return this._refuse("no module accepts the change");
       var before = this.registerCount;
       // Fetches what the page lacks, before anything is dropped.
       var state = await this.ensureRunnable(found.drop);
       if (state.type === "reload") {
         console.info("[esdev] reloading: " + state.reason);
-        return false;
+        return this._refuse(state.reason);
       }
       if (state.type === "caught-up") {
         for (var i = 0; i < state.changedIds.length; i++) ids.add(state.changedIds[i]);
@@ -1454,7 +1463,7 @@ class EsdevRuntime extends DevRuntime {
       this._invalidated = [];
       var settled = this._rerun(found), again = this._invalidated;
       this._invalidated = null;
-      if (!settled) return false;
+      if (!settled) return this._refuse("an updated module threw");
       if (!again.length) {
         this.refetchDropped();
         return true;
@@ -1462,7 +1471,7 @@ class EsdevRuntime extends DevRuntime {
       ids = new Set(again);
       for (var n = 0; n < again.length; n++) skip.add(again[n]);
     }
-    return false;
+    return this._refuse("the update did not settle");
   }
 }
 

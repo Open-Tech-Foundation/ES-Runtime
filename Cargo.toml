@@ -350,10 +350,9 @@ string_wizard = "=1.5.1"
 # graph via rolldown; pinned with it.
 rolldown_error = "=1.5.1"
 # The types `compute_hmr_update_for_file_changes` speaks: the changed-file map it
-# takes and the interned module id it is
-# keyed by. Named here because a hot update is assembled in our code and has to
-# hand rolldown its own vocabulary to do it — all three are already in the graph
-# via rolldown itself, so this adds no crate. Pinned with it for the same reason
+# takes and the interned module id it is keyed by. Named here because a hot
+# update is assembled in our code and has to hand rolldown its own vocabulary to
+# do it. Already in the graph via rolldown itself, so this adds no crate. Pinned with it for the same reason
 # `rolldown_common` is: these are the types its signatures name.
 rolldown_utils = "=1.5.1"
 # The resolver rolldown resolves with. `esdev` converts a CommonJS package it

@@ -37,9 +37,16 @@ changed the output — nothing else. Build reports and errors go to stderr, so s
 esdev <version> — ready in <duration>
 
   →  Local:   http://localhost:5173/
-✓ hot-swapped <count> modules in <duration>
+✓ updated <count> modules in <duration>
 ✓ reloaded in <duration>
 ✓ restarted server in <duration>
+```
+
+A page that cannot take an update reloads, and the line after it says why:
+
+```text
+✓ updated 1 module in <duration>
+  the page reloaded: no module accepts the change
 ```
 
 Beside the web entry, each server is listed with its port; a project with one

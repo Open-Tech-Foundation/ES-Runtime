@@ -554,6 +554,7 @@ async fn updates(
             frame = socket.recv() => match frame {
                 Some(Ok(Message::Close { .. })) | None | Some(Err(_)) => return,
                 Some(Ok(Message::Text(text))) => {
+                    hear_reload(&text);
                     if let Some(answer) = answer_pull(&text).await
                         && socket.send_text(&answer).await.is_err()
                     {
@@ -564,6 +565,46 @@ async fn updates(
             },
         }
     }
+}
+
+/// Says on the terminal that a page reloaded rather than take a hot update, and
+/// why: `{"type":"reloading","why":…}`. Only the page knows, since it is the page
+/// that walks its modules for one that accepts the change (D297). Said once for
+/// each update, however many tabs are open.
+fn hear_reload(text: &str) {
+    static SAID: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
+    let Some(why) = reload_reason(text) else {
+        return;
+    };
+    let output = crate::build::published_output();
+    let mut said = SAID
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if said.replace(output) != Some(output) {
+        eprintln!("  the page reloaded: {why}");
+    }
+}
+
+/// The reason in a page's `reloading` message, fit to print: one short line,
+/// with nothing a terminal would act on.
+fn reload_reason(text: &str) -> Option<String> {
+    let message: serde_json::Value = serde_json::from_str(text).ok()?;
+    if message.get("type")?.as_str()? != "reloading" {
+        return None;
+    }
+    let why: String = message
+        .get("why")?
+        .as_str()?
+        .chars()
+        .take_while(|c| *c != '\n')
+        .filter(|c| !c.is_control())
+        .take(200)
+        .collect();
+    Some(if why.is_empty() {
+        "it could not take the update".to_string()
+    } else {
+        why
+    })
 }
 
 /// The answer to `{"type":"pull","id":…,"query":…}`, or `None` for a message
@@ -1527,5 +1568,22 @@ mod tests {
             content_type(Path::new("/d/data.bin")),
             "application/octet-stream"
         );
+    }
+
+    /// A page's reason is printed on one line, without what a terminal obeys.
+    #[test]
+    fn a_reload_reason_is_one_plain_line() {
+        let reason = |why: &str| {
+            reload_reason(&serde_json::json!({ "type": "reloading", "why": why }).to_string())
+        };
+        assert_eq!(
+            reason("no module accepts the change").as_deref(),
+            Some("no module accepts the change")
+        );
+        assert_eq!(reason("a\u{1b}[2Jb\nc").as_deref(), Some("a[2Jb"));
+        assert_eq!(reason("").as_deref(), Some("it could not take the update"));
+        assert_eq!(reason(&"x".repeat(500)).map(|why| why.len()), Some(200));
+        assert_eq!(reload_reason(r#"{"type":"pull","id":1,"query":""}"#), None);
+        assert_eq!(reload_reason("not json"), None);
     }
 }

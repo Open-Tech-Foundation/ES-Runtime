@@ -97,6 +97,15 @@ esdev test --typecheck       # the tests, and the check, in one run
 (found as `--install-types` finds it), so the version that checks is the version
 the project uses. Its output is `tsc`'s own.
 
+`tsc` reads only the files `tsconfig.json` includes. A TypeScript test file
+outside them is not checked, so `esdev typecheck` warns about it, and
+`esdev test --typecheck` fails if it was one of the files to run. Add its folder
+to `include`:
+
+```json
+{ "include": ["src", "tests"] }
+```
+
 ## Path aliases
 
 `compilerOptions.paths` and `baseUrl` resolve the same way in `esdev build`,

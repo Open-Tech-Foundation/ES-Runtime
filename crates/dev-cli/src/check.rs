@@ -15,17 +15,103 @@
 //! not a checker, not an opinion about flags, not a rewrite of the
 //! diagnostics. A convenience needs to stay one.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use es_runtime_default_providers::path;
 
 use crate::types::PackageManager;
 
-/// Runs `tsc --noEmit` through the project's package manager, passing `args`
-/// through untouched.
-pub async fn check(dir: &Path, args: &[String]) -> Result<(), String> {
-    check_to(dir, args, false).await
+/// `esdev typecheck`: `tsc --noEmit`, and a warning for the project's test
+/// files it does not read.
+///
+/// With arguments, only `tsc`: they can name another project, or files, and
+/// what is covered is then the caller's choice.
+pub async fn typecheck(dir: &Path, args: &[String]) -> Result<(), String> {
+    if !args.is_empty() {
+        return check_to(dir, args, false).await;
+    }
+    let tests = crate::test::discover(dir, &[]);
+    let (checked, missed) = tokio::join!(check_to(dir, args, false), not_covered(dir, &tests));
+    if !missed.is_empty() {
+        eprintln!("warning: {}", describe_missed(dir, &missed));
+    }
+    checked
 }
 
-/// [`check`], with what `tsc` prints sent to stderr when `to_stderr` — for
+/// The TypeScript files among `tests` that `tsc` does not read, asked of `tsc`
+/// itself: what `include`, `files`, `exclude` and `extends` add up to is its
+/// business. None when it cannot say, since the check beside this one fails for
+/// the same reason and says why.
+pub async fn not_covered(dir: &Path, tests: &[PathBuf]) -> Vec<PathBuf> {
+    let typescript = |file: &&PathBuf| {
+        file.extension()
+            .is_some_and(|ext| ext == "ts" || ext == "tsx" || ext == "mts")
+    };
+    let tests: Vec<&PathBuf> = tests.iter().filter(typescript).collect();
+    let manager = PackageManager::detect();
+    if tests.is_empty() || missing_typescript(dir, manager).is_some() {
+        return Vec::new();
+    }
+    let (program, prefix) = exec_command(manager, yarn_is_berry());
+    let listed = tokio::process::Command::new(&program)
+        .args(&prefix)
+        .args(["--noEmit", "--listFilesOnly"])
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await;
+    match listed {
+        Ok(out) if out.status.success() => {
+            missed(&String::from_utf8_lossy(&out.stdout), &tests, dir)
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The `tests` that `listed`, a path to a line, does not name.
+fn missed(listed: &str, tests: &[&PathBuf], dir: &Path) -> Vec<PathBuf> {
+    // One spelling for both: `tsc` writes real paths, with `/` on Windows.
+    let real = |path: &Path| path::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let read: std::collections::HashSet<PathBuf> = listed
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| real(&dir.join(line)))
+        .collect();
+    tests
+        .iter()
+        .filter(|test| !read.contains(&real(test)))
+        .map(|test| (*test).clone())
+        .collect()
+}
+
+/// Names the files [`not_covered`] found, and what to do about it.
+pub fn describe_missed(dir: &Path, missed: &[PathBuf]) -> String {
+    const SHOWN: usize = 10;
+    let mut text = match missed.len() {
+        1 => "1 test file is not type-checked, because tsconfig.json does not include it:\n"
+            .to_string(),
+        n => format!(
+            "{n} test files are not type-checked, because tsconfig.json does not include them:\n"
+        ),
+    };
+    for file in missed.iter().take(SHOWN) {
+        let file = file.strip_prefix(dir).unwrap_or(file);
+        text.push_str(&format!("  {}\n", path::to_slash(file)));
+    }
+    if missed.len() > SHOWN {
+        text.push_str(&format!("  and {} more\n", missed.len() - SHOWN));
+    }
+    text.push_str(if missed.len() == 1 {
+        "Add it to `include`."
+    } else {
+        "Add them to `include`."
+    });
+    text
+}
+
+/// Runs `tsc --noEmit` through the project's package manager, passing `args`
+/// through untouched. What it prints goes to stderr when `to_stderr` — for
 /// `esdev test --typecheck` under a machine reporter, which owns stdout.
 pub async fn check_to(dir: &Path, args: &[String], to_stderr: bool) -> Result<(), String> {
     let manager = PackageManager::detect();
@@ -157,7 +243,6 @@ fn yarn_is_berry() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     /// Every manager resolves to an invocation ending in `tsc`, with Berry
     /// and Classic yarn taking their documented shapes.
@@ -243,6 +328,22 @@ mod tests {
         for dir in [&bare, &partial, &other] {
             let _ = std::fs::remove_dir_all(dir);
         }
+    }
+
+    /// What `tsc` lists is compared by the file it is, not by its spelling, and
+    /// the message names what is missing from the project's root.
+    #[test]
+    fn a_test_file_tsc_does_not_list_is_missed() {
+        let dir = root("missed", &[("src/a.test.ts", ""), ("tests/b.test.ts", "")]);
+        let (a, b) = (dir.join("src/a.test.ts"), dir.join("tests/b.test.ts"));
+        let listed = format!("{}\n\n", dir.join("src/../src/a.test.ts").display());
+        assert_eq!(missed(&listed, &[&a, &b], &dir), std::slice::from_ref(&b));
+        let text = describe_missed(&dir, &[b]);
+        assert!(text.starts_with("1 test file is not"), "{text}");
+        assert!(text.contains("\n  tests/b.test.ts\n"), "{text}");
+        let many: Vec<_> = (0..12).map(|n| dir.join(format!("{n}.test.ts"))).collect();
+        assert!(describe_missed(&dir, &many).contains("  and 2 more\n"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Yarn Plug'n'Play keeps no `node_modules`: the manager resolves, so the

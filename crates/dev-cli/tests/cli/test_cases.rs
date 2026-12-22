@@ -373,17 +373,23 @@ test("starts a server and forgets it", () => {
     );
     assert!(text.contains("2 of 4 files failed"), "{text}");
 
-    // Without it, the same file waits on what it left, until the budget ends
-    // it — and the budget says where to look.
+    // A top-level `await` between tests is not a leak: the file is not over
+    // while it is still loading (D298).
+    write_in(
+        &dir,
+        "await.test.js",
+        "import { test } from \"runtime:test\";\ntest(\"one\", () => {});\n\
+         await new Promise((done) => setTimeout(done, 50));\ntest(\"two\", () => {});\n",
+    );
     let out = esdev_in(&dir)
-        .args(["test", "timers", "--timeout=2000"])
+        .args(["test", "--detect-async-leaks", "await"])
         .output()
         .expect("spawn esdev test");
-    assert!(!out.status.success());
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
     assert!(
-        stderr(&out).contains("--detect-async-leaks"),
+        stdout(&out).contains("2 passed, 0 failed"),
         "{}",
-        stderr(&out)
+        stdout(&out)
     );
 
     let out = esdev_in(&dir)
@@ -396,5 +402,117 @@ test("starts a server and forgets it", () => {
         "{}",
         stderr(&out)
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A file ends when its tests have, whatever they left running (D298). The
+/// budget is what the old behaviour ran into.
+#[test]
+fn a_file_ends_though_its_tests_left_something_running() {
+    let dir = build_dir("t_left_running");
+    let run = |file: &str, args: &[&str]| {
+        let out = esdev_in(&dir)
+            .args(["test", file])
+            .args(args)
+            .output()
+            .expect("spawn esdev test");
+        (out.status.success(), stdout(&out), stderr(&out))
+    };
+    let note = "note: something was still running 1s after the tests finished";
+    let head = "import { test } from \"runtime:test\";\n";
+
+    // Nothing it is waiting for could happen soon, so it is not waited for.
+    write_in(
+        &dir,
+        "far.test.js",
+        &format!("{head}test(\"caches\", () => {{ setTimeout(() => {{}}, 295_000); }});\n"),
+    );
+    let (passed, out, err) = run("far", &["--timeout=20000"]);
+    assert!(passed && out.contains("1 passed, 0 failed"), "{out}{err}");
+    assert!(!err.contains("note:"), "{err}");
+
+    // An interval and a server run for ever, and the file says it stopped them.
+    write_in(
+        &dir,
+        "open.test.js",
+        &format!(
+            "{head}import {{ serve }} from \"runtime:http\";\n\
+             test(\"polls\", () => {{ setInterval(() => {{}}, 20); }});\n\
+             test(\"serves\", () => {{ serve({{ port: 0 }}, () => new Response(\"\")); }});\n"
+        ),
+    );
+    for args in [&["--timeout=20000"] as &[&str], &["--isolation=none"]] {
+        let (passed, out, err) = run("open", args);
+        assert!(passed && out.contains("2 passed, 0 failed"), "{out}{err}");
+        assert!(err.contains(note), "{err}");
+        // The flag it names is refused in a shared process, so it says that.
+        assert_eq!(
+            err.contains("without --isolation=none"),
+            args[0] == "--isolation=none",
+            "{err}"
+        );
+    }
+
+    // What fails just after its test is still a failure.
+    write_in(
+        &dir,
+        "late.test.js",
+        &format!(
+            "{head}test(\"forgets an await\", () => {{\n\
+             setTimeout(() => {{ throw new Error(\"late\"); }}, 100);\n}});\n"
+        ),
+    );
+    let (passed, out, err) = run("late", &["--timeout=20000"]);
+    assert!(!passed && err.contains("Error: late"), "{out}{err}");
+
+    // And a test registered just after still runs, for as long as it takes.
+    write_in(
+        &dir,
+        "more.test.js",
+        &format!(
+            "{head}test(\"first\", () => {{}});\n\
+             setTimeout(() => test(\"second\", async () => {{\n\
+             await new Promise((done) => setTimeout(done, 1500));\n}}), 50);\n"
+        ),
+    );
+    let (passed, out, err) = run("more", &["--timeout=20000"]);
+    assert!(passed && out.contains("2 passed, 0 failed"), "{out}{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A child process a test forgot ends with the file rather than outliving it.
+#[cfg(unix)]
+#[test]
+fn a_child_process_a_test_left_ends_with_the_file() {
+    let dir = build_dir("t_left_child");
+    write_in(
+        &dir,
+        "child.test.js",
+        r#"import { test } from "runtime:test";
+import { Command } from "runtime:system";
+import { file } from "runtime:fs";
+test("spawns", async () => {
+  const child = new Command("sleep", { args: ["300"] }).spawn();
+  await file("./pid").write(String(child.pid));
+});
+"#,
+    );
+    let out = esdev_in(&dir)
+        .args(["test", "--timeout=20000"])
+        .output()
+        .expect("spawn esdev test");
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    let pid = std::fs::read_to_string(dir.join("pid")).expect("the pid");
+    let alive = || {
+        std::process::Command::new("kill")
+            .args(["-0", pid.trim()])
+            .output()
+            .is_ok_and(|out| out.status.success())
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while alive() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(!alive(), "sleep {pid} outlived the test file");
     let _ = std::fs::remove_dir_all(&dir);
 }

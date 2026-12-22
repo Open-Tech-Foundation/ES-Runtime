@@ -249,7 +249,7 @@ fn cycle_summary(update: &Update, replaced_the_server: bool) -> String {
     let summary = match update {
         Update::Patch { changed_ids, .. } => {
             let n = changed_ids.len();
-            format!("hot-swapped {n} module{}", if n == 1 { "" } else { "s" })
+            format!("updated {n} module{}", if n == 1 { "" } else { "s" })
         }
         Update::Css => "swapped stylesheet".to_string(),
         Update::Reload if replaced_the_server => "restarted server".to_string(),
@@ -690,7 +690,7 @@ pub async fn start(config: StartConfig) -> Result<(), String> {
             }
             running[i].child = None;
         }
-        start_servers(
+        let up = start_servers(
             &mut running,
             &restarted,
             &exe,
@@ -777,17 +777,21 @@ pub async fn start(config: StartConfig) -> Result<(), String> {
             Some(update) => cycle_summary(update, replaced_the_server),
             None => "restarted server".to_string(),
         };
-        eprintln!(
-            "{} {} in {}",
-            paint.green("✓"),
-            summary,
-            format_duration(cycle.elapsed())
-        );
+        // A server that exited as it started was not restarted. The top of the
+        // loop says so, with how it ended.
+        if up {
+            eprintln!(
+                "{} {} in {}",
+                paint.green("✓"),
+                summary,
+                format_duration(cycle.elapsed())
+            );
+        }
         error.send_replace(None);
         if let Some(update) = update {
             let _ = reload.send(update);
         }
-        if announce {
+        if announce && up {
             let servers = restarted
                 .iter()
                 .map(|&i| running[i].spec.name.clone())
@@ -1015,7 +1019,8 @@ async fn start_servers(
     leader: Option<&crate::link::Leader>,
     names: &Names,
     ready: &mut tokio::sync::watch::Receiver<Option<(u32, u16)>>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
+    let mut up = true;
     for &i in which {
         let port = running[i].port.as_ref().map(|p| p.port);
         let child = spawn(
@@ -1036,10 +1041,10 @@ async fn start_servers(
         }
         running[i].child = child;
         if let Some(port) = port.filter(|_| running[i].needed) {
-            wait_until_listening(port, pid, ready).await;
+            up &= wait_until_listening(port, &mut running[i].child, ready).await;
         }
     }
-    Ok(())
+    Ok(up)
 }
 
 /// The first server to exit, and how; never, when none is running.
@@ -1101,25 +1106,33 @@ fn update_for(changed: &[PathBuf]) -> Update {
 /// way. A connect, not a health check: what the page needs is a socket that
 /// answers. The bound is generous because a slow first request is better than
 /// a reload, and finite because a child that never binds must not wedge the
-/// dev loop.
+/// dev loop. `false` when the server exited instead.
 async fn wait_until_listening(
     port: u16,
-    pid: Option<u32>,
+    child: &mut Option<Child>,
     ready: &mut tokio::sync::watch::Receiver<Option<(u32, u16)>>,
-) {
+) -> bool {
+    let pid = child.as_ref().and_then(Child::id);
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while tokio::time::Instant::now() < deadline {
+        // It will not listen now, and the loop reports the exit itself. The
+        // status is kept for that.
+        if let Some(child) = child
+            && !matches!(child.try_wait(), Ok(None))
+        {
+            return false;
+        }
         if ready
             .borrow_and_update()
             .is_some_and(|(from, _)| Some(from) == pid)
         {
-            return;
+            return true;
         }
         if tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
             .is_ok()
         {
-            return;
+            return true;
         }
         // Both cancel-safe: a `changed` that loses the race is seen by the
         // `borrow_and_update` above on the next pass.
@@ -1128,6 +1141,7 @@ async fn wait_until_listening(
             _ = ready.changed() => {}
         }
     }
+    true
 }
 
 /// Hears every linked server for the life of the loop (D207): an unhandled
@@ -1518,11 +1532,11 @@ mod tests {
             stale_ids: Vec::new(),
             generation: 1,
         };
-        assert_eq!(cycle_summary(&patch(3), false), "hot-swapped 3 modules");
-        assert_eq!(cycle_summary(&patch(1), false), "hot-swapped 1 module");
+        assert_eq!(cycle_summary(&patch(3), false), "updated 3 modules");
+        assert_eq!(cycle_summary(&patch(1), false), "updated 1 module");
         assert_eq!(
             cycle_summary(&patch(2), true),
-            "restarted server, hot-swapped 2 modules"
+            "restarted server, updated 2 modules"
         );
         assert_eq!(cycle_summary(&Update::Css, false), "swapped stylesheet");
         assert_eq!(

@@ -796,7 +796,7 @@ fn a_page_esdev_serves_updates_over_its_own_origin_and_old_chunks_go() {
     // Saved often enough that the first versions are no longer kept.
     for n in 1..=11 {
         page(n);
-        read_until(&lines, "hot-swapped");
+        read_until(&lines, "updated 1 module");
     }
     assert_eq!(chunks().len(), 9, "{:?}", chunks());
     assert!(assets.join("data-zvt2tSFS.js").exists());
@@ -847,4 +847,44 @@ fn the_loop_serves_public_and_follows_a_save_in_it() {
     // The same length, so only its time says it changed.
     std::fs::write(dir.join("public/data.custom"), "again").expect("save it");
     served("\r\n\r\nagain");
+}
+
+/// A server that exits as it starts is not reported as restarted, and is not
+/// waited for as one that is slow to listen.
+#[test]
+fn a_server_that_exits_as_it_starts_was_not_restarted() {
+    let dir = project("dies", &server_project(None));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_esdev"))
+        .arg("start")
+        .current_dir(&dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn esdev start");
+    let lines = lines_of(child.stderr.take().expect("stderr"));
+    let app = Loop {
+        child,
+        dir: dir.clone(),
+    };
+    let port = port_in(&read_until(&lines, "http://localhost:"));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !get(port).contains("200") {
+        assert!(Instant::now() < deadline, "the server never answered");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    std::fs::write(
+        dir.join("src/server.ts"),
+        "throw new Error(\"no database\");\n",
+    )
+    .expect("break the server");
+    let seen = read_until(&lines, "the server exited").join("\n");
+    assert!(seen.contains("no database"), "{seen}");
+    assert!(!seen.contains("restarted"), "{seen}");
+
+    // Mended, it is.
+    std::fs::write(dir.join("src/server.ts"), SERVER).expect("mend the server");
+    read_until(&lines, "restarted server");
+    assert!(get(port).contains("200"));
+    drop(app);
 }

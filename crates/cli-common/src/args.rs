@@ -58,9 +58,8 @@ pub struct RunOptions {
     /// Fraction of **traces** to export, via `--otel-sample=<0..1>`. Per trace,
     /// so a trace is kept whole or dropped whole.
     pub otel_sample: Option<f64>,
-    /// Record where timers and async ops start, and install the builtin that
-    /// reports what keeps the loop alive (`esdev test --detect-async-leaks`).
-    /// Never set by esrun.
+    /// Record where timers and async ops start, for [`EndHook`] to be told
+    /// (`esdev test --detect-async-leaks`). Never set by esrun.
     pub track_pending_work: bool,
     /// The process trust store's sources, via `--tls-ca=<file|bundled>`
     /// (repeatable, DECISIONS D197). Empty trusts the bundled Mozilla roots;
@@ -85,6 +84,45 @@ pub struct RunOptions {
     /// answers the code to leave with: how `esdev test` reports a test file
     /// that did. Never set by esrun, where `exit` is the program's last word.
     pub on_exit: Option<ExitHook>,
+    /// Ends the run once its purpose is served, though work is still pending:
+    /// how a test file ends when its tests have. Never set by esrun, where a
+    /// program runs until nothing is left.
+    pub on_end: Option<EndHook>,
+}
+
+/// See [`RunOptions::on_end`].
+#[derive(Clone)]
+pub struct EndHook {
+    pub(crate) finished: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
+    pub(crate) grace: std::time::Duration,
+    pub(crate) left: std::sync::Arc<dyn Fn(Vec<es_runtime::PendingWork>, bool) + Send + Sync>,
+}
+
+impl EndHook {
+    /// Ends the run once its entry module has evaluated and `finished` answers
+    /// yes, asked after every turn of the event loop.
+    ///
+    /// What is still pending then has `grace` to finish, or to fail and be
+    /// reported; the run ends sooner when none of it could happen by then.
+    /// `left` is told what was still pending, and whether the whole of `grace`
+    /// went by.
+    pub fn new(
+        finished: impl Fn() -> bool + Send + Sync + 'static,
+        grace: std::time::Duration,
+        left: impl Fn(Vec<es_runtime::PendingWork>, bool) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            finished: std::sync::Arc::new(finished),
+            grace,
+            left: std::sync::Arc::new(left),
+        }
+    }
+}
+
+impl std::fmt::Debug for EndHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("EndHook")
+    }
 }
 
 /// See [`RunOptions::on_exit`].
@@ -112,6 +150,7 @@ impl Default for RunOptions {
     fn default() -> Self {
         Self {
             track_pending_work: false,
+            on_end: None,
             timeout: None,
             env_file: None,
             env_override: false,

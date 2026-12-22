@@ -1357,7 +1357,7 @@ async fn execute(bin: &'static str, config: Config) -> Result<(), RunError> {
 
     // What keeps the loop alive, recorded from the first statement on.
     if options.track_pending_work {
-        runtime.track_pending_work().map_err(|e| e.to_string())?;
+        runtime.track_pending_work();
     }
 
     // Graceful shutdown on ^C / SIGTERM. Installed before the module runs, so a
@@ -1447,6 +1447,7 @@ async fn execute(bin: &'static str, config: Config) -> Result<(), RunError> {
     // held unreported for as long as it ran (D239).
     let pending = Arc::new(Mutex::new(Vec::<Failure>::new()));
     let sink = pending.clone();
+    let ending = Ending::new(options.on_end.clone(), clock.clone());
     let driver = Driver::new(clock, timers).reporting_failures_to(move |failure| {
         let (headline, error) = match failure {
             // From a timer callback, a signal handler, an event listener or
@@ -1485,13 +1486,23 @@ async fn execute(bin: &'static str, config: Config) -> Result<(), RunError> {
     // until now could only be reached by programs that happened to quiesce.
     let flush_pending = pending.clone();
     let flush_count = reported.clone();
+    let still = &ending;
     let drive = driver.drive_while(&mut runtime, move |rt| {
         let state = rt.module_eval_state();
         flush_failures(&flush_pending, &flush_count, &state);
         // A top-level `await` nothing can settle would park the loop for ever,
         // with nothing to wake it (D248): stop, and report it below.
-        !matches!(state, ModuleEvalState::Failed(_)) && !rt.module_eval_stalled()
+        !matches!(state, ModuleEvalState::Failed(_))
+            && !rt.module_eval_stalled()
+            && still.keep_going(rt, &state)
     });
+    // An idle loop asks nothing, so the end of the grace is waited for here.
+    let drive = async {
+        tokio::select! {
+            outcome = drive => Some(outcome),
+            () = ending.overdue() => None,
+        }
+    };
     let outcome = match options.timeout {
         Some(deadline) => match tokio::time::timeout(deadline, drive).await {
             Ok(outcome) => outcome,
@@ -1569,6 +1580,8 @@ async fn execute(bin: &'static str, config: Config) -> Result<(), RunError> {
         .into());
     }
 
+    ending.report(&runtime);
+
     // Anything the drive stopped before flushing, on the same terms.
     flush_failures(&pending, &reported, &runtime.module_eval_state());
 
@@ -1581,6 +1594,78 @@ async fn execute(bin: &'static str, config: Config) -> Result<(), RunError> {
     }
     let _ = &outcome;
     Ok(())
+}
+
+/// Decides when a run with an [`EndHook`](crate::args::EndHook) is over.
+struct Ending {
+    hook: Option<crate::args::EndHook>,
+    clock: Arc<dyn es_runtime_providers::Clock>,
+    /// When it was first seen to be finished, and has been since.
+    since: std::cell::Cell<Option<tokio::time::Instant>>,
+    seen: tokio::sync::Notify,
+}
+
+impl Ending {
+    fn new(
+        hook: Option<crate::args::EndHook>,
+        clock: Arc<dyn es_runtime_providers::Clock>,
+    ) -> Self {
+        Self {
+            hook,
+            clock,
+            since: std::cell::Cell::new(None),
+            seen: tokio::sync::Notify::new(),
+        }
+    }
+
+    /// Whether the loop should take another turn.
+    fn keep_going(&self, runtime: &Runtime, state: &ModuleEvalState) -> bool {
+        let Some(hook) = &self.hook else {
+            return true;
+        };
+        // A module still at a top-level `await` has more to do, whatever its
+        // tests so far have done; and a finished run can start again.
+        if !matches!(state, ModuleEvalState::Completed) || !(hook.finished)() {
+            self.since.set(None);
+            return true;
+        }
+        let since = self.since.get().unwrap_or_else(|| {
+            let now = tokio::time::Instant::now();
+            self.since.set(Some(now));
+            self.seen.notify_one();
+            now
+        });
+        let left = hook.grace.saturating_sub(since.elapsed());
+        let left_ms = u64::try_from(left.as_millis()).unwrap_or(u64::MAX);
+        !left.is_zero()
+            && runtime.has_work_due_by(self.clock.monotonic_ms().saturating_add(left_ms))
+    }
+
+    /// Resolves once the run has been finished for the whole of the grace.
+    async fn overdue(&self) {
+        let Some(hook) = &self.hook else {
+            return std::future::pending().await;
+        };
+        loop {
+            self.seen.notified().await;
+            while let Some(since) = self.since.get() {
+                if since.elapsed() >= hook.grace {
+                    return;
+                }
+                tokio::time::sleep_until(since + hook.grace).await;
+            }
+        }
+    }
+
+    /// Tells the hook what a finished run left pending, if anything.
+    fn report(&self, runtime: &Runtime) {
+        if let (Some(hook), Some(since)) = (&self.hook, self.since.get()) {
+            let work = runtime.pending_work();
+            if !work.is_empty() {
+                (hook.left)(work, since.elapsed() >= hook.grace);
+            }
+        }
+    }
 }
 
 /// Resolves import specifiers as a run's module loader does — the same

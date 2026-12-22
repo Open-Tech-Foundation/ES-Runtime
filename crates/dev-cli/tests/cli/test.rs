@@ -1068,7 +1068,7 @@ fn a_file_that_runs_too_long_is_stopped_and_failed() {
         "hang.test.mjs",
         "import { test } from 'runtime:test';\n\
          setInterval(() => {}, 1000);\n\
-         test('passes, but the file never exits', () => {});\n",
+         test('waits for what never comes', () => new Promise(() => {}));\n",
     );
     for jobs in ["--jobs=1", "--jobs=2"] {
         let started = std::time::Instant::now();

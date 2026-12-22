@@ -34,7 +34,7 @@ pub use run::{Config, Inspector, Source, SourceResolver, run};
 /// for this crate rather than for the engine and the provider crates directly.
 /// The same reasoning as the two re-exports above: a binary's business is its
 /// command line, and it should need one dependency to state what its ops are.
-pub use es_runtime::{AsyncOp, FileSystem, OpDecl, OpError, OpResult, Value};
+pub use es_runtime::{AsyncOp, FileSystem, OpDecl, OpError, OpResult, PendingWork, Value};
 
 /// The debugger transport, re-exported so a binary that implements one does not
 /// have to name the engine crate to do it (`esdev`'s `--inspect` server is the

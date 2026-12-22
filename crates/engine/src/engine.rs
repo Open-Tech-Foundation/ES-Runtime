@@ -390,14 +390,15 @@ pub trait Engine {
     /// observes either way, so the laziness is invisible.
     fn enable_async_context(&mut self) {}
 
-    /// From now on, records where each timer and async op is started, and
-    /// installs `__esdev_pending_work` to report — and release — what keeps the
-    /// event loop alive. For `esdev test --detect-async-leaks`; see
-    /// [`crate::op::install_pending_work_builtin`]. An engine that cannot
-    /// leaves it out and says nothing: the answer is then that nothing is
-    /// known, which is not a reason to stop a run.
-    fn track_pending_work(&mut self) -> Result<()> {
-        Ok(())
+    /// From now on, records where each timer and async op is started, for
+    /// [`pending_work`](Self::pending_work) to say. Costs a stack capture for
+    /// each, so it is off unless something will ask.
+    fn track_pending_work(&mut self) {}
+
+    /// What keeps the event loop open. An engine that cannot tell answers with
+    /// nothing.
+    fn pending_work(&self) -> Vec<crate::op::PendingWork> {
+        Vec::new()
     }
 
     /// Installs the clock `runtime:diagnostics` timestamps spans with, enabling
@@ -1315,12 +1316,12 @@ impl Engine for V8Engine {
         crate::async_context::enable(&self.context_state);
     }
 
-    fn track_pending_work(&mut self) -> Result<()> {
+    fn track_pending_work(&mut self) {
         self.op_state.borrow_mut().track_origins = true;
-        v8::scope!(let scope, &mut self.isolate);
-        let context = v8::Local::new(scope, &self.context);
-        let scope = &mut v8::ContextScope::new(scope, context);
-        crate::op::install_pending_work_builtin(scope, context)
+    }
+
+    fn pending_work(&self) -> Vec<crate::op::PendingWork> {
+        self.op_state.borrow().pending_work()
     }
 
     fn heap_bytes(&mut self) -> (usize, usize, usize) {
@@ -1885,7 +1886,6 @@ mod tests {
     fn an_unreferenced_timer_does_not_hold_the_loop() {
         let _v8 = crate::v8_test_guard();
         let mut engine = engine();
-        engine.track_pending_work().expect("track");
         engine
             .eval("globalThis.t = setInterval(() => {}, 1000);")
             .expect("eval");
@@ -1893,12 +1893,7 @@ mod tests {
         let found = engine.eval("__timer_ref(t, false)").expect("eval");
         assert_eq!(found, Value::Bool(true));
         assert!(!engine.has_referenced_timers());
-        assert_eq!(
-            engine
-                .eval("__esdev_pending_work(false).length")
-                .expect("eval"),
-            Value::Number(0.0)
-        );
+        assert_eq!(engine.pending_work(), []);
         engine.eval("__timer_ref(t, true)").expect("eval");
         assert!(engine.has_referenced_timers());
         // A cleared timer has nothing left to change.
@@ -1910,35 +1905,50 @@ mod tests {
         assert!(!engine.has_referenced_timers());
     }
 
-    /// `__esdev_pending_work`: only there when asked for; then every live timer,
-    /// by kind, with where it was scheduled — and, given `true`, released.
+    /// Every live timer, by kind; where it was scheduled once that is tracked;
+    /// and nothing a program could call to learn the same.
     #[test]
-    fn pending_work_names_live_timers_and_lets_them_go() {
+    fn pending_work_names_live_timers() {
         let _v8 = crate::v8_test_guard();
         let mut engine = engine();
-        let absent = engine
-            .eval("typeof globalThis.__esdev_pending_work")
-            .expect("eval");
-        assert_eq!(absent, Value::String("undefined".into()));
+        engine.eval("setTimeout(() => {}, 10);").expect("eval");
+        let kinds = |work: &[crate::PendingWork]| {
+            work.iter()
+                .map(|w| (w.kind.clone(), w.origin.is_some()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kinds(&engine.pending_work()),
+            [("Timeout".to_string(), false)]
+        );
 
-        engine.track_pending_work().expect("track");
-        let listed = engine
+        engine.track_pending_work();
+        engine
             .eval(
                 "function poll() { return setInterval(() => {}, 1000); }\n\
                  poll();\n\
-                 const once = setTimeout(() => {}, 10);\n\
-                 clearTimeout(setTimeout(() => {}, 10));\n\
-                 JSON.stringify(__esdev_pending_work(false).map((w) => [w.kind, /at poll/.test(w.origin)]))",
+                 clearTimeout(setTimeout(() => {}, 10));",
             )
             .expect("eval");
+        let work = engine.pending_work();
         assert_eq!(
-            listed,
-            Value::String(r#"[["Interval",true],["Timeout",false]]"#.into())
+            kinds(&work),
+            [
+                ("Timeout".to_string(), false),
+                ("Interval".to_string(), true)
+            ]
         );
-        let released = engine
-            .eval("__esdev_pending_work(true).length + ':' + __esdev_pending_work(false).length")
-            .expect("eval");
-        assert_eq!(released, Value::String("2:0".into()));
+        assert!(
+            work[1]
+                .origin
+                .as_ref()
+                .expect("tracked")
+                .contains("at poll")
+        );
+        assert_eq!(
+            engine.eval("typeof __esdev_pending_work").expect("eval"),
+            Value::String("undefined".into())
+        );
     }
 
     #[test]

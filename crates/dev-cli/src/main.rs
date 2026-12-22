@@ -473,7 +473,8 @@ OPTIONS:
                               New projects only
     --install[=<manager>]     Install after writing: npm, bun, pnpm or yarn.
                               New projects only
-    --no-install              Write the files and stop
+    --no-install              Write the files and stop. Adopting a project,
+                              skip its runtime: types
     -y, --yes                 Take every default; never ask
     --force                   Write a new project among what is there. It
                               still never replaces a file
@@ -1630,6 +1631,7 @@ fn parse_init(args: impl Iterator<Item = String>) -> Result<InitConfig, String> 
         install,
         force,
         yes,
+        proxies: outbound_proxies(None, None)?,
     })
 }
 
@@ -2630,13 +2632,23 @@ async fn run_tests(config: TestConfig) -> ExitCode {
     let typechecked = if config.typecheck && !config.run.list {
         let root = std::env::current_dir().unwrap_or_default();
         eprintln!("typecheck: tsc --noEmit");
-        match check::check_to(&root, &[], !config.terminal_human()).await {
-            Ok(()) => true,
-            Err(err) => {
-                eprintln!("typecheck: {err}");
-                false
-            }
+        let tests = match &config.file {
+            Some(file) => vec![root.join(file)],
+            None => test::discover(&root, &config.filters),
+        };
+        let (checked, missed) = tokio::join!(
+            check::check_to(&root, &[], !config.terminal_human()),
+            check::not_covered(&root, &tests),
+        );
+        if let Err(err) = &checked {
+            eprintln!("typecheck: {err}");
         }
+        // A type assertion in a file `tsc` does not read passes whatever it
+        // says, so a run asked to check it has not.
+        if !missed.is_empty() {
+            eprintln!("typecheck: {}", check::describe_missed(&root, &missed));
+        }
+        checked.is_ok() && missed.is_empty()
     } else {
         true
     };
@@ -3047,6 +3059,45 @@ fn exit_in_a_test(config: &TestConfig, file: &str) -> es_runtime_cli_common::arg
     })
 }
 
+/// How long what a file's tests left running has to finish, or to fail where it
+/// can still be reported, before the file ends without it.
+const LEFT_RUNNING_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Ends a run of tests once they have finished (D298): a timer, a server or a
+/// socket left open would otherwise hold the file for ever. With
+/// `detect_leaks`, what was left is a failure instead, and is given no time.
+fn end_of_tests(detect_leaks: bool, isolated: bool) -> es_runtime_cli_common::args::EndHook {
+    use es_runtime_cli_common::args::EndHook;
+    if detect_leaks {
+        return EndHook::new(
+            guest::test::drained,
+            std::time::Duration::ZERO,
+            |work, _| guest::test::report_leaks(work),
+        );
+    }
+    EndHook::new(
+        guest::test::drained,
+        LEFT_RUNNING_GRACE,
+        move |_, waited| {
+            // Said only when it cost the run something: a library's long timer is
+            // often not the test's to clear.
+            if waited {
+                eprintln!(
+                    "  note: something was still running {}s after the tests finished, and was \
+                 stopped; --detect-async-leaks names it{}",
+                    LEFT_RUNNING_GRACE.as_secs(),
+                    // Which that flag needs, to know whose the work is.
+                    if isolated {
+                        ""
+                    } else {
+                        ", without --isolation=none"
+                    }
+                );
+            }
+        },
+    )
+}
+
 /// Runs one test file in this process: what every child of a run does, and a
 /// supported way to run one file directly.
 async fn run_test_file(config: &TestConfig, file: String) -> ExitCode {
@@ -3111,6 +3162,7 @@ async fn run_test_file(config: &TestConfig, file: String) -> ExitCode {
                 env_defaults: settings::runtime_env("test"),
                 proxy_from_env: true,
                 on_exit: Some(exit_in_a_test(config, &file)),
+                on_end: Some(end_of_tests(config.run.detect_leaks, true)),
                 ..RunOptions::default()
             },
             stripper,
@@ -3344,6 +3396,7 @@ pub(crate) async fn run_tests_unisolated(
                     );
                     if code == 0 { 1 } else { code }
                 })),
+                on_end: Some(end_of_tests(false, false)),
                 ..RunOptions::default()
             },
             stripper: match &config.run.import_meta_env {
@@ -3447,7 +3500,7 @@ async fn run() -> ExitCode {
         Ok(Command::Start(config)) => start::start(*config).await.map_err(RunError::from),
         Ok(Command::Preview(config)) => preview::run(config).await.map_err(RunError::from),
         Ok(Command::Typecheck(args)) => match std::env::current_dir() {
-            Ok(root) => check::check(&root, &args).await.map_err(RunError::from),
+            Ok(root) => check::typecheck(&root, &args).await.map_err(RunError::from),
             Err(e) => Err(format!("cannot read working directory: {e}").into()),
         },
         Ok(Command::Create(config)) => match create::create(&config).await {
@@ -3461,7 +3514,7 @@ async fn run() -> ExitCode {
                 Err(err.into())
             }
         },
-        Ok(Command::Init(config)) => match init::init(&config) {
+        Ok(Command::Init(config)) => match init::init(&config).await {
             Ok(report) => {
                 prompt::outro("Done.");
                 print!("{report}");

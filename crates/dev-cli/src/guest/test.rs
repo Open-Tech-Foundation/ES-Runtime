@@ -121,8 +121,6 @@ pub struct RunOptions {
     pub repeats: Option<u32>,
     /// Register the tests and name them, running none.
     pub list: bool,
-    /// Report what is still pending once the tests have finished.
-    pub detect_leaks: bool,
     /// Each `--tags-filter`, parsed; a test must match them all.
     pub tags_filter: Vec<serde_json::Value>,
     /// The project's tag definitions, as `test.tags` wrote them.
@@ -147,7 +145,6 @@ impl RunOptions {
             "seed": self.seed,
             "repeats": self.repeats,
             "list": self.list,
-            "detectLeaks": self.detect_leaks,
             "tagsFilter": self.tags_filter,
             "tags": self.tags,
             "strictTags": self.strict_tags,
@@ -188,6 +185,8 @@ pub fn configure_global_setup(out: PathBuf) {
 thread_local! {
     /// Every case this agent registered, in the order `test()` was called.
     static CASES: RefCell<Vec<Case>> = const { RefCell::new(Vec::new()) };
+    /// Whether every test registered so far has finished, hooks included.
+    static DRAINED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static SNAPSHOTS: RefCell<SnapshotState> = RefCell::new(SnapshotState::default());
 }
 
@@ -1059,6 +1058,70 @@ fn flush_in(state: &mut SnapshotState) -> Result<(), String> {
 /// The `runtime:test` extension.
 pub struct TestExtension;
 
+/// Whether every test registered so far has finished.
+pub fn drained() -> bool {
+    DRAINED.get()
+}
+
+/// What a pending timer or async op is, as the test would name it.
+fn leak_name(kind: &str) -> String {
+    match kind {
+        "Timeout" => "a setTimeout",
+        "Interval" => "a setInterval",
+        "http_next_request" => "an HTTP server",
+        "ws_accept" => "a WebSocket server",
+        "ws_recv" => "an open WebSocket",
+        "net_accept" => "a TCP listener",
+        "net_read" => "an open TCP connection",
+        "net_datagram_receive" | "net_datagram_receive_many" => "a UDP socket",
+        "system_wait" => "a child process",
+        "system_read" => "a child process's output",
+        "worker_recv" => "a worker",
+        "port_recv" => "a MessagePort",
+        "broadcast_recv_next" => "a BroadcastChannel",
+        "signal_next" => "a signal listener",
+        "fetch" => "a fetch",
+        "fetch_body_read" => "a fetch's body",
+        other => return format!("the async operation {other}"),
+    }
+    .to_string()
+}
+
+/// Makes each thing a file left running a failed case, for
+/// `--detect-async-leaks`: named, with the lines of the test's own code that
+/// started it.
+pub fn report_leaks(work: Vec<es_runtime_cli_common::PendingWork>) {
+    for es_runtime_cli_common::PendingWork { kind, origin } in work {
+        let what = leak_name(&kind);
+        let own = |line: &&str| {
+            !line.is_empty()
+                && !["(runtime:", "(esdev:", "at runtime:", "at esdev:"]
+                    .iter()
+                    .any(|inside| line.contains(inside))
+        };
+        let frames: Vec<&str> = origin
+            .as_deref()
+            .unwrap_or("")
+            .lines()
+            .filter(own)
+            .collect();
+        let started = if frames.is_empty() {
+            "    (started inside the runtime, after the call that created it; close it in afterAll)"
+                .to_string()
+        } else {
+            frames.join("\n")
+        };
+        let detail = es_runtime_cli_common::sourcemap::remap(&format!(
+            "{what} was still pending after the file's tests finished\n{started}"
+        ));
+        let file = SNAPSHOTS.with_borrow(|state| state.current_file.clone());
+        CASES.with_borrow_mut(|cases| {
+            let id = register(cases, format!("async leak: {what}"), file);
+            mark_finished(cases, id, false, detail);
+        });
+    }
+}
+
 /// Starts a fresh test-run tally in this host thread.
 ///
 /// An ordinary `esdev test` child exits after one file, but unisolated watch
@@ -1066,6 +1129,7 @@ pub struct TestExtension;
 /// The runtime is new; this thread-local bookkeeping must be too.
 pub fn reset() {
     CASES.with_borrow_mut(Vec::clear);
+    DRAINED.set(false);
     configure_snapshots(None, false, false, false, false);
 }
 
@@ -1110,7 +1174,13 @@ impl HostExtension for TestExtension {
                     .to_string();
                 let file = SNAPSHOTS.with_borrow(|state| state.current_file.clone());
                 let id = CASES.with_borrow_mut(|cases| register(cases, name, file));
+                DRAINED.set(false);
                 Ok(Value::Number(id as f64))
+            }),
+            // drained() — every test registered so far has finished.
+            OpDecl::sync("test_drained", |_| {
+                DRAINED.set(true);
+                Ok(Value::Undefined)
             }),
             // running(id) — the queue reached this case.
             OpDecl::sync("test_running", |args| {

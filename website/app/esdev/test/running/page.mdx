@@ -272,6 +272,14 @@ can leak between them, and `exit()` or a crash ends the whole run. A hanging
 file cannot be stopped independently. `--jobs`, `--timeout` and per-file JSON
 reports are unavailable with this mode.
 
+A relative path in `runtime:fs` starts from the working directory in this mode,
+and from the test file's own directory otherwise. Name a file next to the test
+in a way that works in both:
+
+```js
+const data = file(new URL("./data.json", import.meta.url));
+```
+
 The default, `--isolation=process`, retains the process-per-file behavior.
 
 ## Rehearse the production grant
@@ -370,10 +378,15 @@ at the one that is stuck.
 
 ## A file that does not end
 
-A file whose tests all passed can still not finish. Its process ends when
-nothing is left to run, so a timer, a server or a socket its tests left open
-keeps it waiting until `--timeout` stops it. `--detect-async-leaks` names what
-was left instead:
+A file ends when its tests have finished, even if they left a timer, a server or
+a socket open. What is still running gets one second, so an error it throws in
+that time still fails the file. A file that uses the whole second says so:
+
+```text
+  note: something was still running 1s after the tests finished, and was stopped; --detect-async-leaks names it
+```
+
+`--detect-async-leaks` makes each thing left running a failure instead:
 
 ```text
 timers.test.ts
@@ -383,8 +396,7 @@ timers.test.ts
         at timers.test.ts:7:3
 ```
 
-Each leak fails the file and points at the line that started it, and the file
-then ends instead of waiting. A server or socket started inside the runtime has
+Each leak points at the line that started it. A server or socket started inside the runtime has
 no line of your code on its stack; the report says so. Close it in `afterAll`.
 A timer meant to run in the background, such as a heartbeat, is not a leak once
 it is let go with [`unrefTimer`](/api/process).

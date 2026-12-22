@@ -9,6 +9,6 @@
     "test": "esdev test"
   },
   "devDependencies": {
-    "@opentf/esrun-types": "latest"
+    "@opentf/esrun-types": "{{registry:@opentf/esrun-types}}"
   }
 }

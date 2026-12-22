@@ -60,7 +60,7 @@ pub use engine::{Engine, InterruptHandle, V8Engine, WasmModuleInfo};
 pub use error::{Error, Result};
 pub use inspector::{HAS_INSPECTOR, InspectorOptions, InspectorTransport, NO_INSPECTOR_MESSAGE};
 pub use module::{INTERNAL_OPS, ModuleEvalState, ModuleId, ModuleRequest};
-pub use op::{AsyncOp, OpDecl, OpError, OpHandler, OpResult, TimerId};
+pub use op::{AsyncOp, OpDecl, OpError, OpHandler, OpResult, PendingWork, TimerId};
 pub use trace::{CapabilityObserver, SharedObserver};
 pub use turn::TurnHandle;
 pub use value::Value;

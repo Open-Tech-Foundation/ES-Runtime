@@ -1327,7 +1327,7 @@ fn registry_placeholder(package: &str) -> String {
 
 /// Package names named by the not-yet-written manifests. Each unique name is
 /// resolved once even if a package appears in both peer and dev dependencies.
-fn registry_packages(files: &[(String, Vec<u8>)]) -> Result<BTreeSet<String>, String> {
+pub(crate) fn registry_packages(files: &[(String, Vec<u8>)]) -> Result<BTreeSet<String>, String> {
     let mut packages = BTreeSet::new();
     for (path, contents) in files {
         if !path.ends_with("package.json") {
@@ -1544,6 +1544,31 @@ where
     unreachable!("the retry loop returns on success or exhaustion")
 }
 
+/// The versions `esdev init` pins, or `latest` for one the registry did not
+/// give: unlike a template, the bare project is part of this binary, and
+/// starting it offline is not a failure. One attempt each, for the same reason.
+pub(crate) async fn registry_versions_or_latest(
+    packages: &BTreeSet<String>,
+    proxies: Option<std::sync::Arc<es_runtime_default_providers::Proxies>>,
+) -> Result<HashMap<String, String>, String> {
+    let registry = configured_registry()?;
+    let client = HttpClient::new(&TrustStore::bundled()).with_proxy(proxies);
+    let lookups = packages.iter().map(|package| {
+        let (client, registry) = (client.clone(), registry.clone());
+        async move {
+            let version = registry_version(&client, &registry, package).await;
+            (
+                package.clone(),
+                version.unwrap_or_else(|_| "latest".to_string()),
+            )
+        }
+    });
+    Ok(futures_util::future::join_all(lookups)
+        .await
+        .into_iter()
+        .collect())
+}
+
 /// Resolve the package placeholders before writing anything. Requests run in
 /// parallel so a slow package does not hold up the other registry lookups.
 async fn resolve_registry_versions(
@@ -1594,7 +1619,7 @@ async fn resolve_registry_versions(
     Ok(versions)
 }
 
-fn render_registry_versions(
+pub(crate) fn render_registry_versions(
     mut text: String,
     versions: &HashMap<String, String>,
 ) -> Result<String, String> {

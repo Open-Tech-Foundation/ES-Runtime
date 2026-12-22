@@ -530,6 +530,13 @@ async fn a_change_nothing_accepts_reloads_the_page() {
         "",
         "the marker survived, so the page was never reloaded — but nothing accepted the change"
     );
+    // The terminal says what the page did, which only the page knows.
+    let log = std::fs::read_to_string(&fixture.log).expect("read esdev's output");
+    assert!(log.contains("updated 1 module in "), "{log}");
+    assert!(
+        log.contains("the page reloaded: no module accepts the change"),
+        "{log}"
+    );
 }
 
 /// A stylesheet is the one thing that can be swapped with no module graph
@@ -1004,7 +1011,7 @@ async fn a_tab_that_missed_an_edit_takes_it_when_it_reconnects() {
     let deadline = Instant::now() + Duration::from_secs(30);
     while !std::fs::read_to_string(&fixture.log)
         .unwrap_or_default()
-        .contains("hot-swapped")
+        .contains("updated 1 module")
     {
         assert!(Instant::now() < deadline, "the edit was never built");
         tokio::time::sleep(Duration::from_millis(50)).await;

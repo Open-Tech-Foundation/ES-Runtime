@@ -1168,7 +1168,7 @@ Jest reserves most of the same letters, plus `c` to clear filters and `i` for in
 **Context:** Vitest's `detectAsyncLeaks` and Jest's `--detectOpenHandles` both use Node's `async_hooks` to track async resources as they are created, and report the ones never cleaned up with the line that created them. Here a test file is a process that ends when its event loop has nothing left, so a leaked interval or server does not only leak: it keeps the file running until `--timeout` stops it, with nothing saying why. This runtime has no `async_hooks`. Its `runtime:context` (D88) is the counterpart of `AsyncLocalStorage`, which Node builds on top of `async_hooks`: it carries a value across async work, but has no resource lifecycle (no created/destroyed callbacks per timer or socket), and by design nothing enumerates what is in flight. So it cannot say what is still pending. The engine already knows exactly what keeps the loop open: its timer table and its pending async ops, each op by name. `runtime:diagnostics` does not answer this, because `inventory()` keeps servers and listeners for the agent's lifetime by design.
 
 **Decision:**
-- **The engine reports its own pending work.** `Engine::track_pending_work` (through `Runtime` and `RunOptions::track_pending_work` in `cli-common`) records where each timer and async op starts: the innermost frames of the current stack. It also installs `__esdev_pending_work(release)`, which lists live timers and every op still holding the loop open. Only an esdev test run with the flag calls it. Every other run pays nothing and has no such global.
+- **The engine reports its own pending work.** `Engine::track_pending_work` (through `Runtime` and `RunOptions::track_pending_work` in `cli-common`) records where each timer and async op starts: the innermost frames of the current stack. It also installs `__esdev_pending_work(release)`, which lists live timers and every op still holding the loop open. *(D298: `Runtime::pending_work` answers the host instead, and there is no such global.)* Only an esdev test run with the flag calls it. Every other run pays nothing and has no such global.
 - **After a file's tests drain, each pending item is a failed case**, named as a test would name it ("a setInterval", "an HTTP server"), with only the frames of the test's own code. The runtime's frames and the runner's are dropped. When no frame of the file's code started it (an HTTP server's accept loop starts inside `runtime:http`), the report says so rather than showing runtime internals.
 - **Then the work is released:** timers are cleared and ops stop holding the loop open, so the file ends and reports instead of hanging. Without the flag, the hang is reported by `--timeout`, whose message now points at the flag.
 - Refused with `--browser` (the browser's loop is not visible) and `--isolation=none` (one loop for every file, so nothing pending is one file's).
@@ -5880,6 +5880,23 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Compared:** Vite's `publicDir` is `"public"` by default and copied to the root of `outDir`.
 
 **Rejected:** a key that names another directory: `assets` already takes any.
+
+### D298 — A test file ends when its tests have · *Accepted (2026-12-23)*
+
+**Context:** a test file is a process, and it ended when its event loop had nothing left. One forgotten interval held it for ever, and `esdev test` has no time limit unless asked. The forgotten thing need not be the test's: Elysia sets a 295-second timer on the first request and lets it go with `timer.unref?.()`, which does nothing here because `setTimeout` returns a number (D111).
+
+**Decision:**
+
+- **A file is over once its module has evaluated and every test registered so far has finished.** Both are asked after each turn of the loop, by the host. The test module cannot tell that the file is still at a top-level `await`, and `--detect-async-leaks` cancelled what such a file was waiting for.
+- **What is left has one second.** An error thrown just after its test, usually from a forgotten `await`, is a real failure and was reported before. A test registered in that second runs for as long as it needs.
+- **The second is skipped when nothing could happen in it:** all that is left is timers due later. That is Elysia's case, and it costs nothing.
+- **A note only when the whole second went by.** It explains the time, and a long timer in a library is not the test's to fix.
+- **`--detect-async-leaks` uses the same moment, with no second,** and reports from the host. The global it installed for the test module is gone.
+- `esrun`, and a test file run as a program, still run until nothing is left.
+
+**Rejected:** a default `--timeout`, which would fail a file whose tests passed; ending at once, which hides late errors; and a `setTimeout` that returns an object with `unref()`, which D111 decided against.
+
+---
 
 ### D297 — A page asks for hot updates: Rolldown 1.5's pull model, over esdev's socket · *Accepted (2026-12-23)*
 

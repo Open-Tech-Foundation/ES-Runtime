@@ -37,6 +37,19 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   tests that finished. `exit(0)` used to pass, and any other code failed the
   file with no reason.
 
+- **A test file ends when its tests have (D298).** A timer, a server or a socket
+  left open used to hold the file for ever. It now gets one second, so a late
+  error still fails the file. This also ends the hang in `npm test` of the
+  `elysia` template, where Elysia itself leaves a long timer.
+
+- **`esdev test --typecheck` fails when it runs a TypeScript test file that
+  `tsconfig.json` does not include,** and `esdev typecheck` warns about one.
+  `tsc` never read it, so its type assertions passed whatever they said.
+
+- **A hot update's line reads `updated N modules`,** and is followed by `the page
+  reloaded:` with the reason when a page could not take it. It said
+  `hot-swapped` either way.
+
 - **Rolldown 1.5.1 and Oxc 0.163 (D297),** from 1.3.2 and 0.158. The React
   Compiler moves from Oxc 0.143 to the same version, so esdev no longer carries
   two.
@@ -63,6 +76,18 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   `esrun`'s.
 
 ### Fixed
+
+- **`--detect-async-leaks` accepts a top-level `await` between tests.** It
+  stopped what the file was waiting for, and failed it.
+
+- **`esdev start` no longer reports a server that exits as it starts as
+  restarted,** and no longer waits five seconds for it.
+
+- **`esdev init` pins exact versions,** as `esdev create` does, where it wrote
+  `latest`. It still writes `latest` when it cannot reach the registry.
+
+- **`esdev init --no-install` adopts a project without installing its types.** It
+  was refused, with a message about `--install`.
 
 - **A plugin with a top-level `await` no longer adds a second to every
   command.** The same fix as `esrun`'s.

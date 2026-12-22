@@ -418,7 +418,7 @@ pub(crate) struct OpState {
     /// what the check below costs then: one `Option` read per dispatch.
     pub(crate) observer: Option<crate::trace::SharedObserver>,
     /// Record where each timer and async op was started, for
-    /// `__esdev_pending_work`. Off unless the embedder asked
+    /// [`OpState::pending_work`]. Off unless the embedder asked
     /// ([`Engine::track_pending_work`](crate::Engine::track_pending_work)): it
     /// captures a stack on every `setTimeout` and every async op.
     pub(crate) track_origins: bool,
@@ -1221,76 +1221,48 @@ fn caller(scope: &mut v8::PinScope) -> Rc<str> {
     Rc::from(lines.join("\n"))
 }
 
-/// Installs `__esdev_pending_work(release)` — what keeps the event loop alive:
-/// `[{ kind, origin }]`, a timer as `Timeout` or `Interval` and an async op by
-/// its name, with where each was started. Given `true`, it then lets all of it
-/// go: timers are cleared and every pending op stops holding the loop open, so
-/// the run can end once it has been reported.
-///
-/// Installed only on request ([`Engine::track_pending_work`](crate::Engine::track_pending_work)),
-/// by `esdev test --detect-async-leaks`, and never in a production run: a
-/// program has no business releasing its own pending work.
-pub(crate) fn install_pending_work_builtin(
-    scope: &mut v8::PinScope,
-    context: v8::Local<v8::Context>,
-) -> Result<()> {
-    let global = context.global(scope);
-    install_global_fn(scope, global, "__esdev_pending_work", pending_work, None)
+/// One thing keeping the event loop open, as
+/// [`Engine::pending_work`](crate::Engine::pending_work) lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingWork {
+    /// `Timeout` or `Interval` for a timer; an async op's own name otherwise.
+    pub kind: String,
+    /// The frames that started it, innermost first. `None` unless
+    /// [`Engine::track_pending_work`](crate::Engine::track_pending_work) was on
+    /// when it started.
+    pub origin: Option<String>,
 }
 
-fn pending_work(
-    scope: &mut v8::PinScope,
-    args: v8::FunctionCallbackArguments,
-    mut rv: v8::ReturnValue<v8::Value>,
-) {
-    let release = args.get(0).boolean_value(scope);
-    let Some(state_rc) = op_state(scope) else {
-        return;
-    };
-    let mut found: Vec<(String, Option<Rc<str>>)> = Vec::new();
-    {
-        let mut state = state_rc.borrow_mut();
-        let mut timers: Vec<_> = state.timers.iter().collect();
+impl OpState {
+    /// What keeps the event loop open: timers in the order they were set, then
+    /// async ops.
+    pub(crate) fn pending_work(&self) -> Vec<PendingWork> {
+        let mut timers: Vec<_> = self.timers.iter().collect();
         timers.sort_by_key(|(id, _)| **id);
         // An unreferenced timer holds nothing open, so it is not pending work.
-        for (_, timer) in timers.into_iter().filter(|(_, timer)| timer.referenced) {
-            let kind = if timer.repeat { "Interval" } else { "Timeout" };
-            found.push((kind.to_string(), timer.origin.clone()));
-        }
-        for op in state.pending_async.iter().filter(|op| op.keeps_loop_alive) {
-            let (name, origin) = match &op.origin {
-                Some((name, origin)) => (name.to_string(), Some(origin.clone())),
-                None => ("async operation".to_string(), None),
-            };
-            found.push((name, origin));
-        }
-        if release {
-            state.timers.clear();
-            for op in &mut state.pending_async {
-                op.keeps_loop_alive = false;
-            }
-        }
+        let timers = timers
+            .into_iter()
+            .filter(|(_, timer)| timer.referenced)
+            .map(|(_, timer)| PendingWork {
+                kind: if timer.repeat { "Interval" } else { "Timeout" }.to_string(),
+                origin: timer.origin.as_deref().map(str::to_string),
+            });
+        let ops = self
+            .pending_async
+            .iter()
+            .filter(|op| op.keeps_loop_alive)
+            .map(|op| match &op.origin {
+                Some((name, origin)) => PendingWork {
+                    kind: name.to_string(),
+                    origin: Some(origin.to_string()),
+                },
+                None => PendingWork {
+                    kind: "async operation".to_string(),
+                    origin: None,
+                },
+            });
+        timers.chain(ops).collect()
     }
-    let items: Vec<v8::Local<v8::Value>> = found
-        .into_iter()
-        .map(|(kind, origin)| {
-            let object = v8::Object::new(scope);
-            if let (Some(key), Some(value)) = (
-                v8::String::new(scope, "kind"),
-                v8::String::new(scope, &kind),
-            ) {
-                object.set(scope, key.into(), value.into());
-            }
-            if let (Some(key), Some(origin)) = (v8::String::new(scope, "origin"), origin)
-                && let Some(value) = v8::String::new(scope, &origin)
-            {
-                object.set(scope, key.into(), value.into());
-            }
-            object.into()
-        })
-        .collect();
-    let array = v8::Array::new_with_elements(scope, &items);
-    rv.set(array.into());
 }
 
 /// Installs `__heap_bytes()` → `[used, limit, external]` for this isolate.

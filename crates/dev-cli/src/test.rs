@@ -326,7 +326,6 @@ impl TestConfig {
             seed: self.run.seed,
             repeats: self.run.repeats,
             list: self.run.list,
-            detect_leaks: self.run.detect_leaks,
             tags_filter: self
                 .run
                 .tags_filter
@@ -953,8 +952,7 @@ pub(crate) fn timed_out(timeout: Option<u64>) -> String {
     format!(
         "  FAIL the file took longer than {ms}ms and was stopped\n    \
          Something in it never finished. Raise the budget with --timeout, \
-         run it alone with --jobs=1 to watch where it stops, or run it with \
-         --detect-async-leaks to name what its tests left running."
+         or run it alone with --jobs=1 to watch where it stops."
     )
 }
 

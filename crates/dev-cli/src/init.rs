@@ -39,6 +39,8 @@ pub struct InitConfig {
     pub force: bool,
     /// `-y`: take every default; never ask, even on a terminal.
     pub yes: bool,
+    /// How the registry is reached, for the versions a new project pins.
+    pub proxies: Option<std::sync::Arc<es_runtime_default_providers::Proxies>>,
 }
 
 /// File extensions that make a directory a project worth adopting.
@@ -73,7 +75,7 @@ const ENTRY_CANDIDATES: &[&str] = &[
 /// Starts a bare project in an empty directory, or adopts the project in a
 /// directory that has one. Returns what to print: what was written, and what
 /// to run next.
-pub fn init(config: &InitConfig) -> Result<String, String> {
+pub async fn init(config: &InitConfig) -> Result<String, String> {
     let target = resolve_target(&config.dir)?;
     if target.join("esdev.json").is_file() {
         return Err(
@@ -83,7 +85,7 @@ pub fn init(config: &InitConfig) -> Result<String, String> {
         );
     }
     if is_new(&target) {
-        init_new(config, &target)
+        init_new(config, &target).await
     } else {
         init_existing(config, &target)
     }
@@ -144,7 +146,7 @@ fn has_sources(dir: &Path, depth: u8) -> bool {
 
 /// Starts a bare project: the internal template, named and written.
 #[allow(clippy::too_many_lines)]
-fn init_new(config: &InitConfig, target: &Path) -> Result<String, String> {
+async fn init_new(config: &InitConfig, target: &Path) -> Result<String, String> {
     // The other flow's only flag has no meaning where there is nothing to
     // adopt: refusing names what to drop rather than silently ignoring it.
     if let Some(entry) = &config.entry {
@@ -248,6 +250,9 @@ fn init_new(config: &InitConfig, target: &Path) -> Result<String, String> {
     };
 
     let files = bare(&language);
+    let packages = crate::create::registry_packages(&files)?;
+    let versions =
+        crate::create::registry_versions_or_latest(&packages, config.proxies.clone()).await?;
     let mut written = 0;
     for (path, contents) in &files {
         let destination = target.join(path);
@@ -259,7 +264,7 @@ fn init_new(config: &InitConfig, target: &Path) -> Result<String, String> {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
         }
-        write(&destination, contents, &name, &manager)?;
+        write(&destination, contents, &name, &manager, &versions)?;
         written += 1;
     }
     let mut report = format!(
@@ -318,13 +323,23 @@ fn bare(language: &str) -> Vec<(String, Vec<u8>)> {
 ///
 /// Text only, like `create`: a binary would be corrupted by a search and
 /// replace, so anything that is not UTF-8 is written as embedded.
-fn write(destination: &Path, contents: &[u8], name: &str, manager: &str) -> Result<(), String> {
+fn write(
+    destination: &Path,
+    contents: &[u8],
+    name: &str,
+    manager: &str,
+    versions: &std::collections::HashMap<String, String>,
+) -> Result<(), String> {
     match std::str::from_utf8(contents) {
         Ok(text)
             if text.contains(crate::create::PLACEHOLDER)
                 || text.contains(crate::create::PM_PLACEHOLDER) =>
         {
-            std::fs::write(destination, crate::create::render(text, name, manager))
+            let text = crate::create::render(text, name, manager);
+            std::fs::write(
+                destination,
+                crate::create::render_registry_versions(text, versions)?,
+            )
         }
         _ => std::fs::write(destination, contents),
     }
@@ -346,7 +361,7 @@ fn init_existing(config: &InitConfig, target: &Path) -> Result<String, String> {
                 .to_string(),
         );
     }
-    if config.install.is_some() {
+    if matches!(config.install, Some(Some(_))) {
         return Err(
             "--install decides a new project's install, and there is nothing to install here — drop it."
                 .to_string(),
@@ -414,15 +429,23 @@ fn init_existing(config: &InitConfig, target: &Path) -> Result<String, String> {
     // is still the adoption. The standalone command stays the explicit tool.
     // Captured rather than inherited, so the transcript reads in the order
     // things happened: what was written, then what installing the types said.
-    match install_types(target) {
-        Ok(said) if !said.trim().is_empty() => {
+    let types = if config.install == Some(None) {
+        None
+    } else {
+        Some(install_types(target))
+    };
+    match types {
+        None => {
+            report.push_str("  types not installed — run `esdev --install-types` to add them\n");
+        }
+        Some(Ok(said)) if !said.trim().is_empty() => {
             report.push_str(said.trim());
             report.push('\n');
         }
-        Ok(_) => {
+        Some(Ok(_)) => {
             report.push_str("  types installed\n");
         }
-        Err(()) => {
+        Some(Err(())) => {
             report.push_str(
                 "  types not installed — run `esdev --install-types` after installing dependencies\n",
             );

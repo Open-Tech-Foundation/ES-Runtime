@@ -101,7 +101,7 @@ const ISOLATE_DENIAL: &str =
 pub use es_runtime_engine::{
     AsyncOp, CapabilityObserver, CpuBudget, Engine, HAS_INSPECTOR, InspectorOptions,
     InspectorTransport, InterruptHandle, ModuleEvalState, ModuleId, NO_INSPECTOR_MESSAGE, OpDecl,
-    OpError, OpResult, SharedObserver, TurnHandle, V8Engine, Value,
+    OpError, OpResult, PendingWork, SharedObserver, TurnHandle, V8Engine, Value,
 };
 pub use es_runtime_providers::{
     BroadcastHub, ChildStatus, ChildStream, Clock, CommandProvider, CommandSpec, Console,
@@ -1066,13 +1066,32 @@ impl Runtime {
         Ok(())
     }
 
-    /// Records where each timer and async op is started, and makes
-    /// `__esdev_pending_work` available to report what keeps the event loop
-    /// alive — `esdev test --detect-async-leaks`. Call it before loading the
+    /// Records where each timer and async op is started, for
+    /// [`pending_work`](Self::pending_work) to say. Call it before loading the
     /// entry module, so every origin is recorded.
-    pub fn track_pending_work(&mut self) -> Result<()> {
-        self.engine.track_pending_work()?;
-        Ok(())
+    pub fn track_pending_work(&mut self) {
+        self.engine.track_pending_work();
+    }
+
+    /// The timers and async ops keeping the event loop open.
+    pub fn pending_work(&self) -> Vec<PendingWork> {
+        self.engine.pending_work()
+    }
+
+    /// Whether anything outstanding could happen by `deadline_ms` (the clock
+    /// [`tick`](Self::tick) is given): `false` when all that is left is timers
+    /// due later than that. An async op could finish at any moment, so any
+    /// that is pending counts.
+    pub fn has_work_due_by(&self, deadline_ms: u64) -> bool {
+        self.engine.has_pending_async_ops()
+            || self.engine.has_pending_dynamic_imports()
+            || self.engine.has_pending_wasm()
+            || self.handle_refs.get() > 0
+            || (self.engine.has_referenced_timers()
+                && self
+                    .timers
+                    .next_deadline_ms()
+                    .is_some_and(|due| due <= deadline_ms))
     }
 
     /// Returns a thread-safe handle for interrupting this runtime's execution —

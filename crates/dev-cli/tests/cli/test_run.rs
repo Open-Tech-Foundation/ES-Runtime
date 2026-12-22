@@ -29,7 +29,8 @@ fn test_typecheck_fails_a_run_whose_types_do_not_check() {
     let npm = bin.join("npm");
     std::fs::write(
         &npm,
-        "#!/bin/sh\necho \"types.test.ts(2,1): error TS2349\"\nexit \"${ESDEV_CHECK_EXIT:-0}\"\n",
+        "#!/bin/sh\ncase \"$*\" in\n*--listFilesOnly*) for f in $ESDEV_CHECK_LISTS; do echo \"$PWD/$f\"; done; exit 0;;\n\
+         esac\necho \"types.test.ts(2,1): error TS2349\"\nexit \"${ESDEV_CHECK_EXIT:-0}\"\n",
     )
     .expect("write fake npm");
     std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -45,6 +46,7 @@ fn test_typecheck_fails_a_run_whose_types_do_not_check() {
             .args(args)
             .env("PATH", &path)
             .env("ESDEV_CHECK_EXIT", exit)
+            .env("ESDEV_CHECK_LISTS", "types.test.ts")
             .output()
             .expect("spawn esdev test --typecheck")
     };
@@ -69,6 +71,50 @@ fn test_typecheck_fails_a_run_whose_types_do_not_check() {
         "{}",
         stderr(&out)
     );
+
+    // A test file `tsc` does not read was not checked, so the run says so and
+    // fails; a filter leaves it out of the question, and JavaScript never was.
+    std::fs::create_dir_all(dir.join("tests")).expect("create tests");
+    write_in(
+        &dir,
+        "tests/more.test.ts",
+        "import { test } from \"runtime:test\";\ntest(\"more\", () => {});\n",
+    );
+    write_in(
+        &dir,
+        "tests/plain.test.js",
+        "import { test } from \"runtime:test\";\ntest(\"plain\", () => {});\n",
+    );
+    let out = run("0", &[]);
+    assert!(!out.status.success(), "an unchecked test file passed");
+    let err = stderr(&out);
+    assert!(
+        err.contains("1 test file is not type-checked") && err.contains("\n  tests/more.test.ts\n"),
+        "{err}"
+    );
+    assert!(!err.contains("plain"), "{err}");
+    let out = run("0", &["types"]);
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    // `esdev typecheck` is about the project, so there it is a warning.
+    let typecheck = |args: &[&str]| {
+        esdev_in(&dir)
+            .arg("typecheck")
+            .args(args)
+            .env("PATH", &path)
+            .env("ESDEV_CHECK_LISTS", "types.test.ts")
+            .output()
+            .expect("spawn esdev typecheck")
+    };
+    let out = typecheck(&[]);
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    assert!(
+        stderr(&out).contains("warning: 1 test file is not type-checked"),
+        "{}",
+        stderr(&out)
+    );
+    let out = typecheck(&["-p", "other.json"]);
+    assert!(!stderr(&out).contains("warning"), "{}", stderr(&out));
+    std::fs::remove_dir_all(dir.join("tests")).expect("remove the extra tests");
 
     // Under a machine reporter, what tsc prints stays off stdout.
     let out = run("2", &["--reporter=json"]);
