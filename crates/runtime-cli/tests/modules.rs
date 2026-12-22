@@ -2355,3 +2355,27 @@ fn the_added_fs_surface_works_against_a_real_disk() {
     }
     assert!(stdout.contains("FS_SURFACE_OK"), "{stdout}");
 }
+
+#[test]
+fn importing_a_module_with_a_top_level_await_does_not_stall() {
+    // Nothing else is pending, so the driver's only other way back was its
+    // one-second fallback.
+    let dir = std::env::temp_dir().join(format!("esrun-tla-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create");
+    std::fs::write(dir.join("dep.mjs"), "await 0; export default 1;").expect("write");
+    std::fs::write(
+        dir.join("main.mjs"),
+        "const t0 = performance.now(); await import('./dep.mjs'); \
+         console.log(performance.now() - t0);",
+    )
+    .expect("write");
+    let out = esrun()
+        .current_dir(&dir)
+        .arg("main.mjs")
+        .output()
+        .expect("spawn esrun");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let elapsed: f64 = stdout(&out).trim().parse().expect("a duration");
+    assert!(elapsed < 900.0, "the import waited {elapsed}ms");
+}

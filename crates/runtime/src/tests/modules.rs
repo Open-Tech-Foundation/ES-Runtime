@@ -816,3 +816,53 @@ fn dynamic_import_of_top_level_await_module() {
     assert_eq!(state, ModuleEvalState::Completed);
     assert_eq!(rt.eval("globalThis.tla").unwrap(), Value::Number(7.0));
 }
+
+/// An imported module's top-level `await` finishes inside the tick's microtask
+/// checkpoint, and nothing wakes the driver for that. So the tick itself has to
+/// notice: left to the next one, the `import()` waited out the driver's whole
+/// park, one second at best.
+#[test]
+fn a_tick_settles_an_import_whose_top_level_await_finished_in_it() {
+    let _g = v8_guard();
+    let mut rt = runtime();
+    rt.set_capabilities(CapabilitySet::all());
+    // Both ways an evaluation ends: with a namespace, and with a throw.
+    let loader = MapLoader::new(&[
+        ("./outer.mjs", "await 0; export const v = 'outer';"),
+        ("./fails.mjs", "await 0; throw new Error('late');"),
+    ]);
+    block_on(rt.load_module_source(
+        ENTRY,
+        "globalThis.seen = []; \
+         import('./outer.mjs').then((m) => seen.push(m.v)); \
+         import('./fails.mjs').catch((e) => seen.push(e.message));",
+        loader,
+    ))
+    .expect("load");
+    rt.tick(0);
+    assert!(block_on(rt.process_dynamic_imports()).expect("link"));
+    let status = rt.tick(0);
+    assert_eq!(
+        rt.eval("globalThis.seen.sort().join()").unwrap(),
+        Value::String("late,outer".into())
+    );
+    assert!(!status.has_pending_work, "an import was left for later");
+    assert!(status.unhandled_rejections.is_empty());
+}
+
+/// A module that does not parse says where: a `SyntaxError` has no stack, and
+/// in an import graph the message alone does not even name the file.
+#[test]
+fn a_syntax_error_says_which_module_and_line() {
+    let _g = v8_guard();
+    let mut rt = runtime();
+    rt.set_capabilities(CapabilitySet::all());
+    let error = block_on(rt.load_module_source(
+        "file:///bad.mjs",
+        "const a = 1;\nconst b = = 2;\n",
+        MapLoader::new(&[]),
+    ))
+    .expect_err("does not parse")
+    .to_string();
+    assert!(error.contains("file:///bad.mjs:2:11"), "{error}");
+}

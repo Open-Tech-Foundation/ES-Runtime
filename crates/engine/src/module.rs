@@ -282,9 +282,18 @@ pub(crate) fn compile(
         None if interrupt.is_execution_terminating() => Err(Error::Terminated {
             reason: "execution terminated".into(),
         }),
-        None => Err(Error::Compile {
-            message: describe_exception(scope, "module compilation failed"),
-        }),
+        None => {
+            let mut message = describe_exception(scope, "module compilation failed");
+            // A syntax error has no stack, so where it is has to be said here:
+            // without it, one bad file in an import graph is not even named.
+            if let Some(found) = scope.message()
+                && let Some(line) = found.get_line_number(scope)
+            {
+                let column = found.get_start_column() + 1;
+                message.push_str(&format!("\n    at {specifier}:{line}:{column}"));
+            }
+            Err(Error::Compile { message })
+        }
     }
 }
 
@@ -767,16 +776,20 @@ pub(crate) fn reject_dynamic(
 /// graph members), then, for each linked import whose module evaluation has
 /// completed, fulfilled → resolve with the module namespace; rejected → reject
 /// with the evaluation error.
+///
+/// Returns whether any promise was settled, which is whether there are new
+/// reactions for a microtask checkpoint to run.
 pub(crate) fn settle_dynamic(
     isolate: &mut v8::OwnedIsolate,
     context: &v8::Global<v8::Context>,
     registry: &Rc<RefCell<ModuleRegistry>>,
-) {
+) -> bool {
     let rejecting = std::mem::take(&mut registry.borrow_mut().dynamic_rejecting);
     let settling = std::mem::take(&mut registry.borrow_mut().dynamic_settling);
     if rejecting.is_empty() && settling.is_empty() {
-        return;
+        return false;
     }
+    let queued = rejecting.len() + settling.len();
 
     v8::scope!(let scope, isolate);
     let context = v8::Local::new(scope, context);
@@ -822,5 +835,7 @@ pub(crate) fn settle_dynamic(
             }
         }
     }
+    let settled = queued > still_pending.len();
     registry.borrow_mut().dynamic_settling = still_pending;
+    settled
 }

@@ -1613,6 +1613,14 @@ impl Runtime {
 
         // 3. Microtask checkpoint (promise reactions, queueMicrotask).
         self.engine.run_microtasks();
+        // An imported module with a top-level `await` finishes evaluating
+        // *inside* that checkpoint, after 2b has looked. Nothing wakes the
+        // driver for it, so left to the next tick the `import()` would wait
+        // out the whole park. Each pass settles at least one import and only
+        // `process_dynamic_imports` adds more, so this ends.
+        while self.engine.settle_dynamic_imports() {
+            self.engine.run_microtasks();
+        }
         self.drain_new_timers(now_ms);
 
         // 4. Collect failures the guest did not claim: rejections that stayed

@@ -19,6 +19,16 @@ namespace) is unstable and may change between minor releases until the API freez
   the response instead: `new Response(null, { status: 302, headers: { location,
   … } })`. `request.cookies` still sets cookies on a redirect.
 
+- **A syntax error in a module says where it is:** the message ends with the
+  module's URL, line and column.
+
+### Fixed
+
+- **`import()` of a module with a top-level `await` no longer waits a second.**
+  The import settled only when the event loop next woke, and with nothing else
+  pending that was a one-second fallback timer. It took 1,003 ms; it takes about
+  1 ms.
+
 ## [0.52.0] - 2026-12-22
 
 ### Added

@@ -645,8 +645,11 @@ pub trait Engine {
     fn reject_dynamic_import(&mut self, reqid: u64, error: &dyn IntoException) -> Result<()>;
 
     /// Settles linked dynamic imports whose module evaluation has completed
-    /// (resolving with the namespace or rejecting with the error). Call each tick.
-    fn settle_dynamic_imports(&mut self);
+    /// (resolving with the namespace or rejecting with the error). Call each
+    /// tick, and again after a microtask checkpoint until it returns `false`: a
+    /// module with a top-level `await` completes inside one. Returns whether it
+    /// settled any.
+    fn settle_dynamic_imports(&mut self) -> bool;
 
     /// Whether any dynamic import is in flight (awaiting load, or its module's
     /// evaluation to settle).
@@ -1629,8 +1632,8 @@ impl Engine for V8Engine {
         )
     }
 
-    fn settle_dynamic_imports(&mut self) {
-        crate::module::settle_dynamic(&mut self.isolate, &self.context, &self.modules);
+    fn settle_dynamic_imports(&mut self) -> bool {
+        crate::module::settle_dynamic(&mut self.isolate, &self.context, &self.modules)
     }
 
     fn has_pending_dynamic_imports(&self) -> bool {
