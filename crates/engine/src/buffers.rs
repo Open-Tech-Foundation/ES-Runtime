@@ -136,6 +136,9 @@ static VTABLE: v8::RustAllocatorVtable<BufferBudget> = v8::RustAllocatorVtable {
     allocate_uninitialized,
     free,
     drop: drop_budget,
+    // V8's own maximum. A buffer over the ceiling is refused by `reserve`, as
+    // any other is, so that every refusal is the same error.
+    max_allocation_size: None,
 };
 
 /// Every block is laid out as if at least one byte long, so a zero-length

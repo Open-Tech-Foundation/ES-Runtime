@@ -323,7 +323,12 @@ fn internal_ops_steps<'s>(
     let table = crate::op::ops_table(scope, context).ok()?;
     let export = v8::String::new(scope, "default")?;
     module.set_synthetic_module_export(scope, export, table.into())?;
-    Some(v8::undefined(scope).into())
+    // V8 takes this as the module's own promise, and ends the process if it is
+    // anything but a resolved one.
+    let done = v8::PromiseResolver::new(scope)?;
+    let nothing = v8::undefined(scope);
+    done.resolve(scope, nothing.into())?;
+    Some(done.get_promise(scope).into())
 }
 
 /// The import specifiers a compiled module requests, in source order — for

@@ -58,7 +58,7 @@ thiserror = "2.0.21"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 # V8 bindings (DECISIONS.md D2). Confined to the `engine` crate.
-v8 = "152.2.0"
+v8 = "158.1.0"
 # Async runtime + OS CSPRNG, used only by `default-providers` (DECISIONS.md D5).
 tokio = "1.54.1"
 getrandom = "0.4.3"
