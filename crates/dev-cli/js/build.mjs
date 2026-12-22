@@ -21,9 +21,14 @@ const LOCAL = fileURLToPath(new URL("../../../target/release/esdev", import.meta
 // To a temporary path first, then one write of the real file with its banner:
 // an interrupted build must not leave a committed artifact without the comment
 // CI checks for.
-const TMP = `${OUT}.tmp`;
+// Inside this package, because `esdev build` writes nowhere else.
+const ROOT = fileURLToPath(new URL(".", import.meta.url));
+const TMP = fileURLToPath(new URL("./std-color.js.tmp", import.meta.url));
 const esdev = existsSync(LOCAL) ? LOCAL : "esdev";
-const built = spawnSync(esdev, ["build", ENTRY, `--out=${TMP}`, "--minify"], { stdio: "inherit" });
+const built = spawnSync(esdev, ["build", ENTRY, `--out=${TMP}`, "--minify"], {
+  cwd: ROOT,
+  stdio: "inherit",
+});
 if (built.error || built.status !== 0) {
   rmSync(TMP, { force: true });
   console.error(

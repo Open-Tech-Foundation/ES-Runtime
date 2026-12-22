@@ -20,9 +20,14 @@ const LOCAL = fileURLToPath(new URL("../../../target/release/esdev", import.meta
 // Writing OUT directly and prepending the banner afterwards leaves a window
 // where the committed artifact exists without it — interrupt the build there
 // (a closed pipe is enough) and CI's drift check fails on a missing comment.
-const TMP = `${OUT}.tmp`;
+// Inside this package, because `esdev build` writes nowhere else.
+const ROOT = fileURLToPath(new URL(".", import.meta.url));
+const TMP = fileURLToPath(new URL("./serialization.js.tmp", import.meta.url));
 const esdev = existsSync(LOCAL) ? LOCAL : "esdev";
-const built = spawnSync(esdev, ["build", ENTRY, `--out=${TMP}`], { stdio: "inherit" });
+const built = spawnSync(esdev, ["build", ENTRY, `--out=${TMP}`], {
+  cwd: ROOT,
+  stdio: "inherit",
+});
 if (built.error || built.status !== 0) {
   rmSync(TMP, { force: true });
   console.error(

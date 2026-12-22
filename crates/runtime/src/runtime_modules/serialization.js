@@ -2563,8 +2563,8 @@ function parseFloatStrict(j, isFloat) {
 	if (typeof j === "number") n = j;
 	else if (typeof j === "string") {
 		if (j === "NaN") return NaN;
-		if (j === "Infinity") return Infinity;
-		if (j === "-Infinity") return -Infinity;
+		if (j === "Infinity") return 1e400;
+		if (j === "-Infinity") return -1e400;
 		if (!NUM_RE.test(j)) throw new Error(`protobuf: invalid number ${JSON.stringify(j)}`);
 		n = Number(j);
 	} else throw new Error("protobuf: float field expects a number or string");
