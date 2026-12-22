@@ -10,11 +10,13 @@
 //!   for Node and one for browsers, and chooses when it runs. So this is a
 //!   warning, one line for each package rather than a code frame for each call.
 //!
-//! The finished output is what tells them apart: a chunk lists its imports. An
-//! import that was shaken out is in neither, and is not worth a word.
+//! The finished output is what tells them apart, so its `import` statements are
+//! read. The bundler's own list of what a chunk loads names both.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+use es_runtime_default_providers::path;
 
 /// The bundler's own name for the diagnostic.
 pub const KIND: &str = "UNRESOLVED_IMPORT";
@@ -24,7 +26,7 @@ pub const KIND: &str = "UNRESOLVED_IMPORT";
 /// [`failures!`](crate::failures) is one: the diagnostic type is rolldown's.
 #[macro_export]
 macro_rules! settle_warnings {
-    ($output:expr, $produced:expr, $root:expr, $platform:expr) => {{
+    ($output:expr, $root:expr, $platform:expr) => {{
         let mut missing = Vec::new();
         for diagnostic in &$output.warnings {
             if diagnostic.kind().to_string() == $crate::unresolved::KIND
@@ -35,25 +37,29 @@ macro_rules! settle_warnings {
                 $crate::bundler::warn(diagnostic.to_diagnostic().convert_to_string(false));
             }
         }
-        $crate::unresolved::settle(&missing, $produced, $root, $platform)
+        let chunks: Vec<&str> = $output
+            .assets
+            .iter()
+            .filter_map(|output| match output {
+                rolldown_common::Output::Chunk(chunk) => Some(chunk.code.as_str()),
+                rolldown_common::Output::Asset(_) => None,
+            })
+            .collect();
+        $crate::unresolved::settle(&missing, &chunks, $root, $platform)
     }};
 }
 
 /// `Err` for what the output imports; the rest is one warning.
 pub fn settle(
     missing: &[(String, String)],
-    produced: &[crate::contract::Output],
+    chunks: &[&str],
     root: &Path,
     platform: &str,
 ) -> Result<(), String> {
-    let imported: BTreeSet<&str> = produced
-        .iter()
-        .flat_map(|output| match output {
-            crate::contract::Output::Chunk { imports, .. } => imports.as_slice(),
-            crate::contract::Output::Asset { .. } => &[],
-        })
-        .map(String::as_str)
-        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let imported: BTreeSet<String> = chunks.iter().flat_map(|code| imports_of(code)).collect();
     let (fatal, asked): (Vec<_>, Vec<_>) = missing
         .iter()
         .partition(|(_, specifier)| imported.contains(specifier.as_str()));
@@ -71,6 +77,26 @@ pub fn settle(
         ));
     }
     Ok(())
+}
+
+/// The modules `code` imports by a statement, which are the ones that must be
+/// there for it to load at all.
+fn imports_of(code: &str) -> Vec<String> {
+    use oxc::ast::ast::Statement;
+    let allocator = oxc::allocator::Allocator::default();
+    let parsed = oxc::parser::Parser::new(&allocator, code, oxc::span::SourceType::mjs()).parse();
+    parsed
+        .program
+        .body
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::ImportDeclaration(import) => Some(&import.source),
+            Statement::ExportFromDeclaration(export) => Some(&export.source),
+            Statement::ExportAllDeclaration(export) => Some(&export.source),
+            _ => None,
+        })
+        .filter_map(|source| source.value.as_str().map(str::to_string))
+        .collect()
 }
 
 /// What was asked for, one line for each package that asked, and what to do.
@@ -120,7 +146,7 @@ fn describe(missing: &[&(String, String)], root: &Path, platform: &str) -> Strin
 
 /// The package an importer belongs to, or the project's own file.
 fn who(importer: &str, root: &Path) -> String {
-    let slashed = importer.replace('\\', "/");
+    let slashed = path::to_slash(Path::new(importer));
     if let Some((_, inside)) = slashed.rsplit_once("node_modules/") {
         let mut parts = inside.split('/');
         let first = parts.next().unwrap_or(inside);
@@ -129,7 +155,7 @@ fn who(importer: &str, root: &Path) -> String {
             _ => first.to_string(),
         };
     }
-    let root = root.to_string_lossy().replace('\\', "/");
+    let root = path::to_slash(root);
     slashed
         .strip_prefix(root.trim_end_matches('/'))
         .map_or(slashed.as_str(), |rest| rest.trim_start_matches('/'))
@@ -156,19 +182,6 @@ mod tests {
         )
     }
 
-    fn chunk(imports: &[&str]) -> crate::contract::Output {
-        crate::contract::Output::Chunk {
-            file_name: "app.js".to_string(),
-            name: "app".to_string(),
-            is_entry: true,
-            is_dynamic_entry: false,
-            facade_module_id: None,
-            module_ids: Vec::new(),
-            imports: imports.iter().map(ToString::to_string).collect(),
-            dynamic_imports: Vec::new(),
-        }
-    }
-
     /// Only what the output still imports stops it loading: a `require` may
     /// never be reached, and an import may have been shaken out.
     #[test]
@@ -178,9 +191,19 @@ mod tests {
             ("/app/node_modules/debug/n.js", "tty"),
         ]);
         let root = Path::new("/app");
-        assert_eq!(settle(&[], &[chunk(&["gone"])], root, "server"), Ok(()));
-        assert_eq!(settle(&missing, &[chunk(&[])], root, "server"), Ok(()));
-        let error = settle(&missing, &[chunk(&["gone"])], root, "server").expect_err("fatal");
+        let requires = "var t = __require(\"tty\"); import(\"gone\").catch(() => {});";
+        assert_eq!(settle(&[], &["import \"gone\";"], root, "server"), Ok(()));
+        assert_eq!(settle(&missing, &[requires], root, "server"), Ok(()));
+        for code in [
+            "import x from \"gone\";",
+            "import \"gone\";",
+            "export { x } from \"gone\";",
+            "export * from \"gone\";",
+        ] {
+            let error = settle(&missing, &[requires, code], root, "server");
+            assert!(error.is_err(), "{code}");
+        }
+        let error = settle(&missing, &["import \"gone\";"], root, "server").expect_err("fatal");
         assert!(error.contains("  a.js: gone (not found)\n"), "{error}");
         assert!(!error.contains("debug"), "{error}");
     }

@@ -501,6 +501,7 @@ pub async fn start(config: StartConfig) -> Result<(), String> {
             false
         }
     };
+    crate::build::publish_output().await;
     // Requests that arrived during it are answered now: with the page, or
     // with the failure.
     first_build.send_replace(true);
@@ -738,14 +739,9 @@ pub async fn start(config: StartConfig) -> Result<(), String> {
         });
         let update = match hot {
             Some(hot) => Some(Update::Patch {
-                // Relative, so it is fetched from whatever origin the page is
-                // on. Absolute-to-esdev was tried and is worse: a module script
-                // is fetched under CORS *and* under the page's CSP, and the
-                // template runs its production policy in development on purpose
-                // — `script-src 'self'` refuses another origin, exactly as it
-                // should. What the application serves, the application serves.
-                url: format!("/{}/{}", crate::html::ASSET_DIR, hot.filename),
                 changed_ids: hot.changed_ids,
+                stale_ids: hot.stale_ids,
+                generation: hot.generation,
             }),
             // The page is showing the failure, so it is told something whatever
             // the output did (D166).
@@ -770,6 +766,7 @@ pub async fn start(config: StartConfig) -> Result<(), String> {
         // that above), so a framework that refetches does not meet the
         // restart's refused connections (D219).
         let announce = replaced_the_server && !matches!(update, Some(Update::Reload));
+        crate::build::publish_output().await;
         if update.is_none() && !announce {
             continue;
         }
@@ -1517,8 +1514,9 @@ mod tests {
     #[test]
     fn a_loop_pass_reads_as_one_line() {
         let patch = |n: usize| Update::Patch {
-            url: "/_assets/1.js".to_string(),
             changed_ids: (0..n).map(|i| format!("m{i}")).collect(),
+            stale_ids: Vec::new(),
+            generation: 1,
         };
         assert_eq!(cycle_summary(&patch(3), false), "hot-swapped 3 modules");
         assert_eq!(cycle_summary(&patch(1), false), "hot-swapped 1 module");

@@ -130,6 +130,7 @@ impl contract::Context for HookCtx {
                         name,
                         original_file_name: None,
                         file_name: file_name.map(Into::into),
+                        immutable: false,
                         source: match source {
                             contract::Source::Text(text) => rolldown_common::StrOrBytes::Str(text),
                             contract::Source::Bytes(bytes) => {
@@ -259,7 +260,10 @@ impl Adapter {
             Order::Post => PluginOrder::Post,
             Order::Normal => return None,
         };
-        Some(PluginHookMeta { order: Some(order) })
+        Some(PluginHookMeta {
+            order: Some(order),
+            ..PluginHookMeta::default()
+        })
     }
 }
 
@@ -371,6 +375,7 @@ impl Plugin for Adapter {
         let result = convert(result, Hook::Load)?;
         declare(&ctx, &result.depends_on);
         Ok(Some(HookLoadOutput {
+            declared_module_size: None,
             code: result.code.into(),
             map: result.map,
             module_type: result.module_type,
@@ -406,6 +411,7 @@ impl Plugin for Adapter {
         let result = convert(result, Hook::Transform)?;
         declare(&ctx, &result.depends_on);
         Ok(Some(HookTransformOutput {
+            declared_module_size: None,
             code: Some(result.code),
             map: match result.map {
                 Some(map) => HookTransformOutputMap::Sourcemap(Box::new(map)),

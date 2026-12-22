@@ -5856,7 +5856,7 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 
 **Decision:**
 
-- **A missing module that a finished chunk still imports fails `esdev build` and `esdev start`,** for server and browser targets alike. The chunk's own import list decides, so an import that was shaken out is not counted. A release build stages its output, so the last build that worked stays.
+- **A missing module that a finished chunk still imports fails `esdev build` and `esdev start`,** for server and browser targets alike. The chunk's own `import` statements decide, so an import that was shaken out is not counted. A release build stages its output, so the last build that worked stays.
 - **A `require` of one is a warning, one line for each package,** with what it asked for and whether Node has it built in. The call fails only if it is reached.
 - **`resolve.alias` is the way out of both,** pointing the module at a file of the project's own.
 - **`runtime:build` still returns warnings.** Its caller is a program that reads them and decides.
@@ -5880,3 +5880,19 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Compared:** Vite's `publicDir` is `"public"` by default and copied to the root of `outDir`.
 
 **Rejected:** a key that names another directory: `assets` already takes any.
+
+### D297 — A page asks for hot updates: Rolldown 1.5's pull model, over esdev's socket · *Accepted (2026-12-23)*
+
+**Context:** Rolldown 1.5 replaced the call that built a patch for each client with two: an update that names modules and carries no code, and `render_patch`, which answers a client that says what it holds. The old call needed esdev to know what each page had. It kept one record for all of them and cleared it whenever a page connected, so patches were larger than needed, and a page that missed an update was never told.
+
+**Decision:**
+
+- **The page asks over the update socket, and the answer is a file.** The page imports it from its own origin, so an application that runs `script-src 'self'` in development accepts it. The last 32 are kept.
+- **On connecting, a page is told which build it has loaded.** On a later connection that is how it learns that it missed an update, and it then asks for it.
+- **Before anything is replaced, everything needed is fetched.** A request that fails leaves the page whole, and it reloads.
+- **A page of an earlier esdev, or from before a change no patch can express, reloads.** Each bundler has a number of its own to tell.
+- **Rolldown's half of the page runtime is a copy** (`crates/vendor/rolldown_dev_runtime`). 1.5 leaves a Rust program to supply it and does not export it. A test fails when the copy is not the version in `Cargo.lock`.
+- **The React Compiler shares Rolldown's Oxc,** which removes the second copy (24 crates fewer).
+- **The vendored `oxc_resolver` stays (D196).** 11.25 uses the nearest `tsconfig.json` for a file no config lists, but a parent folder's still wins when it lists a file the nearest does not.
+
+**Rejected:** serving patches from an HTTP path of esdev's, as Rolldown's own dev server does. An application's server answers the page's origin, and would have to forward it.

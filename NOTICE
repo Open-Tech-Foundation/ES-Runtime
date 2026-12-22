@@ -18,6 +18,11 @@ of pixelmatch, Copyright (c) 2025, Mapbox, licensed under the ISC license
 `esdev` builds with a patched copy of oxc_resolver (crates/vendor/oxc_resolver),
 Copyright (c) 2024-present VoidZero Inc. & Contributors and (c) 2023 Boshen,
 licensed under the MIT license (https://github.com/oxc-project/oxc-resolver).
+
+`esdev`'s hot reload includes Rolldown's development runtime
+(crates/vendor/rolldown_dev_runtime), Copyright (c) 2024-present VoidZero Inc. &
+Contributors, licensed under the MIT license
+(https://github.com/rolldown/rolldown).
 Its LICENSE and the list of changes (PATCHES.md) are kept beside it.
 
 The HTTP parser's tests read test cases from llhttp

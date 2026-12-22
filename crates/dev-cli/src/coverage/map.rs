@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
     ArrowFunctionExpression, ConditionalExpression, Function, FunctionBody, IfStatement,
-    LogicalExpression, MethodDefinition, ObjectProperty, PropertyKey, Statement, SwitchStatement,
-    VariableDeclarator,
+    LogicalExpression, MethodDefinition, ObjectMethodProperty, ObjectProperty, PropertyKey,
+    Statement, SwitchStatement, VariableDeclarator,
 };
 use oxc::ast_visit::{Visit, walk};
 use oxc::parser::Parser;
@@ -501,6 +501,12 @@ impl<'a> Visit<'a> for Found {
         walk::walk_method_definition(self, method);
     }
 
+    // `{ save() {} }`, and a getter or a setter.
+    fn visit_object_method_property(&mut self, method: &ObjectMethodProperty<'a>) {
+        self.naming = key_name(&method.key);
+        walk::walk_object_method_property(self, method);
+    }
+
     fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
         if matches!(
             property.value,
@@ -671,6 +677,15 @@ mod tests {
                 .collect(),
         ];
         measure(Path::new("m.js"), source, Some((&executed, &takes)))
+    }
+
+    #[test]
+    fn an_objects_methods_are_named_by_their_keys() {
+        let source = "export const o = { save() {}, 'load'() {}, get size() { return 1; }, \
+                      'quoted': function () {}, arrow: () => {} };\n";
+        let file = run(source, &[(0, source.len() as u32, 1)]);
+        let names: Vec<_> = file.functions.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["save", "load", "size", "quoted", "arrow"]);
     }
 
     #[test]

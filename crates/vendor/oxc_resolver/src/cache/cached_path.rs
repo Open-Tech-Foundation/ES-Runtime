@@ -27,9 +27,11 @@ pub struct CachedPathImpl {
     /// Cached `(is_file, is_dir)` filesystem metadata packed into one byte. See
     /// [`CachedMeta`] for the encoding and the rationale for skipping `OnceLock`.
     pub meta: CachedMeta,
-    /// Stored as `Box<Path>` (not `PathBuf`) to save 8 bytes per cached path entry —
-    /// the canonical path is set once and never mutated.
-    pub canonicalized: OnceLock<(Weak<Self>, Box<Path>)>,
+    /// The cache entry of this path's canonical path. A path that is already canonical, the
+    /// common case, points at itself. Only the pointer is stored: the canonical path is the key
+    /// of the entry it points at, and is computed again should that entry be gone after a cache
+    /// clear.
+    pub canonicalized: OnceLock<Weak<Self>>,
     pub node_modules: OnceLock<Option<Weak<Self>>>,
     pub package_json: OnceLock<Option<Arc<PackageJson>>>,
     /// `tsconfig.json` found at path.
@@ -167,7 +169,10 @@ impl CachedPath {
             let slice_to_copy = self.path.extension().map_or(self_bytes, |previous_extension| {
                 &self_bytes[..self_len - previous_extension.len() - 1]
             });
-            // SAFETY: ???
+            // SAFETY: `slice_to_copy` is either all of `self_bytes` or a prefix of it that ends
+            // immediately before the `.` of the extension. The bytes come from
+            // `as_encoded_bytes`, which may be split next to any valid non-empty UTF-8
+            // substring, and `.` is one.
             s.push(unsafe { std::ffi::OsStr::from_encoded_bytes_unchecked(slice_to_copy) });
             s.push(ext);
             cache.value(path)

@@ -37,6 +37,14 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   tests that finished. `exit(0)` used to pass, and any other code failed the
   file with no reason.
 
+- **Rolldown 1.5.1 and Oxc 0.163 (D297),** from 1.3.2 and 0.158. The React
+  Compiler moves from Oxc 0.143 to the same version, so esdev no longer carries
+  two.
+
+- **Hot reload keeps up in every tab (D297).** Each tab now asks for the code it
+  lacks. A tab whose connection dropped takes the edits it missed when it
+  reconnects, where it used to stay on the old code.
+
 - **A bundle that imports a module nothing has is a failed build (D295).** It
   could not load, and the build exited 0 with a warning. **A build that relied
   on that now fails;** install the package, or point the import at a module of

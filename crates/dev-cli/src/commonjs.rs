@@ -825,8 +825,20 @@ fn required(expression: &Expression<'_>) -> Option<String> {
 fn key_name(key: &PropertyKey<'_>) -> Option<String> {
     match key {
         PropertyKey::StaticIdentifier(id) => Some(id.name.to_string()),
-        PropertyKey::StringLiteral(text) => text.value.as_str().map(str::to_string),
+        // `{ "a": 1 }`, and `{ ["a"]: 1 }`.
+        PropertyKey::StaticStringLiteral(text) | PropertyKey::StringLiteral(text) => {
+            text.value.as_str().map(str::to_string)
+        }
         _ => None,
+    }
+}
+
+/// The name of a property that has one: `a: 1`, `a() {}` or `get a() {}`.
+fn property_name(property: &ObjectPropertyKind<'_>) -> Option<String> {
+    match property {
+        ObjectPropertyKind::ObjectProperty(property) => key_name(&property.key),
+        ObjectPropertyKind::MethodProperty(method) => key_name(&method.key),
+        ObjectPropertyKind::SpreadProperty(_) => None,
     }
 }
 
@@ -839,18 +851,10 @@ impl Found {
         }
         if let Expression::ObjectExpression(object) = value {
             for property in &object.properties {
-                match property {
-                    ObjectPropertyKind::ObjectProperty(property) => {
-                        if let Some(name) = key_name(&property.key) {
-                            self.names.push(name);
-                        }
-                    }
-                    ObjectPropertyKind::SpreadProperty(spread) => {
-                        if let Some(specifier) = required(&spread.argument) {
-                            self.reexports.push(specifier);
-                        }
-                    }
+                if let ObjectPropertyKind::SpreadProperty(spread) = property {
+                    self.reexports.extend(required(&spread.argument));
                 }
+                self.names.extend(property_name(property));
             }
         }
     }
@@ -906,13 +910,8 @@ impl<'a> oxc::ast_visit::Visit<'a> for Found {
                     self.reexports.push(specifier);
                 } else if let Some(Expression::ObjectExpression(object)) = argument(1) {
                     // esbuild's: __export(target, { a: () => a, … })
-                    for property in &object.properties {
-                        if let ObjectPropertyKind::ObjectProperty(property) = property
-                            && let Some(name) = key_name(&property.key)
-                        {
-                            self.names.push(name);
-                        }
-                    }
+                    self.names
+                        .extend(object.properties.iter().filter_map(property_name));
                 }
             }
             _ => {}
@@ -1036,6 +1035,17 @@ exports.default = 5;
             ("more.js", "exports.More = 1;"),
         ]);
         assert_eq!(names, ["Core", "More", "a", "b-c"]);
+    }
+
+    /// Every way an object literal names a property: quoted, computed from a
+    /// string, a method and a getter.
+    #[test]
+    fn every_kind_of_property_is_a_name() {
+        let object = "{ a: 1, 'b': 2, ['c']: 3, d() {}, get e() { return 5; }, [f]: 6 }";
+        let whole = names_of(&[("index.js", &format!("module.exports = {object};"))]);
+        assert_eq!(whole, ["a", "b", "c", "d", "e"]);
+        let helper = names_of(&[("index.js", &format!("__export(target, {object});"))]);
+        assert_eq!(helper, ["a", "b", "c", "d", "e"]);
     }
 
     /// A `.js` written as an ES module in a package that never said so.

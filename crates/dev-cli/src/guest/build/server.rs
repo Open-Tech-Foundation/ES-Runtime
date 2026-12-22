@@ -332,6 +332,7 @@ async fn run(
     // including whatever a plugin declared while it ran.
     let watch_files = bundler
         .watch_files()
+        .files()
         .iter()
         .map(|f| f.to_string())
         .collect();

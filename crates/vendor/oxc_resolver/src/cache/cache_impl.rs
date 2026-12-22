@@ -5,7 +5,7 @@ use std::{
     hash::{BuildHasherDefault, Hash, Hasher},
     io,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 use dashmap::{DashMap, mapref::entry::Entry};
@@ -19,7 +19,10 @@ use super::{
 };
 use crate::{
     FileMetadata, FileSystem, PackageJson, ResolveError, ResolveOptions, TsConfig,
-    context::ResolveContext as Ctx, path::PathUtil,
+    context::ResolveContext as Ctx,
+    package_map::PackageMapCache,
+    path::PathUtil,
+    tsconfig::{BuiltPathsCache, TsconfigCacheable},
 };
 
 /// Cache implementation used for caching filesystem access.
@@ -30,8 +33,11 @@ pub struct Cache {
     pub(crate) tsconfigs_raw: DashMap<PathBuf, Arc<TsConfig>, BuildHasherDefault<FxHasher>>,
     /// Cache for built/resolved tsconfigs (used for resolution).
     pub(crate) tsconfigs_built: DashMap<PathBuf, Arc<TsConfig>, BuildHasherDefault<FxHasher>>,
+    /// Built `compilerOptions.paths`, shared between the tsconfigs inheriting the same `paths`.
+    pub(crate) tsconfig_paths_built: BuiltPathsCache,
     #[cfg(feature = "yarn_pnp")]
     pub(crate) yarn_pnp_manifest: OnceCell<pnp::Manifest>,
+    pub(crate) package_map: Box<PackageMapCache>,
 }
 
 impl Cache {
@@ -39,6 +45,8 @@ impl Cache {
         self.paths.clear();
         self.tsconfigs_raw.clear();
         self.tsconfigs_built.clear();
+        self.tsconfig_paths_built.clear();
+        self.package_map.clear();
     }
 
     /// The underlying filesystem as a trait object.
@@ -140,7 +148,12 @@ impl Cache {
         path.meta.followed_or_init(|| match path.link_metadata(self.fs()) {
             Some(meta) if meta.is_symlink() => {
                 let followed = if symlinks {
-                    self.canonicalize_impl(path).ok().and_then(|c| c.link_metadata(self.fs()))
+                    self.canonicalize_impl(path)
+                        .ok()
+                        .and_then(|c| c.link_metadata(self.fs()))
+                        // Still a symlink: canonicalization kept a link it cannot follow
+                        // (see `canonicalize_with_visited`), so let the OS follow it below.
+                        .filter(|meta| !meta.is_symlink())
                 } else {
                     None
                 };
@@ -249,42 +262,32 @@ impl Cache {
             .cloned()
     }
 
-    pub(crate) fn get_tsconfig<F: FnOnce(&mut TsConfig) -> Result<(), ResolveError>>(
+    /// Returns the tsconfig at `path`, loading it when it is not cached.
+    ///
+    /// `callback` completes a freshly parsed tsconfig with what it `extends` and references.
+    /// It returns where the result may be cached: a tsconfig loaded with a circular `extends`
+    /// cut short depends on where the load started, so it is handed back uncached.
+    pub(crate) fn get_tsconfig<
+        F: FnOnce(&mut TsConfig) -> Result<TsconfigCacheable, ResolveError>,
+    >(
         &self,
         root: bool,
         path: &Path,
-        callback: F, // callback for modifying tsconfig with `extends`
+        callback: F,
     ) -> Result<Arc<TsConfig>, ResolveError> {
-        // For root=true (caller tsconfig), check built cache first
-        if root && let Some(tsconfig) = self.tsconfigs_built.get(path) {
-            return Ok(Arc::clone(tsconfig.value()));
+        if let Some(tsconfig) = self.cached_tsconfig(root, path) {
+            return Ok(tsconfig);
         }
-
-        // Check raw cache (callback applied, not built) - only for root=false
-        // For root=true, we need to run the callback to ensure extends are processed
-        if !root && let Some(tsconfig) = self.tsconfigs_raw.get(path) {
-            return Ok(Arc::clone(tsconfig.value()));
+        // A tsconfig is cached under the path of its file, so it is loaded once whether it is
+        // asked for as `./project`, `./project/tsconfig` or `./project/tsconfig.json`.
+        let tsconfig_path = self.tsconfig_file_path(path);
+        if *tsconfig_path != *path
+            && let Some(tsconfig) = self.cached_tsconfig(root, &tsconfig_path)
+        {
+            return Ok(tsconfig);
         }
 
         // Not in any cache, parse from file.
-        // Classify file/dir via the cached `lstat` (which the canonicalization below reuses)
-        // instead of a standalone `stat`. For a regular file/dir the two agree; only follow the
-        // link with a `stat` when `path` is actually a symlink, preserving the symlink-following
-        // classification while saving one metadata syscall per tsconfig in the common case.
-        let cached_path = self.value(path);
-        let meta = match cached_path.link_metadata(self.fs()) {
-            Some(m) if m.is_symlink() => self.fs.metadata(path).ok(),
-            other => other,
-        };
-        let tsconfig_path = if meta.is_some_and(|m| m.is_file) {
-            Cow::Borrowed(path)
-        } else if meta.is_some_and(|m| m.is_dir) {
-            Cow::Owned(path.join("tsconfig.json"))
-        } else {
-            let mut os_string = path.to_path_buf().into_os_string();
-            os_string.push(".json");
-            Cow::Owned(PathBuf::from(os_string))
-        };
         let tsconfig_string = self.fs.read_to_string(&tsconfig_path).map_err(|err| {
             if err.kind() == io::ErrorKind::NotFound {
                 ResolveError::TsconfigNotFound(path.to_path_buf())
@@ -308,22 +311,63 @@ impl Cache {
             })?;
 
         // Run callback (extends/references processing)
-        callback(&mut tsconfig)?;
+        let cacheable = callback(&mut tsconfig)?;
 
         // Cache raw version (callback applied, not built)
         tsconfig.set_should_build(false);
+        // The raw version is what other tsconfigs extend.
+        let cache_raw = cacheable == TsconfigCacheable::Yes;
         if root {
-            self.tsconfigs_raw.insert(path.to_path_buf(), Arc::new(tsconfig.clone()));
+            if cache_raw {
+                self.tsconfigs_raw.insert(tsconfig_path.to_path_buf(), Arc::new(tsconfig.clone()));
+            }
             // Build and cache built version
             tsconfig.set_should_build(true);
-            let tsconfig = Arc::new(tsconfig.build());
-            self.tsconfigs_built.insert(path.to_path_buf(), Arc::clone(&tsconfig));
+            let tsconfig = Arc::new(tsconfig.build(&self.tsconfig_paths_built));
+            // The built version is only handed to a load that starts from this tsconfig.
+            if cacheable != TsconfigCacheable::No {
+                self.tsconfigs_built.insert(tsconfig_path.into_owned(), Arc::clone(&tsconfig));
+            }
             Ok(tsconfig)
         } else {
             // Return unbuilt version
             let tsconfig = Arc::new(tsconfig);
-            self.tsconfigs_raw.insert(path.to_path_buf(), Arc::clone(&tsconfig));
+            if cache_raw {
+                self.tsconfigs_raw.insert(tsconfig_path.into_owned(), Arc::clone(&tsconfig));
+            }
             Ok(tsconfig)
+        }
+    }
+
+    /// The tsconfig cached under `path`: built for `root`, with only its `extends` applied
+    /// otherwise.
+    fn cached_tsconfig(&self, root: bool, path: &Path) -> Option<Arc<TsConfig>> {
+        let tsconfigs = if root { &self.tsconfigs_built } else { &self.tsconfigs_raw };
+        tsconfigs.get(path).map(|tsconfig| Arc::clone(tsconfig.value()))
+    }
+
+    /// The tsconfig file that `path` names: `path` itself when it is a file, the
+    /// `tsconfig.json` in it when it is a directory, and otherwise `path` with `.json` appended.
+    ///
+    /// The path is only extended, never resolved through symlinks: a tsconfig keeps the path
+    /// it was reached by.
+    pub(crate) fn tsconfig_file_path<'a>(&self, path: &'a Path) -> Cow<'a, Path> {
+        // Classify file/dir via the cached `lstat` (which canonicalizing the tsconfig reuses)
+        // instead of a standalone `stat`. For a regular file/dir the two agree; only follow the
+        // link with a `stat` when `path` is actually a symlink, preserving the symlink-following
+        // classification while saving one metadata syscall per tsconfig in the common case.
+        let meta = match self.value(path).link_metadata(self.fs()) {
+            Some(m) if m.is_symlink() => self.fs.metadata(path).ok(),
+            other => other,
+        };
+        if meta.is_some_and(|m| m.is_file) {
+            Cow::Borrowed(path)
+        } else if meta.is_some_and(|m| m.is_dir) {
+            Cow::Owned(path.join("tsconfig.json"))
+        } else {
+            let mut os_string = path.to_path_buf().into_os_string();
+            os_string.push(".json");
+            Cow::Owned(PathBuf::from(os_string))
         }
     }
 
@@ -361,8 +405,10 @@ impl Cache {
             paths: DashMap::with_hasher(BuildHasherDefault::default()),
             tsconfigs_raw: DashMap::with_hasher(BuildHasherDefault::default()),
             tsconfigs_built: DashMap::with_hasher(BuildHasherDefault::default()),
+            tsconfig_paths_built: BuiltPathsCache::default(),
             #[cfg(feature = "yarn_pnp")]
             yarn_pnp_manifest: OnceCell::new(),
+            package_map: Box::default(),
         }
     }
 
@@ -370,7 +416,8 @@ impl Cache {
     ///
     /// <https://github.com/parcel-bundler/parcel/blob/4d27ec8b8bd1792f536811fef86e74a31fa0e704/crates/parcel-resolver/src/cache.rs#L232>
     pub(crate) fn canonicalize_impl(&self, path: &CachedPath) -> Result<CachedPath, ResolveError> {
-        // Each canonicalization chain gets its own visited set for circular symlink detection
+        // Each canonicalization chain gets its own set of the links it is following, for
+        // circular symlink detection. It stays empty, and unallocated, without links.
         let mut visited = StdHashSet::with_hasher(BuildHasherDefault::<IdentityHasher>::default());
 
         // canonicalize_with_visited now handles caching at every recursion level
@@ -390,23 +437,11 @@ impl Cache {
         path: &CachedPath,
         visited: &mut StdHashSet<u64, BuildHasherDefault<IdentityHasher>>,
     ) -> Result<CachedPath, ResolveError> {
-        // Check cache first - if this path was already canonicalized, return the cached result
-        if let Some((weak, path_box)) = path.canonicalized.get() {
-            return weak
-                .upgrade()
-                .map(CachedPath)
-                .or_else(|| {
-                    // Weak pointer upgrade failed - recreate from the stored canonical path
-                    Some(self.value(path_box))
-                })
-                .ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::NotFound, "Cached path no longer exists").into()
-                });
-        }
-
-        // Check for circular symlink by tracking visited paths in the current canonicalization chain
-        if !visited.insert(path.hash) {
-            return Err(io::Error::new(io::ErrorKind::NotFound, "Circular symlink").into());
+        // Check cache first - if this path was already canonicalized, return the cached result.
+        // The upgrade only fails when the cache was cleared after the result was stored, which
+        // dropped the canonical entry: compute it again below.
+        if let Some(canonical) = path.canonicalized.get().and_then(Weak::upgrade) {
+            return Ok(CachedPath(canonical));
         }
 
         let res = path.parent(self).map_or_else(
@@ -416,7 +451,7 @@ impl Cache {
                 // When no ancestor is a symlink — the common case — the parent
                 // canonicalizes to itself, so `parent_canonical` is `parent`'s own interned
                 // Arc and the rebuild below would just re-derive `path`'s existing key.
-                // Skip it (the strip_prefix, scratch-buffer copy, hash, and shard probe)
+                // Skip it (the scratch-buffer copy, hash, and shard probe)
                 // and return this entry directly. That is only sound when the key is
                 // spelled exactly `<parent><MAIN_SEPARATOR><file_name>`: spellings the
                 // rebuild would fold — `.`/`..` tails, trailing or doubled separators, a
@@ -437,38 +472,67 @@ impl Cache {
                     }) {
                     path.clone()
                 } else {
-                    parent_canonical
-                        .normalize_with(path.path().strip_prefix(parent.path()).unwrap(), self)
+                    // The tail of `path` below `parent` is its file name whenever it has one,
+                    // which saves `strip_prefix` walking the components of both paths.
+                    let tail = path.path().file_name().map_or_else(
+                        || path.path().strip_prefix(parent.path()).unwrap(),
+                        Path::new,
+                    );
+                    parent_canonical.normalize_with(tail, self)
                 };
 
                 if path.link_metadata(self.fs()).is_some_and(|m| m.is_symlink) {
-                    let link = self.fs.read_link(normalized.path())?;
-                    if link.is_absolute() {
-                        return self
-                            .canonicalize_with_visited(&self.value(&link.normalize()), visited);
-                    } else if let Some(dir) = normalized.parent(self) {
-                        // Symlink is relative `../../foo.js`, use the path directory
-                        // to resolve this symlink.
-                        return self
-                            .canonicalize_with_visited(&dir.normalize_with(&link, self), visited);
+                    // A circular chain of links comes back to a link that is being followed.
+                    // Only links are tracked: any other path leads to its parent alone, which
+                    // ends at the root, so a chain without an end follows some link twice.
+                    if !visited.insert(path.hash) {
+                        return Err(
+                            io::Error::new(io::ErrorKind::NotFound, "Circular symlink").into()
+                        );
                     }
-                    debug_assert!(
-                        false,
-                        "Failed to get path parent for {}.",
-                        normalized.path().display()
-                    );
+                    let followed = match self.fs.read_link(normalized.path()) {
+                        Ok(link) => {
+                            if link.is_absolute() {
+                                Some(self.canonicalize_with_visited(
+                                    &self.value(&link.normalize()),
+                                    visited,
+                                ))
+                            } else if let Some(dir) = normalized.parent(self) {
+                                // Symlink is relative `../../foo.js`, use the path directory
+                                // to resolve this symlink.
+                                Some(self.canonicalize_with_visited(
+                                    &dir.normalize_with(&link, self),
+                                    visited,
+                                ))
+                            } else {
+                                debug_assert!(
+                                    false,
+                                    "Failed to get path parent for {}.",
+                                    normalized.path().display()
+                                );
+                                None
+                            }
+                        }
+                        // The target has no path Node.js can consume, e.g. a Windows volume
+                        // mount point (`\\?\Volume{GUID}\`) such as a Dev Drive mounted into a
+                        // folder. Keep the link as an ordinary path component instead of
+                        // following it, as documented on `ResolveOptions::symlinks`.
+                        Err(ResolveError::PathNotSupported(_)) => None,
+                        Err(err) => Some(Err(err)),
+                    };
+                    visited.remove(&path.hash);
+                    if let Some(followed) = followed {
+                        return followed;
+                    }
                 }
 
                 Ok(normalized)
             },
         )?;
 
-        // Cache the result before removing from visited set
-        // This ensures parent canonicalization results are cached and reused
-        let _ = path.canonicalized.set((Arc::downgrade(&res.0), res.0.path.clone()));
-
-        // Remove from visited set when unwinding the recursion
-        visited.remove(&path.hash);
+        // Cache the result at every level of the recursion, so that the canonical path of a
+        // directory is reused for everything else in it.
+        let _ = path.canonicalized.set(Arc::downgrade(&res.0));
         Ok(res)
     }
 }

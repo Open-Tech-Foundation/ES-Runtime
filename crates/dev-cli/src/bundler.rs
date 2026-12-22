@@ -825,15 +825,11 @@ mod hmr_api {
         // Named, not called: constructing a Bundler needs a real project, and
         // what this asserts is that the API exists with the shape we drive.
         #[allow(unused)]
-        type Update = rolldown_common::ClientHmrUpdate;
+        type Update = rolldown_common::HmrUpdate;
         #[allow(unused)]
-        type Input<'a> = rolldown_common::ClientHmrInput<'a>;
+        type Have = rolldown_common::ClientHave;
         #[allow(unused)]
-        type Stamps = rolldown_common::HmrStampTable;
-        #[allow(unused)]
-        type Patch = rolldown_common::HmrPatch;
-        #[allow(unused)]
-        type Boundary = rolldown_common::HmrBoundary;
+        type Answer = rolldown_common::HmrPullResponse<rolldown_common::HmrPatch>;
     }
 
     /// A warm bundler has to be *held* — across rebuilds, across tasks — and

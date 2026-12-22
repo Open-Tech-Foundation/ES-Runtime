@@ -433,35 +433,36 @@ fn reload_client(port: u16, serves_page: bool) -> String {
          old.parentNode.insertBefore(next,old.nextSibling);\
          }})(links[i]);}}\
          }}\
-         function patch(m,tries){{\
-         var hot=globalThis.__esdev_hot;\
-         if(!hot){{location.reload();return;}}\
-         var el=document.createElement('script');\
-         el.type='module';el.src=m.url;\
-         el.onerror=function(){{\
-         el.remove();\
-         if((tries||0)<10)setTimeout(function(){{patch(m,(tries||0)+1);}},100);\
-         else location.reload();\
-         }};\
-          el.onload=function(){{if(!hot.apply(m.changedIds))location.reload();}};\
-          document.head.appendChild(el);\
+         var hot=globalThis.__esdev_hot=globalThis.__esdev_hot||{{}},sock=null,asked={{}},last=0;\
+         hot.ask=function(query){{return new Promise(function(yes,no){{\
+         if(!sock||sock.readyState!==1){{no(new Error(\"esdev is not connected\"));return;}}\
+         var id=++last;asked[id]={{yes:yes,no:no}};\
+         sock.send(JSON.stringify({{type:\"pull\",id:id,query:query}}));\
+         }});}};\
+         function patch(m){{\
+         if(!hot.update){{location.reload();return;}}\
+         hot.update(m).then(function(ok){{if(!ok)location.reload();}});\
           }}\
           {overlay}\
           var at=[{own}location.hostname+\":{port}\"],n=0;\
           function open(){{\
           var ok=false;\
           var s=new WebSocket((location.protocol===\"https:\"?\"wss://\":\"ws://\")+at[n%at.length]+\"{path}\");\
-          s.onopen=function(){{ok=true;wait=250;}};\
+          s.onopen=function(){{ok=true;wait=250;sock=s;}};\
           s.onmessage=function(e){{\
           var m;try{{m=JSON.parse(e.data);}}catch(_){{return;}}\
           if(m.type===\"error\"){{err(m);return;}}\
+          if(m.type===\"hello\"){{if(hot.hello)hot.hello(m);else hot.first=hot.first||m;return;}}\
+          if(m.type===\"pulled\"){{var a=asked[m.id];delete asked[m.id];if(a)a.yes(m);return;}}\
           clearErr();\
           if(m.type===\"css\")css();\
-          else if(m.type===\"patch\")patch(m,0);\
+          else if(m.type===\"patch\")patch(m);\
           else if(m.type===\"reload\")location.reload();\
-          else if(m.type===\"event\"){{var h=globalThis.__esdev_hot;if(h&&h.emit)h.emit(m.name,m.data);}}\
+          else if(m.type===\"event\"){{if(hot.emit)hot.emit(m.name,m.data);}}\
           }};\
-          s.onclose=function(){{if(!ok)n++;setTimeout(open,wait);wait=Math.min(wait*2,5000);}};\
+          s.onclose=function(){{if(!ok)n++;\
+          for(var k in asked)asked[k].no(new Error(\"esdev closed the connection\"));asked={{}};\
+          setTimeout(open,wait);wait=Math.min(wait*2,5000);}};\
           s.onerror=function(){{s.close();}};\
           }}\
           open();\
@@ -1168,7 +1169,11 @@ pub async fn build(
 /// integration from elsewhere expects them and there is no reason to make it
 /// rewrite what already works.
 fn hot_runtime() -> String {
-    String::from(
+    // Rolldown's half, which this one extends.
+    let mut runtime = String::from(include_str!(
+        "../../vendor/rolldown_dev_runtime/dev-runtime.js"
+    ));
+    runtime.push_str(
         r#"
 class EsdevHot {
   constructor(id, runtime, store) {
@@ -1256,6 +1261,51 @@ class EsdevRuntime extends DevRuntime {
     this._invalidated = null;
     // `import.meta.hot.on` listeners, by event, across every module.
     this._listeners = new Map();
+    // Changed modules no walk has handled yet, and the walk under way.
+    this._changed = new Set();
+    this._updating = null;
+    this._greeted = false;
+    // A request goes over the socket, which has no limit worth splitting for.
+    this.maxQueryLength = Infinity;
+    var self = this;
+    this.hooks = {
+      createModuleHotContext: function (id) { return self.createModuleHotContext(id); },
+      onModuleCacheRemoval: function () {},
+      onReloadNeeded: function (reason) {
+        console.info("[esdev] reloading: " + reason);
+        location.reload();
+      },
+      onCaughtUp: function () {
+        self._update().then(function (ok) { if (!ok) location.reload(); });
+      },
+    };
+  }
+  // What a request is addressed to is the socket, so its query is all there is.
+  patchUrl(query) { return query; }
+  async importPatch(query) {
+    var answer = await globalThis.__esdev_hot.ask(query);
+    if (answer.reload) return this.reloadNeeded(answer.reload);
+    if (answer.error) throw new Error(answer.error);
+    // The file comes from the page's own server, which may be restarting. A new
+    // query each time: a browser may remember that a URL failed.
+    for (var tries = 0; ; tries++) {
+      try {
+        return await import(new URL(answer.url + (tries ? "?retry=" + tries : ""), location.href).href);
+      } catch (e) {
+        if (tries === 10) throw e;
+        await new Promise(function (done) { setTimeout(done, 100); });
+      }
+    }
+  }
+  /** Which output this page loaded; on a later connection, what it missed. */
+  esdevHello(m) {
+    if (!this._greeted) {
+      this._greeted = true;
+      this.setOutputGeneration(m.gen);
+    } else if (this.epoch === m.epoch && m.gen > this.knownGen) {
+      this.pushedGen = Math.max(this.pushedGen, m.gen);
+      this.hooks.onCaughtUp();
+    }
   }
   _listenersFor(event) {
     if (!this._listeners.has(event)) this._listeners.set(event, new Set());
@@ -1291,6 +1341,8 @@ class EsdevRuntime extends DevRuntime {
   _boundaries(changedIds, skip) {
     var seen = new Set(), drop = new Set(), plan = [], queue = [], i;
     for (i = 0; i < changedIds.length; i++) queue.push([changedIds[i], null]);
+    var self = this;
+    var ran = function (id) { return self.isExecuted(id); };
     while (queue.length) {
       var step = queue.shift(), id = step[0], via = step[1];
       if (seen.has(id)) continue;
@@ -1327,11 +1379,13 @@ class EsdevRuntime extends DevRuntime {
       // this module holds is stale either way, so it is dropped and re-made by
       // whoever above it does accept.
       drop.add(id);
-      var importers = this.getImporters(id) || [];
-      if (!importers.length) return null;
+      var importers = this.getImporters(id);
+      // An entry that ran and does not accept: only a reload replaces it. One
+      // that never ran belongs to another page, and nothing here can reach it.
+      if (ran(id) && !importers.some(ran)) return null;
       for (i = 0; i < importers.length; i++) queue.push([importers[i], id]);
     }
-    return plan.length ? { drop: drop, plan: plan } : null;
+    return { drop: plan.length ? drop : new Set(), plan: plan };
   }
   _rerun(found) {
     var self = this, i;
@@ -1356,42 +1410,96 @@ class EsdevRuntime extends DevRuntime {
     }
     return true;
   }
-  esdevApply(changedIds) {
-    var ids = changedIds.slice(), skip = new Set(), rounds = 0;
-    this._invalidated = [];
-    try {
-      // Bounded: a module that invalidates every time would otherwise walk for
-      // ever, and a reload is a fine answer to a graph that cannot settle.
-      while (rounds++ < 8) {
-        var found = this._boundaries(ids, skip);
-        if (!found || !this._rerun(found)) return false;
-        if (!this._invalidated.length) return true;
-        ids = this._invalidated.slice();
-        for (var i = 0; i < ids.length; i++) skip.add(ids[i]);
-        this._invalidated = [];
-      }
-      return false;
-    } finally {
-      this._invalidated = null;
+  /** An update was announced. Resolves to whether the page took it. */
+  esdevUpdate(m) {
+    this.markStale(m.staleIds, m.gen);
+    if (m.gen <= this.appliedGen) return Promise.resolve(true);
+    for (var i = 0; i < m.changedIds.length; i++) this._changed.add(m.changedIds[i]);
+    return this._update();
+  }
+  // One walk at a time: an update that arrives during one joins it.
+  _update() {
+    var self = this;
+    if (this._updating) {
+      return this._updating.then(function (ok) { return ok && self._changed.size ? self._update() : ok; });
     }
+    this._updating = this._walk()
+      .catch(function (e) { console.error("[esdev] hot update failed, reloading", e); return false; })
+      .finally(function () { self._updating = null; });
+    return this._updating;
+  }
+  async _walk() {
+    var ids = new Set(), skip = new Set();
+    // Bounded: a module that invalidates every time would otherwise walk for
+    // ever, and a reload is a fine answer to a graph that cannot settle.
+    for (var rounds = 0; rounds < 32; rounds++) {
+      this._changed.forEach(function (id) { ids.add(id); });
+      this._changed.clear();
+      var found = this._boundaries(Array.from(ids), skip);
+      if (!found) return false;
+      var before = this.registerCount;
+      // Fetches what the page lacks, before anything is dropped.
+      var state = await this.ensureRunnable(found.drop);
+      if (state.type === "reload") {
+        console.info("[esdev] reloading: " + state.reason);
+        return false;
+      }
+      if (state.type === "caught-up") {
+        for (var i = 0; i < state.changedIds.length; i++) ids.add(state.changedIds[i]);
+        continue;
+      }
+      // Something changed or ran meanwhile, so the walk may be a different one.
+      if (this._changed.size || before !== this.registerCount) continue;
+      this.appliedGen = Math.max(this.appliedGen, this.knownGen);
+      this._invalidated = [];
+      var settled = this._rerun(found), again = this._invalidated;
+      this._invalidated = null;
+      if (!settled) return false;
+      if (!again.length) {
+        this.refetchDropped();
+        return true;
+      }
+      ids = new Set(again);
+      for (var n = 0; n < again.length; n++) skip.add(again[n]);
+    }
+    return false;
   }
 }
 
 globalThis.__rolldown_runtime__ ??= new EsdevRuntime("esdev");
-(globalThis.__esdev_hot ||= {}).apply = function (changedIds) {
-  try { return __rolldown_runtime__.esdevApply(changedIds); }
-  catch (e) { console.error("[esdev] hot update failed, reloading", e); return false; }
-};
+globalThis.__esdev_hot ||= {};
+globalThis.__esdev_hot.update = function (m) { return __rolldown_runtime__.esdevUpdate(m); };
+globalThis.__esdev_hot.hello = function (m) { __rolldown_runtime__.esdevHello(m); };
+if (globalThis.__esdev_hot.first) __esdev_hot.hello(__esdev_hot.first);
 globalThis.__esdev_hot.emit = function (event, data) {
   __rolldown_runtime__.esdevEmit(event, data);
 };
 "#,
-    )
+    );
+    runtime
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The copied half of the runtime is the one the bundler generates code
+    /// for. They are one design in two places, so a bump has to bring both.
+    #[test]
+    fn the_copied_runtime_is_the_bundlers_version() {
+        let lock = include_str!("../../../Cargo.lock");
+        let version = lock
+            .split("[[package]]")
+            .find(|package| package.contains("name = \"rolldown_plugin_hmr\""))
+            .and_then(|package| package.split("version = \"").nth(1))
+            .and_then(|rest| rest.split('"').next())
+            .expect("rolldown_plugin_hmr in Cargo.lock");
+        let readme = include_str!("../../vendor/rolldown_dev_runtime/README.md");
+        assert!(
+            readme.contains(&format!("rolldown_plugin_hmr) {version} ")),
+            "copy the runtime of rolldown_plugin_hmr {version}: see crates/vendor/rolldown_dev_runtime"
+        );
+    }
 
     /// A plugin's tag lands where it said: after `<head …>`, before
     /// `</head>`, after `<body …>`, before `</body>`.

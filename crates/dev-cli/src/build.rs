@@ -1406,7 +1406,7 @@ pub async fn build(config: BuildConfig) -> Result<Built, String> {
             })
             .and_then(|output| {
                 let files = crate::adapter::produced(&output.assets);
-                crate::settle_warnings!(output, &files, &cwd, config.platform.name())?;
+                crate::settle_warnings!(output, &cwd, config.platform.name())?;
                 for warning in
                     crate::policy::judge_bundle(config.import_policy.as_deref(), &graph, &cwd)?
                 {
@@ -1735,7 +1735,7 @@ pub async fn bundle_browser_entries(
         record_inputs(&bundler);
         let output = written.map_err(reported!())?;
         let produced = crate::adapter::produced(&output.assets);
-        crate::settle_warnings!(output, &produced, root, "browser")?;
+        crate::settle_warnings!(output, root, "browser")?;
         (styles.take(), assets, produced, graph)
     };
     for warning in crate::policy::judge_bundle(import_policy, &graph, root)? {
@@ -1893,7 +1893,8 @@ fn record_inputs(bundler: &rolldown::Bundler) {
     record_input_files(
         bundler
             .watch_files()
-            .iter()
+            .files()
+            .into_iter()
             .map(|file| PathBuf::from(file.as_str())),
     );
 }
@@ -1967,17 +1968,8 @@ struct Warm {
     /// Every module read into this bundler's graph, for the import policy
     /// (D193). Accumulates across rebuilds, as the bundler's own cache does.
     modules: crate::policy::Graph,
-    /// The HMR session: what has been shipped to the page, when each module was
-    /// last rendered, and the counter that names the next patch file.
-    ///
-    /// **One session, not one per page.** rolldown's API takes a list of clients
-    /// with a ship map each, because two tabs opened at different times can
-    /// legitimately need different patches. esdev keeps one: the pages of a dev
-    /// loop have almost always loaded the same bundle, and the one that has not
-    /// is caught on the other side — a patch whose factories do not fit the
-    /// graph a page holds makes that page reload itself. A registry of clients
-    /// is a real thing to want and it is not worth its weight yet.
-    hmr: Option<HmrSession>,
+    /// The patches still on disk, oldest first.
+    patches: std::collections::VecDeque<String>,
     /// Where the bundle is written, and so where a patch has to go: the page
     /// fetches it from the same directory it fetched the bundle from.
     out_dir: PathBuf,
@@ -2008,177 +2000,185 @@ struct Warm {
 
 /// How many patch files stay on disk.
 ///
-/// Enough that a page which was told about one can still fetch it after several
-/// more saves — a tab on a slow machine, a paused debugger, a second browser —
-/// and few enough that a directory served to a browser does not fill with them.
-const PATCHES_KEPT: usize = 8;
+/// Each answer to a page is a new file, so without a limit a long afternoon
+/// leaves hundreds in the directory the browser is served from. A page fetches
+/// the file a moment after it is told about it, so the newest are kept: enough
+/// for several tabs, a slow machine or a paused debugger.
+const PATCHES_KEPT: usize = 32;
 
-/// What one dev loop has told the browser so far.
-struct HmrSession {
-    /// Module stable id → the rebuild stamp of the copy the page holds.
-    shipped: rustc_hash::FxHashMap<arcstr::ArcStr, u32>,
-    /// When each module was last rendered, which is how rolldown decides what a
-    /// patch has to carry.
-    stamps: rolldown_common::HmrStampTable,
-    /// Names the next `hmr_patch_N.js`. Shared with rolldown, which increments
-    /// it as it builds one.
-    next_patch: std::sync::Arc<std::sync::atomic::AtomicU32>,
-    /// The patches still on disk, oldest first.
-    ///
-    /// They are never overwritten — each one is a new number — so without this
-    /// a long afternoon leaves hundreds of them in the directory the browser is
-    /// served from. Deleting the newest few is not safe: a page told about a
-    /// patch fetches it a moment later, and a slow tab, a paused debugger or a
-    /// second browser can still be reaching for one. So a few are kept and the
-    /// rest go.
-    written: std::collections::VecDeque<String>,
+/// Names the next `hmr_patch_N.js`. For the process rather than the bundler: a
+/// browser keeps a module it imported by its URL, so a number used twice would
+/// answer with the old one.
+static NEXT_PATCH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The output a page that connects now has loaded: which bundler made it, and
+/// the update it includes.
+///
+/// Moved on by [`publish_output`] when the pages are told of a build, not when
+/// the build is written. A page that connects in between is then told of an
+/// update it may already have, which costs a second run of a module; the other
+/// way round it would never hear of one it lacks.
+static PUBLISHED: std::sync::Mutex<(u32, u32)> = std::sync::Mutex::new((0, 0));
+
+/// The `(epoch, generation)` to greet a new page with.
+pub fn published_output() -> (u32, u32) {
+    *PUBLISHED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// A hot update, ready to hand to the page.
-pub struct Hot {
-    /// The patch file, relative to the output directory.
-    pub filename: String,
-    /// The modules that changed. The page walks its own graph from these.
-    pub changed_ids: Vec<String>,
-}
-
-/// Forgets what the browser has been sent, so the next patch carries all of it.
-///
-/// Called when a page connects. The ship map records what *has been delivered*,
-/// and a patch is trimmed against it — so a tab that arrives later, having
-/// loaded a bundle rather than the patches before it, is missing exactly the
-/// factories the next patch assumes it already has. It cannot apply that patch
-/// and reloads itself, which is safe and costs it its state.
-///
-/// Forgetting is the cheap half of the fix: the next patch is computed as though
-/// nothing had been delivered, so it carries what the newest page needs, and the
-/// pages that already had those modules are handed a superset — which is what
-/// rolldown ships anyway, and what the client's own graph walk is built to
-/// filter. One slightly larger patch per page opened, against a page that would
-/// otherwise have been reloaded.
-///
-/// The thorough half is a ship map per client, which this deliberately is not.
-pub async fn forget_shipped() {
-    if let Some(warm) = warm().lock().await.as_mut()
-        && let Some(session) = warm.hmr.as_mut()
-    {
-        session.shipped.clear();
+/// Records that the pages are being told of what the last build wrote.
+pub async fn publish_output() {
+    if let Some(warm) = warm().lock().await.as_ref() {
+        let session = warm.bundler.hmr_session().lock();
+        *PUBLISHED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            (session.epoch(), session.generation());
     }
 }
 
-/// Computes a hot update for `changed`, writing the patch beside the bundle.
+/// A number no earlier bundler had, in this process or the one before it: it is
+/// how a page that outlived either is recognised.
+fn new_epoch() -> u32 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    // The low bits of the time in milliseconds: 49 days before one repeats.
+    u32::try_from(now.as_millis() & u128::from(u32::MAX)).unwrap_or(1)
+}
+
+/// A hot update, ready to announce. It names modules and carries no code: each
+/// page works out what it has to run again and asks for that ([`pull`]).
+pub struct Hot {
+    /// The modules that changed. The page walks its own graph from these.
+    pub changed_ids: Vec<String>,
+    /// Every module whose earlier code is out of date.
+    pub stale_ids: Vec<String>,
+    /// The update's number, one more than the last.
+    pub generation: u32,
+}
+
+/// What a page asking for code gets.
+#[derive(Debug, PartialEq)]
+pub enum Pulled {
+    /// A file beside the bundle, by name.
+    Patch(String),
+    /// Nothing can bring this page up to date but loading it again.
+    Reload(String),
+}
+
+/// Answers a page that says what it holds (`query`, in rolldown's format) with
+/// the code it lacks.
+///
+/// **Written to a file, not sent back.** The page imports it from its own
+/// origin, so an application that runs its production policy in development,
+/// `script-src 'self'`, accepts it.
+pub async fn pull(query: &str) -> Result<Pulled, String> {
+    let mut held = warm().lock().await;
+    let Some(warm) = held.as_mut() else {
+        return Ok(Pulled::Reload("there is no build to patch".to_string()));
+    };
+    let (count, generation) = {
+        let session = warm.bundler.hmr_session().lock();
+        (session.num_count(), session.generation())
+    };
+    let have = match rolldown_common::ClientHave::parse_query(query, count, Some(generation)) {
+        Ok(have) => have,
+        // Numbers this bundler never gave out: a page of an earlier one.
+        Err(_) => return Ok(Pulled::Reload("the page is from another build".to_string())),
+    };
+    let mut merged = false;
+    let answer = warm
+        .bundler
+        .render_patch(&have, &mut merged)
+        .await
+        .map_err(|errors| errors.to_string())?;
+    let patch = match answer {
+        rolldown_common::HmrPullResponse::Payload(patch) => patch,
+        rolldown_common::HmrPullResponse::Reload { reason } => return Ok(Pulled::Reload(reason)),
+    };
+    let number = NEXT_PATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("hmr_patch_{number}.js");
+    std::fs::write(warm.out_dir.join(&name), &patch.code)
+        .map_err(|e| format!("cannot write {name}: {e}"))?;
+    warm.patches.push_back(name.clone());
+    while warm.patches.len() > PATCHES_KEPT {
+        if let Some(old) = warm.patches.pop_front() {
+            let _ = std::fs::remove_file(warm.out_dir.join(old));
+        }
+    }
+    Ok(Pulled::Patch(name))
+}
+
+/// Computes a hot update for `changed`.
 ///
 /// `Ok(None)` means there is nothing to hot-apply and the caller should fall
 /// back to a reload — either rolldown said so (a change no patch can represent,
 /// like a tsconfig that re-transforms every module), or there is no held bundler
 /// to compute against, which is the first build, or the last build failed and
 /// left it no graph ([`Warm::graph`]). The page is showing the error overlay in
-/// that last case, so the reload the full build answers with is what it needs.
+/// that last case, so a reload is what it needs anyway.
 ///
-/// The patch is *written*, not returned: rolldown hands back the code and the
-/// name it should have, and leaves the writing to whoever is serving it — which
-/// is us, out of the same directory the bundle is served from.
-///
-/// `Err` is rolldown failing to compute one, with its words. Not printed here:
-/// the usual reason is a module that no longer parses, and the full build that
-/// follows reports exactly that with a codeframe — so the caller says it only
+/// `Err` is a failure to compute one, for the caller to report: the full build
+/// that follows usually fails for the same reason and says so with a codeframe,
+/// so saying it here too would say it twice. The caller prints this one only
 /// when that build succeeds, which is when it is news.
 pub async fn hot_update(changed: &[PathBuf]) -> Result<Option<Hot>, String> {
-    let mut failure = None;
-    let hot = compute_hot_update(changed, &mut failure).await;
-    match failure {
-        Some(why) => Err(why),
-        None => Ok(hot),
-    }
-}
-
-async fn compute_hot_update(changed: &[PathBuf], failure: &mut Option<String>) -> Option<Hot> {
     let mut held = warm().lock().await;
-    let warm = held.as_mut()?;
+    let Some(warm) = held.as_mut() else {
+        return Ok(None);
+    };
     if !warm.graph {
-        return None;
+        // What changes from here on reaches no page as an update, so none may
+        // be brought up to date from before it.
+        warm.bundler.begin_hmr_full_reload();
+        return Ok(None);
     }
-    let out_dir = warm.out_dir.clone();
-    let session = warm.hmr.get_or_insert_with(|| HmrSession {
-        shipped: rustc_hash::FxHashMap::default(),
-        stamps: rolldown_common::HmrStampTable::default(),
-        next_patch: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0)),
-        written: std::collections::VecDeque::new(),
-    });
 
     let mut files: rolldown_utils::indexmap::FxIndexMap<
         String,
         rolldown_common::WatcherChangeKind,
     > = rolldown_utils::indexmap::FxIndexMap::default();
     for path in changed {
-        files.insert(
-            path.to_string_lossy().into_owned(),
-            rolldown_common::WatcherChangeKind::Update,
-        );
+        let kind = if path.exists() {
+            rolldown_common::WatcherChangeKind::Update
+        } else {
+            rolldown_common::WatcherChangeKind::Delete
+        };
+        files.insert(path.to_string_lossy().into_owned(), kind);
     }
 
-    // `top_level_evaluated` is left empty, which rolldown documents as inert: a
-    // module missing from it is only shipped again. Filling it would need the
-    // set the page ran at load, re-taken on every reload, for bytes a local
-    // dev loop does not miss.
-    let evaluated = rustc_hash::FxHashMap::default();
-    let clients = [rolldown_common::ClientHmrInput {
-        client_id: "esdev",
-        shipped: &session.shipped,
-        top_level_evaluated: &evaluated,
-    }];
-    let updates = warm
+    let update = warm
         .bundler
-        .compute_hmr_update_for_file_changes(
-            &files,
-            &clients,
-            &mut session.stamps,
-            std::sync::Arc::clone(&session.next_patch),
-            false,
-            // rolldown's `hotUpdate` plugin hook stays off: esdev's plugins
-            // speak its own contract, not rolldown's.
-            false,
-        )
+        // rolldown's `hotUpdate` plugin hook stays off: esdev's plugins speak
+        // its own contract, not rolldown's.
+        .compute_hmr_update_for_file_changes(&files, false, false)
         .await;
-    let updates = match updates {
-        Ok(updates) => updates,
-        // Reported rather than swallowed — by the caller, once it knows the
-        // build did not say it first. A patch that cannot be computed is a page
-        // that reloads, which looks exactly like a dev loop with no hot updates
-        // at all. Human words (this is anyhow, so Display is the message, not
-        // the backtrace); the loop's cycle line states the reload itself.
-        Err(errors) => {
-            *failure = Some(errors.to_string());
-            return None;
-        }
-    };
-
-    let update = updates.into_iter().next()?;
-    match update.update {
-        rolldown_common::HmrUpdate::Patch(patch) => {
-            std::fs::write(out_dir.join(&patch.filename), &patch.code).ok()?;
-            // Only once the patch is on disk: the ship map records what the page
-            // *can* have, and recording a delivery that failed would leave the
-            // next patch assuming a module the page never got.
-            for (id, stamp) in patch.carried {
-                session.shipped.insert(id, stamp);
-            }
-            session.written.push_back(patch.filename.clone());
-            while session.written.len() > PATCHES_KEPT {
-                if let Some(old) = session.written.pop_front() {
-                    let _ = std::fs::remove_file(out_dir.join(old));
-                }
-            }
-            Some(Hot {
-                filename: patch.filename,
-                changed_ids: patch.changed_ids,
-            })
-        }
+    match update {
+        Ok(rolldown_common::HmrUpdate::Changed {
+            changed_ids,
+            stale_ids,
+            generation,
+        }) => Ok(Some(Hot {
+            changed_ids,
+            stale_ids,
+            generation,
+        })),
+        Ok(rolldown_common::HmrUpdate::Noop) => Ok(None),
         // Something no patch can express. The loop's cycle line states the
         // reload this causes, so this stays quiet: a second line saying it
         // again would be the loop narrating twice.
-        rolldown_common::HmrUpdate::FullReload { reason: _ } => None,
-        rolldown_common::HmrUpdate::Noop => None,
+        Ok(rolldown_common::HmrUpdate::FullReload { reason: _ }) => {
+            warm.bundler.begin_hmr_full_reload();
+            Ok(None)
+        }
+        // Human words: this is anyhow, so Display is the message, not the
+        // backtrace.
+        Err(errors) => {
+            warm.bundler.begin_hmr_full_reload();
+            Err(errors.to_string())
+        }
     }
 }
 
@@ -2209,7 +2209,7 @@ async fn build_warm(
         let styles = crate::cssmodules::Collected::new();
         let assets = crate::assets::Emitted::new();
         let modules = crate::policy::Graph::default();
-        let bundler = crate::bundler::builder(
+        let mut bundler = crate::bundler::builder(
             options,
             options.output.clone(),
             Some(crate::bundler::printed()),
@@ -2225,6 +2225,8 @@ async fn build_warm(
         )?
         .build()
         .map_err(reported!())?;
+        // A new bundler is a new graph, so a page of the old one has to reload.
+        bundler.set_hmr_epoch(new_epoch());
         *held = Some(Warm {
             modules,
             key: key.to_string(),
@@ -2232,11 +2234,7 @@ async fn build_warm(
             styles,
             assets,
             out_dir: out_dir.to_path_buf(),
-            // A new bundler is a new graph, so whatever the page was told about
-            // the old one is worthless. Starting the session empty is what stops
-            // a patch being computed against a ship map for a build that no
-            // longer exists.
-            hmr: None,
+            patches: std::collections::VecDeque::new(),
             graph: false,
         });
     }
@@ -2245,8 +2243,14 @@ async fn build_warm(
     // A failed build must not leave the next one reading half a graph, and
     // rolldown keeps its own cache coherent across a failure — so the handle
     // stays held either way and the error is simply reported.
+    // The two calls around it are how a save that lands between the hot update
+    // and this build is sent with the next one instead of lost.
+    warm.bundler.record_pending_build_rescans();
     let written = warm.bundler.write().await;
     warm.graph = written.is_ok();
+    if warm.graph {
+        warm.bundler.mark_hmr_merged_modules_read_again();
+    }
     record_inputs(&warm.bundler);
     let output = written.map_err(reported!())?;
     let produced = crate::adapter::produced(&output.assets);
@@ -2254,7 +2258,7 @@ async fn build_warm(
     // left in it would be emitted again next time. The assets collector is the
     // other way round — see [`Warm::assets`].
     let styles = warm.styles.take();
-    crate::settle_warnings!(output, &produced, root, "browser")?;
+    crate::settle_warnings!(output, root, "browser")?;
     Ok((styles, warm.assets.clone(), produced, warm.modules.clone()))
 }
 

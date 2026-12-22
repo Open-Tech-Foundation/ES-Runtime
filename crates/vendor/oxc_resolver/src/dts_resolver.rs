@@ -8,19 +8,37 @@
 //! - Two-pass `node_modules` walk: all ancestors for TS/DTS+`@types` before JS
 //! - `@types` scoped name mangling: `@babel/core` -> `@types/babel__core`
 //! - TypeScript extension substitution: `.js` -> `.ts`, `.d.ts` (not extensionAlias)
-//! - `typesVersions` package.json field support
+//! - `typesVersions` package.json field support (see [`crate::TypesVersions`])
 //! - When `exports` exists, `types`/`typings`/`main` are ignored
+//! - `exports`/`imports` targets are looked up on disk: when a target does not resolve to a file
+//!   of the current pass, the next condition or array element is tried
 
-use std::{borrow::Cow, path::Path};
+use std::{borrow::Cow, ops::ControlFlow, path::Path};
 
 use crate::{
-    CachedPath, PackageJson, ResolveError, ResolverImpl,
+    CachedPath, ImportsExportsEntry, ImportsExportsKind, ImportsExportsMap, PackageJson,
+    ResolveError, ResolverImpl, TsConfig, TsconfigDiscovery, TypesVersions,
     context::ResolveContext as Ctx,
+    package_json::ExportsKeys,
+    path::{PathUtil, is_path_relative},
     resolution::{ModuleType, Resolution},
     specifier::Specifier,
+    ts_semver::{Version, VersionRange},
 };
 
 type ResolveResult = Result<Option<CachedPath>, ResolveError>;
+
+/// Result of an `exports` / `imports` lookup, the tri-state `*resolved` in TypeScript:
+///
+/// * `Continue(())`: `continueSearching()`, try the next condition, array element or location.
+/// * `Break(None)`: `unresolved()`, the target is `null`, stop searching.
+/// * `Break(Some(path))`: resolved.
+type TargetResult = Result<ControlFlow<Option<CachedPath>>, ResolveError>;
+
+/// `Break` with the resolved path, `Continue` when not found.
+fn found(path: Option<CachedPath>) -> ControlFlow<Option<CachedPath>> {
+    path.map_or(ControlFlow::Continue(()), |path| ControlFlow::Break(Some(path)))
+}
 
 /// Extension categories for DTS resolution, using bitflag pattern.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,8 +90,11 @@ impl ResolverImpl {
     /// `specifier` is the module specifier string.
     ///
     /// The resolver uses the existing `ResolveOptions` for:
-    /// - `condition_names` (used for `exports` resolution; `"types"` is always added)
-    /// - `tsconfig` (for `paths` mapping)
+    /// - `condition_names` (used for `exports` and `imports` resolution; `"types"` is always added)
+    /// - `tsconfig` (for `paths` mapping, `customConditions` and `moduleSuffixes`). A tsconfig
+    ///   that is configured applies to every file. With [TsconfigDiscovery::Auto] or
+    ///   [TsconfigDiscovery::AutoStrict] it is the tsconfig of `containing_file`, and one
+    ///   that does not load is left out.
     /// - `symlinks` (for realpath resolution)
     ///
     /// # Errors
@@ -101,61 +122,79 @@ impl ResolverImpl {
         containing_file: &Path,
         specifier: &str,
     ) -> Result<Resolution, ResolveError> {
-        let mut ctx = Ctx::default();
+        // The tsconfig that is configured, for every file as it has always been here, or else
+        // the one that is discovered for the containing file.
+        let tsconfig = match &self.options.tsconfig {
+            None => None,
+            Some(TsconfigDiscovery::Manual(_)) => self.manual_tsconfig().ok().flatten(),
+            Some(_) => self.find_tsconfig(containing_file).ok().flatten(),
+        };
+        let mut ctx = Ctx {
+            tsconfig_module_options: tsconfig
+                .as_deref()
+                .and_then(TsConfig::module_options)
+                .cloned(),
+            dts_tsconfig: tsconfig,
+            ..Ctx::default()
+        };
 
         let containing_dir = containing_file.parent().unwrap_or(containing_file);
         let cached_dir = self.cache.value(containing_dir);
-
-        let extensions =
-            Extensions::TYPESCRIPT.union(Extensions::JAVASCRIPT).union(Extensions::DECLARATION);
 
         // Parse query/fragment
         let parsed = Specifier::parse(specifier).map_err(ResolveError::Specifier)?;
         ctx.with_query_fragment(parsed.query, parsed.fragment);
         let specifier = parsed.path();
 
+        self.dts_resolve_specifier(&cached_dir, specifier, &mut ctx)?.map_or_else(
+            || Err(ResolveError::NotFound(specifier.to_string())),
+            |path| self.dts_finalize(&path, &mut ctx),
+        )
+    }
+
+    /// Resolve `specifier` from `directory`.
+    ///
+    /// TS: `resolveNodeLikeWorker`
+    fn dts_resolve_specifier(
+        &self,
+        directory: &CachedPath,
+        specifier: &str,
+        ctx: &mut Ctx,
+    ) -> ResolveResult {
+        let extensions =
+            Extensions::TYPESCRIPT.union(Extensions::JAVASCRIPT).union(Extensions::DECLARATION);
+
         // 1. tsconfig paths (non-relative only)
-        if !specifier.starts_with('.')
+        if !is_path_relative(specifier)
             && !specifier.starts_with('/')
-            && let Some(path) = self.dts_resolve_tsconfig_paths(specifier, &mut ctx)?
+            && let Some(path) = self.dts_resolve_tsconfig_paths(specifier, ctx)?
         {
-            return self.dts_finalize(&path, &mut ctx);
+            return Ok(Some(path));
         }
 
         // 2. Route by specifier type
-        let result = if specifier.starts_with('.') || specifier.starts_with('/') {
+        if is_path_relative(specifier) || specifier.starts_with('/') {
             // Relative or absolute
-            let candidate = cached_dir.normalize_with(specifier, &self.cache);
-            self.dts_resolve_relative(extensions, &candidate, &mut ctx)?
+            let candidate = directory.normalize_with(specifier, &self.cache);
+            self.dts_resolve_relative(extensions, &candidate, ctx)
         } else if specifier.starts_with('#') {
             // Package imports
-            self.dts_resolve_package_imports(&cached_dir, specifier, &mut ctx)?
+            self.dts_resolve_package_imports(extensions, directory, specifier, ctx)
         } else if specifier.contains(':') {
             // URI scheme (node:fs, etc.)
-            None
+            Ok(None)
         } else {
             // Bare specifier -> node_modules
             let (package_name, rest) = Self::parse_package_specifier(specifier);
 
             // Try self-referencing first
-            if let Some(path) = self.dts_resolve_package_self(&cached_dir, specifier, &mut ctx)? {
-                Some(path)
-            } else {
-                self.dts_resolve_node_modules(
-                    extensions,
-                    specifier,
-                    package_name,
-                    rest,
-                    &cached_dir,
-                    &mut ctx,
-                )?
+            if let ControlFlow::Break(path) =
+                self.dts_resolve_package_self(extensions, directory, specifier, ctx)?
+            {
+                return Ok(path);
             }
-        };
-
-        result.map_or_else(
-            || Err(ResolveError::NotFound(specifier.to_string())),
-            |path| self.dts_finalize(&path, &mut ctx),
-        )
+            self.dts_resolve_node_modules(extensions, specifier, package_name, rest, directory, ctx)
+        }
     }
 
     fn dts_finalize(
@@ -211,21 +250,32 @@ impl ResolverImpl {
         candidate: &CachedPath,
         ctx: &mut Ctx,
     ) -> Option<CachedPath> {
-        let path_str = candidate.path().to_string_lossy();
-
         // Phase 1: Extension replacement (./foo.js -> ./foo.ts)
-        if let Some(original_ext) = Self::dts_get_known_extension(&path_str) {
-            // Strip the extension to get the extensionless base
-            let base_len = path_str.len() - original_ext.len();
-            let base_str = &path_str[..base_len];
-            let base = self.cache.value(Path::new(base_str));
-            if let Some(path) = self.dts_try_extensions(&base, extensions, original_ext, ctx) {
-                return Some(path);
-            }
+        if let Some(path) =
+            self.dts_resolve_as_file_no_implicit_extensions(extensions, candidate, ctx)
+        {
+            return Some(path);
         }
 
         // Phase 2: Extension addition (./foo -> ./foo.ts)
         self.dts_try_extensions(candidate, extensions, "", ctx)
+    }
+
+    /// Extension replacement only (./foo.js -> ./foo.ts).
+    ///
+    /// TS: `loadModuleFromFileNoImplicitExtensions`
+    fn dts_resolve_as_file_no_implicit_extensions(
+        &self,
+        extensions: Extensions,
+        candidate: &CachedPath,
+        ctx: &mut Ctx,
+    ) -> Option<CachedPath> {
+        let path_str = candidate.path().to_string_lossy();
+        let original_ext = Self::dts_get_known_extension(&path_str)?;
+        // Strip the extension to get the extensionless base
+        let base_str = &path_str[..path_str.len() - original_ext.len()];
+        let base = self.cache.value(Path::new(base_str));
+        self.dts_try_extensions(&base, extensions, original_ext, ctx)
     }
 
     /// Get the known extension from a path, including compound extensions like `.d.ts`.
@@ -251,6 +301,10 @@ impl ResolverImpl {
     }
 
     /// TS: `tryAddingExtensions`
+    #[expect(
+        clippy::too_many_lines,
+        reason = "mirrors TypeScript's `tryAddingExtensions` branch by branch"
+    )]
     fn dts_try_extensions(
         &self,
         base: &CachedPath,
@@ -294,8 +348,16 @@ impl ResolverImpl {
                 }
             }
             ".json" => {
+                // TS: `case Extension.Json`: `.d.json.ts` first, then the `.json` file itself.
+                // https://github.com/microsoft/TypeScript/blob/v6.0.3/src/compiler/moduleNameResolver.ts#L2155-L2158
                 if extensions.contains(Extensions::DECLARATION)
                     && let Some(p) = self.dts_try_file(base, ".d.json.ts", ctx)
+                {
+                    return Some(p);
+                }
+                // TS only tries `.json` with `Extensions.Json`, which is in the JavaScript pass.
+                if extensions.contains(Extensions::JAVASCRIPT)
+                    && let Some(p) = self.dts_try_file(base, ".json", ctx)
                 {
                     return Some(p);
                 }
@@ -360,8 +422,20 @@ impl ResolverImpl {
     }
 
     fn dts_try_file(&self, base: &CachedPath, ext: &str, ctx: &mut Ctx) -> Option<CachedPath> {
-        let candidate = base.add_extension(ext, &self.cache);
-        if self.is_file(&candidate, ctx) { Some(candidate) } else { None }
+        self.dts_load_file(&base.add_extension(ext, &self.cache), ctx)
+    }
+
+    /// The file `candidate`, or with the `moduleSuffixes` of the tsconfig the file that has
+    /// one of them in its name.
+    ///
+    /// TS: `tryFile`
+    fn dts_load_file(&self, candidate: &CachedPath, ctx: &mut Ctx) -> Option<CachedPath> {
+        if let Some(options) = ctx.module_suffixes() {
+            return self
+                .module_suffix_candidates(candidate, &options.module_suffixes)
+                .find(|candidate| self.is_file(candidate, ctx));
+        }
+        self.is_file(candidate, ctx).then(|| candidate.clone())
     }
 
     /// Package entry for directory resolution: `typings`/`types`, falling back to `main`.
@@ -401,7 +475,7 @@ impl ResolverImpl {
 
         // Try typesVersions paths
         if let Some(ref pkg) = pkg
-            && let Some(version_paths) = Self::dts_get_matching_version_paths(pkg)
+            && let Some(version_paths) = self.dts_get_matching_version_paths(pkg)
         {
             let entry = Self::dts_package_entry(pkg, extensions, &main_fields);
 
@@ -473,10 +547,10 @@ impl ResolverImpl {
                 }
 
                 // Try implementation package
-                if let Some(path) =
+                if let ControlFlow::Break(path) =
                     self.dts_resolve_in_node_modules_dir(priority_exts, specifier, &nm, ctx)?
                 {
-                    return Ok(Some(path));
+                    return Ok(path);
                 }
 
                 // Try @types
@@ -484,18 +558,15 @@ impl ResolverImpl {
                     let mangled = Self::dts_mangle_scoped_name(package_name);
                     let at_types_dir = nm.push("@types", &self.cache);
                     if self.is_dir(&at_types_dir, ctx) {
-                        let at_types_specifier = if rest.is_empty() {
-                            mangled.clone()
-                        } else {
-                            format!("{mangled}{rest}")
-                        };
-                        if let Some(path) = self.dts_resolve_in_node_modules_dir(
+                        let at_types_specifier =
+                            if rest.is_empty() { mangled } else { format!("{mangled}{rest}") };
+                        if let ControlFlow::Break(path) = self.dts_resolve_in_node_modules_dir(
                             Extensions::DECLARATION,
                             &at_types_specifier,
                             &at_types_dir,
                             ctx,
                         )? {
-                            return Ok(Some(path));
+                            return Ok(path);
                         }
                     }
                 }
@@ -511,10 +582,10 @@ impl ResolverImpl {
                 if !self.is_dir(&nm, ctx) {
                     continue;
                 }
-                if let Some(path) =
+                if let ControlFlow::Break(path) =
                     self.dts_resolve_in_node_modules_dir(secondary_exts, specifier, &nm, ctx)?
                 {
-                    return Ok(Some(path));
+                    return Ok(path);
                 }
             }
         }
@@ -528,12 +599,12 @@ impl ResolverImpl {
         specifier: &str,
         nm_dir: &CachedPath,
         ctx: &mut Ctx,
-    ) -> ResolveResult {
+    ) -> TargetResult {
         let (package_name, rest) = Self::parse_package_specifier(specifier);
         let pkg_dir = nm_dir.normalize_with(package_name, &self.cache);
 
         if !self.is_dir(&pkg_dir, ctx) {
-            return Ok(None);
+            return Ok(ControlFlow::Continue(()));
         }
 
         let pkg = self.cache.get_package_json(&pkg_dir, &self.options, ctx)?;
@@ -542,27 +613,15 @@ impl ResolverImpl {
         if let Some(ref pkg) = pkg
             && pkg.exports().is_some()
         {
-            let subpath = if rest.is_empty() { ".".to_string() } else { format!(".{rest}") };
-
-            for exports in pkg.exports_fields(&self.options.exports_fields) {
-                if let Ok(Some(path)) =
-                    self.package_exports_resolve(&pkg_dir, &subpath, &exports, None, ctx)
-                {
-                    // Try to resolve the ESM match (file may need extension)
-                    if let Some(resolved) = self.dts_resolve_esm_match(&path, ctx) {
-                        return Ok(Some(resolved));
-                    }
-                    return Ok(Some(path));
-                }
-            }
+            let subpath = Self::dot_subpath(rest);
             // exports blocks types/typings/main
-            return Ok(None);
+            return self.dts_load_module_from_exports(extensions, pkg, &pkg_dir, &subpath, ctx);
         }
 
         // PRIORITY 2: typesVersions (for subpath imports: rest != "")
         if !rest.is_empty()
             && let Some(ref pkg) = pkg
-            && let Some(version_paths) = Self::dts_get_matching_version_paths(pkg)
+            && let Some(version_paths) = self.dts_get_matching_version_paths(pkg)
         {
             let rest_without_slash = rest.strip_prefix('/').unwrap_or(rest);
             if let Some(path) = self.dts_resolve_via_version_paths(
@@ -572,7 +631,7 @@ impl ResolverImpl {
                 &version_paths,
                 ctx,
             )? {
-                return Ok(Some(path));
+                return Ok(ControlFlow::Break(Some(path)));
             }
         }
 
@@ -580,27 +639,194 @@ impl ResolverImpl {
         if !rest.is_empty() {
             let candidate = nm_dir.normalize_with(specifier, &self.cache);
             if let Some(path) = self.dts_resolve_as_file(extensions, &candidate, ctx) {
-                return Ok(Some(path));
+                return Ok(ControlFlow::Break(Some(path)));
             }
             if self.is_dir(&candidate, ctx) {
-                return self.dts_resolve_as_directory(extensions, &candidate, ctx);
+                return self.dts_resolve_as_directory(extensions, &candidate, ctx).map(found);
             }
         }
 
-        self.dts_resolve_as_directory(extensions, &pkg_dir, ctx)
+        self.dts_resolve_as_directory(extensions, &pkg_dir, ctx).map(found)
     }
 
-    fn dts_resolve_esm_match(&self, cached_path: &CachedPath, ctx: &mut Ctx) -> Option<CachedPath> {
-        // Try declaration/TS extension substitution first (e.g. .mjs -> .d.mts)
-        let extensions = Extensions::TYPESCRIPT.union(Extensions::DECLARATION);
-        if let Some(path) = self.dts_resolve_as_file(extensions, cached_path, ctx) {
-            return Some(path);
+    // -------- exports / imports --------
+
+    /// TS: `loadModuleFromExports`
+    fn dts_load_module_from_exports(
+        &self,
+        extensions: Extensions,
+        pkg: &PackageJson,
+        pkg_dir: &CachedPath,
+        subpath: &str,
+        ctx: &mut Ctx,
+    ) -> TargetResult {
+        for exports in pkg.exports_fields(&self.options.exports_fields) {
+            let result = if subpath == "." {
+                let main_export = match exports.kind() {
+                    ImportsExportsKind::String | ImportsExportsKind::Array => Some(exports),
+                    ImportsExportsKind::Map if exports.keys() == ExportsKeys::Conditions => {
+                        Some(exports)
+                    }
+                    ImportsExportsKind::Map => exports.as_map().and_then(|map| map.get(".")),
+                    ImportsExportsKind::Invalid => None,
+                };
+                match main_export {
+                    Some(target) => self.dts_load_module_from_target(
+                        extensions, pkg_dir, /* is_imports */ false, &target, "",
+                        /* is_pattern */ false, ctx,
+                    )?,
+                    None => ControlFlow::Continue(()),
+                }
+            } else if exports.keys() == ExportsKeys::Subpaths
+                && let Some(map) = exports.as_map()
+            {
+                self.dts_load_module_from_exports_or_imports(
+                    extensions, subpath, &map, pkg_dir, /* is_imports */ false, ctx,
+                )?
+            } else {
+                ControlFlow::Continue(())
+            };
+            if result.is_break() {
+                return Ok(result);
+            }
         }
-        // Fall back to original file if it exists
-        if self.is_file(cached_path, ctx) {
-            return Some(cached_path.clone());
+        Ok(ControlFlow::Continue(()))
+    }
+
+    /// TS: `loadModuleFromExportsOrImports`
+    fn dts_load_module_from_exports_or_imports(
+        &self,
+        extensions: Extensions,
+        module_name: &str,
+        lookup_table: &ImportsExportsMap<'_>,
+        scope_dir: &CachedPath,
+        is_imports: bool,
+        ctx: &mut Ctx,
+    ) -> TargetResult {
+        let Some((key, target, pattern_match)) =
+            Self::imports_exports_match(module_name, lookup_table)
+        else {
+            return Ok(ControlFlow::Continue(()));
+        };
+        self.dts_load_module_from_target(
+            extensions,
+            scope_dir,
+            is_imports,
+            &target,
+            pattern_match.unwrap_or(""),
+            key.contains('*'),
+            ctx,
+        )
+    }
+
+    /// Unlike `PACKAGE_TARGET_RESOLVE`, a target is looked up on disk with `extensions`,
+    /// and the next condition or array element is tried when it does not resolve.
+    ///
+    /// TS: `loadModuleFromTargetExportOrImport`
+    fn dts_load_module_from_target(
+        &self,
+        extensions: Extensions,
+        scope_dir: &CachedPath,
+        is_imports: bool,
+        target: &ImportsExportsEntry<'_>,
+        subpath: &str,
+        is_pattern: bool,
+        ctx: &mut Ctx,
+    ) -> TargetResult {
+        if let Some(target) = target.as_string() {
+            if !is_pattern && !subpath.is_empty() && !target.ends_with('/') {
+                return Ok(ControlFlow::Continue(()));
+            }
+            let target_path = if is_pattern {
+                Cow::Owned(target.replace('*', subpath))
+            } else if subpath.is_empty() {
+                Cow::Borrowed(target)
+            } else {
+                Cow::Owned(format!("{target}{subpath}"))
+            };
+            if !target.starts_with("./") {
+                if is_imports
+                    && !target.starts_with("../")
+                    && !Path::new(target).has_root()
+                    // `#` would look up `imports` again and may never terminate.
+                    && !target_path.starts_with('#')
+                {
+                    // Resolve as a module name from the package directory.
+                    // Like TS, errors are not found, so the next condition or array element is tried.
+                    let resolved = self.dts_resolve_specifier(scope_dir, &target_path, ctx);
+                    return Ok(found(resolved.ok().flatten()));
+                }
+                return Ok(ControlFlow::Continue(()));
+            }
+            if Path::new(target_path.as_ref()).is_invalid_exports_target() {
+                return Ok(ControlFlow::Continue(()));
+            }
+            let candidate = scope_dir.normalize_with(target_path.as_ref(), &self.cache);
+            return Ok(found(
+                self.dts_load_file_from_package_json_field(extensions, &candidate, ctx),
+            ));
         }
-        None
+        if let Some(map) = target.as_map() {
+            for (condition, target) in map.iter() {
+                if self.dts_condition_matches(condition, ctx) {
+                    let result = self.dts_load_module_from_target(
+                        extensions, scope_dir, is_imports, &target, subpath, is_pattern, ctx,
+                    )?;
+                    if result.is_break() {
+                        return Ok(result);
+                    }
+                }
+            }
+            return Ok(ControlFlow::Continue(()));
+        }
+        if let Some(targets) = target.as_array() {
+            for target in targets.iter() {
+                let result = self.dts_load_module_from_target(
+                    extensions, scope_dir, is_imports, &target, subpath, is_pattern, ctx,
+                )?;
+                if result.is_break() {
+                    return Ok(result);
+                }
+            }
+            return Ok(ControlFlow::Continue(()));
+        }
+        if target.is_null() {
+            return Ok(ControlFlow::Break(None));
+        }
+        Ok(ControlFlow::Continue(()))
+    }
+
+    /// A TypeScript or declaration file is used as is, other files go through
+    /// extension replacement (`./foo.js` -> `./foo.d.ts`), without adding extensions.
+    ///
+    /// TS: `loadFileNameFromPackageJSONField`
+    fn dts_load_file_from_package_json_field(
+        &self,
+        extensions: Extensions,
+        candidate: &CachedPath,
+        ctx: &mut Ctx,
+    ) -> Option<CachedPath> {
+        let file_name = candidate.path().file_name()?.as_encoded_bytes();
+        let is_declaration = Self::dts_is_declaration_file(file_name);
+        let is_typescript = !is_declaration
+            && [".ts", ".tsx", ".mts", ".cts"]
+                .iter()
+                .any(|ext| file_name.ends_with(ext.as_bytes()));
+        if (extensions.contains(Extensions::TYPESCRIPT) && is_typescript)
+            || (extensions.contains(Extensions::DECLARATION) && is_declaration)
+        {
+            return self.dts_load_file(candidate, ctx);
+        }
+        self.dts_resolve_as_file_no_implicit_extensions(extensions, candidate, ctx)
+    }
+
+    /// `.d.ts`, `.d.mts`, `.d.cts`, or `.d.{ext}.ts` such as `.d.json.ts`.
+    ///
+    /// TS: `IsDeclarationFileName`
+    fn dts_is_declaration_file(file_name: &[u8]) -> bool {
+        file_name.ends_with(b".d.mts")
+            || file_name.ends_with(b".d.cts")
+            || (file_name.ends_with(b".ts") && memchr::memmem::find(file_name, b".d.").is_some())
     }
 
     // -------- @types name mangling --------
@@ -611,34 +837,82 @@ impl ResolverImpl {
 
     // -------- typesVersions --------
 
-    /// Get the first matching version path from typesVersions.
-    ///
-    /// TypeScript matches `*` (wildcard) as "any version", which is the common case.
-    /// For simplicity, we match all version ranges.
-    fn dts_get_matching_version_paths(pkg: &PackageJson) -> Option<Vec<(String, Vec<String>)>> {
-        let types_versions = pkg.types_versions()?;
-
-        // TypeScript iterates versions and picks the first matching one.
-        // The `*` key matches all versions, which is the overwhelmingly common case.
-        for (_version_range, paths_value) in types_versions.iter() {
-            if let Some(map) = paths_value.as_map() {
-                let mut result = Vec::new();
-                for (pattern, targets_entry) in map.iter() {
-                    let targets: Vec<String> = if let Some(arr) = targets_entry.as_array() {
-                        arr.iter().filter_map(|v| v.as_string().map(String::from)).collect()
-                    } else if let Some(s) = targets_entry.as_string() {
-                        vec![s.to_string()]
-                    } else {
-                        continue;
-                    };
-                    result.push((pattern.to_string(), targets));
-                }
-                if !result.is_empty() {
-                    return Some(result);
-                }
-            }
+    /// The TypeScript version to match version ranges against.
+    /// `None` for [`TypesVersions::Ignore`] or an invalid version, so no range matches.
+    fn dts_typescript_version(&self) -> Option<Version> {
+        match &self.options.types_versions {
+            TypesVersions::Latest => Some(Version::LATEST),
+            TypesVersions::Version(version) => Version::parse(version),
+            TypesVersions::Ignore => None,
         }
-        None
+    }
+
+    /// Whether the condition `key` in `exports` / `imports` matches.
+    /// Like TypeScript, `types` is always a condition, and the `customConditions` of the
+    /// tsconfig are conditions too.
+    ///
+    /// TS: `conditionMatches`
+    fn dts_condition_matches(&self, key: &str, ctx: &Ctx) -> bool {
+        key == "default"
+            || key == "types"
+            || self.options.condition_names.iter().any(|condition| condition == key)
+            || ctx.is_custom_condition(key)
+            || self.is_versioned_types_key(key)
+    }
+
+    /// Whether `key` is a versioned types condition such as `types@>=5.2` in `exports` /
+    /// `imports` that matches `conditions` and the TypeScript version from
+    /// [`ResolveOptions::types_versions`](crate::ResolveOptions::types_versions).
+    pub(crate) fn is_applicable_versioned_types_key(
+        &self,
+        conditions: &[String],
+        key: &str,
+    ) -> bool {
+        conditions.iter().any(|condition| condition == "types") && self.is_versioned_types_key(key)
+    }
+
+    /// Whether `key` is a versioned types condition such as `types@>=5.2` that matches the
+    /// TypeScript version from [`ResolveOptions::types_versions`](crate::ResolveOptions::types_versions).
+    ///
+    /// TS: `isApplicableVersionedTypesKey`
+    fn is_versioned_types_key(&self, key: &str) -> bool {
+        let Some(range) = key.strip_prefix("types@") else { return false };
+        let Some(version) = self.dts_typescript_version() else { return false };
+        VersionRange::parse(range).is_some_and(|range| range.test(&version))
+    }
+
+    /// Get the path mappings of the `typesVersions` entry selected by
+    /// [`ResolveOptions::types_versions`](crate::ResolveOptions::types_versions).
+    ///
+    /// TS: `getPackageJsonTypesVersionsPaths`
+    fn dts_get_matching_version_paths(
+        &self,
+        pkg: &PackageJson,
+    ) -> Option<Vec<(String, Vec<String>)>> {
+        let types_versions = pkg.types_versions()?;
+        let version = self.dts_typescript_version()?;
+
+        // TypeScript picks the first entry whose range matches, skipping invalid ranges.
+        let (_, paths_value) = types_versions.iter().find(|(version_range, _)| {
+            VersionRange::parse(version_range).is_some_and(|range| range.test(&version))
+        })?;
+        Self::dts_version_paths(&paths_value)
+    }
+
+    fn dts_version_paths(paths_value: &ImportsExportsEntry) -> Option<Vec<(String, Vec<String>)>> {
+        let map = paths_value.as_map()?;
+        let mut result = Vec::new();
+        for (pattern, targets_entry) in map.iter() {
+            let targets: Vec<String> = if let Some(arr) = targets_entry.as_array() {
+                arr.iter().filter_map(|v| v.as_string().map(String::from)).collect()
+            } else if let Some(s) = targets_entry.as_string() {
+                vec![s.to_string()]
+            } else {
+                continue;
+            };
+            result.push((pattern.to_string(), targets));
+        }
+        (!result.is_empty()).then_some(result)
     }
 
     /// Resolve a specifier against typesVersions path mappings.
@@ -692,10 +966,11 @@ impl ResolverImpl {
     // -------- tsconfig paths --------
 
     fn dts_resolve_tsconfig_paths(&self, specifier: &str, ctx: &mut Ctx) -> ResolveResult {
-        // Reuse the existing tsconfig resolution
-        let tsconfig = self.manual_tsconfig()?;
-
-        let Some(tsconfig) = tsconfig.as_deref() else {
+        let Some(tsconfig) = ctx.dts_tsconfig.clone() else {
+            // A configured tsconfig that does not load is an error here, where it is needed.
+            // One that is discovered is not: before tsconfigs were discovered for
+            // `resolve_dts`, a tsconfig that does not load did not get in its way.
+            self.manual_tsconfig()?;
             return Ok(None);
         };
 
@@ -723,24 +998,62 @@ impl ResolverImpl {
 
     // -------- Package imports (#) --------
 
+    /// TS: `loadModuleFromImports`
     fn dts_resolve_package_imports(
         &self,
-        cached_path: &CachedPath,
+        extensions: Extensions,
+        directory: &CachedPath,
         specifier: &str,
         ctx: &mut Ctx,
     ) -> ResolveResult {
-        self.load_package_imports(cached_path, specifier, None, ctx)
+        if specifier == "#" {
+            return Ok(None);
+        }
+        let Some(pkg) = self.cache.find_package_json(directory, &self.options, ctx)? else {
+            return Ok(None);
+        };
+        let pkg_dir = self.cache.value(pkg.directory());
+        for imports in pkg.imports_fields(&self.options.imports_fields) {
+            if let ControlFlow::Break(path) = self.dts_load_module_from_exports_or_imports(
+                extensions, specifier, &imports, &pkg_dir, /* is_imports */ true, ctx,
+            )? {
+                return Ok(path);
+            }
+        }
+        Ok(None)
     }
 
     // -------- Package self --------
 
+    /// TS: `loadModuleFromSelfNameReference`
     fn dts_resolve_package_self(
         &self,
-        cached_path: &CachedPath,
+        extensions: Extensions,
+        directory: &CachedPath,
         specifier: &str,
         ctx: &mut Ctx,
-    ) -> ResolveResult {
-        self.load_package_self(cached_path, specifier, None, ctx)
+    ) -> TargetResult {
+        let Some(pkg) = self.cache.find_package_json(directory, &self.options, ctx)? else {
+            return Ok(ControlFlow::Continue(()));
+        };
+        let Some(subpath) = pkg.name().and_then(|name| Self::strip_package_name(specifier, name))
+        else {
+            return Ok(ControlFlow::Continue(()));
+        };
+        let subpath = Self::dot_subpath(subpath);
+        let pkg_dir = self.cache.value(pkg.path().parent().unwrap());
+        // Two passes like `dts_resolve_node_modules`: TS/DTS first, then JS.
+        let priority_exts = extensions & Extensions::TYPESCRIPT.union(Extensions::DECLARATION);
+        let secondary_exts =
+            extensions.difference(Extensions::TYPESCRIPT.union(Extensions::DECLARATION));
+        for extensions in [priority_exts, secondary_exts] {
+            let result =
+                self.dts_load_module_from_exports(extensions, &pkg, &pkg_dir, &subpath, ctx)?;
+            if result.is_break() {
+                return Ok(result);
+            }
+        }
+        Ok(ControlFlow::Continue(()))
     }
 }
 

@@ -33,6 +33,19 @@ impl<'a> Specifier<'a> {
         Ok(Self { path, query, fragment })
     }
 
+    /// Parses the path of a file, which may be followed by a query and a fragment.
+    ///
+    /// On Windows this may be a verbatim path (`\\?\C:\project\a.ts`), which is what
+    /// canonicalizing a path gives. Its `?` belongs to the path.
+    pub fn parse_file_path(path: &'a str) -> Result<Self, SpecifierError> {
+        const VERBATIM_PREFIX: &str = r"\\?\";
+        if cfg!(windows) && path.starts_with(VERBATIM_PREFIX) {
+            let (path, query, fragment) = Self::parse_query_fragment(path, VERBATIM_PREFIX.len());
+            return Ok(Self { path, query, fragment });
+        }
+        Self::parse(path)
+    }
+
     fn parse_query_fragment(
         specifier: &'a str,
         skip: usize,
@@ -77,9 +90,9 @@ impl<'a> Specifier<'a> {
 
         let path = escaped_indexes.map_or(Cow::Borrowed(path), |escaped_indexes| {
             let mut s = String::with_capacity(path.len());
-            for (i, &b) in path.as_bytes().iter().enumerate() {
+            for (i, character) in path.char_indices() {
                 if !escaped_indexes.contains(&i) {
-                    s.push(b as char);
+                    s.push(character);
                 }
             }
             Cow::Owned(s)
@@ -186,6 +199,23 @@ mod tests {
             assert_eq!(specifier.path, "a", "{specifier_str}");
             assert_eq!(specifier.query, query, "{specifier_str}");
             assert_eq!(specifier.fragment, fragment, "{specifier_str}");
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn escaped_fragment_preserves_unicode() -> Result<(), SpecifierError> {
+        let data = [
+            ("./测\0#试.js", "./测#试.js", None, None),
+            ("./\0#café\0#🦀.js?查询#片段", "./#café#🦀.js", Some("?查询"), Some("#片段")),
+        ];
+
+        for (request, path, query, fragment) in data {
+            let parsed = Specifier::parse(request)?;
+            assert_eq!(parsed.path(), path, "{request}");
+            assert_eq!(parsed.query, query, "{request}");
+            assert_eq!(parsed.fragment, fragment, "{request}");
         }
 
         Ok(())

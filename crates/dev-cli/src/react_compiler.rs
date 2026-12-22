@@ -1,7 +1,7 @@
 //! OXC's experimental React Compiler pass.
 //!
 //! The compiler runs on the original TS/JSX source before any plugin or JSX
-//! lowering. Its Rust API targets OXC 0.143, the AST generation Rolldown uses;
+//! lowering. It shares the AST of the OXC generation Rolldown uses;
 //! the project-facing OXC transform package is a Node native addon and cannot
 //! run inside esdev's ESM-only plugin isolate.
 
@@ -11,11 +11,11 @@ use std::sync::Arc;
 use crate::contract::{
     Answer, Context, Filter, HookSpec, Hooks, ModuleResult, Order, Pass, Pattern,
 };
-use oxc_143::allocator::Allocator;
-use oxc_143::codegen::{Codegen, CodegenOptions};
-use oxc_143::parser::Parser;
-use oxc_143::semantic::SemanticBuilder;
-use oxc_143::span::SourceType;
+use oxc::allocator::Allocator;
+use oxc::codegen::{Codegen, CodegenOptions};
+use oxc::parser::Parser;
+use oxc::semantic::SemanticBuilder;
+use oxc::span::SourceType;
 use oxc_react_compiler::{CompileResult, PluginOptions, compile};
 
 #[derive(Debug)]
@@ -89,13 +89,7 @@ fn transform_module(
     id: &str,
     module_type: &str,
     ssr: bool,
-) -> Result<
-    (
-        Option<ModuleResult>,
-        Vec<oxc_143::diagnostics::OxcDiagnostic>,
-    ),
-    String,
-> {
+) -> Result<(Option<ModuleResult>, Vec<oxc::diagnostics::OxcDiagnostic>), String> {
     if !matches!(module_type, "js" | "jsx" | "ts" | "tsx")
         || id
             .split(['/', '\\'])

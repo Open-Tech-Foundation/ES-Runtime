@@ -280,15 +280,32 @@ struct Page {
 }
 
 impl Page {
+    /// Opens a second tab of the same page.
+    async fn open_another(&mut self, fixture: &Fixture) -> Page {
+        let reply = self
+            .call("Target.createTarget", r#"{"url":"about:blank"}"#)
+            .await;
+        let id = reply
+            .split("\"targetId\":\"")
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .expect("a new tab");
+        let url = format!("ws://127.0.0.1:{}/devtools/page/{id}", fixture.port + 1);
+        Page::open_target(fixture, url).await
+    }
+
     /// Opens the page and waits for it to have run its bundle.
     async fn open(fixture: &Fixture) -> Page {
-        let debug_port = fixture.port + 1;
         // The list holds every target the browser has, and a page is only one
         // kind: Chrome lists its own UI (the omnibox popup) and its extensions'
         // service workers too, and in no promised order — so the first entry
         // is not the page.
-        let url = page_target(debug_port).await;
+        let url = page_target(fixture.port + 1).await;
+        Page::open_target(fixture, url).await
+    }
 
+    async fn open_target(fixture: &Fixture, url: String) -> Page {
+        let debug_port = fixture.port + 1;
         let stream = TcpStream::connect(format!("127.0.0.1:{debug_port}"))
             .await
             .expect("connect to the browser");
@@ -639,6 +656,9 @@ fn every_fixture_gets_a_port_of_its_own() {
         "plugin-error",
         "server-update",
         "server-page-edit",
+        "two-tabs",
+        "missed",
+        "not-yet-run",
     ];
 
     let mut taken: Vec<(u16, &str)> = Vec::new();
@@ -902,4 +922,137 @@ async fn a_page_edit_beside_a_server_still_reaches_the_page() {
             .await,
         "the page edit never arrived"
     );
+}
+
+/// Each tab is sent what it lacks, whenever it was opened: one that saw the
+/// first edit replaced, and one that loaded its result.
+#[tokio::test]
+async fn two_tabs_opened_at_different_times_both_take_an_edit() {
+    let Some(fixture) = Fixture::start(
+        "two-tabs",
+        "import { label } from \"./counter.mjs\";\n\
+         document.getElementById(\"out\").textContent = label;\n\
+         import.meta.hot.accept();\n",
+    ) else {
+        eprintln!("skipped: no chromium on this machine");
+        return;
+    };
+    let shows = |label: &str| format!("document.getElementById('out').textContent === '{label}'");
+
+    let mut first = Page::open(&fixture).await;
+    first.eval(MARK).await;
+    fixture.edit("src/counter.mjs", "export const label = \"TWO\";\n");
+    assert!(first.until(&shows("TWO")).await, "the first edit");
+
+    let mut second = first.open_another(&fixture).await;
+    assert!(second.until(&shows("TWO")).await, "the second tab's load");
+    second.eval(MARK).await;
+
+    for label in ["THREE", "FOUR"] {
+        fixture.edit(
+            "src/counter.mjs",
+            &format!("export const label = \"{label}\";\n"),
+        );
+        for (which, page) in [("first", &mut first), ("second", &mut second)] {
+            assert!(page.until(&shows(label)).await, "{which} tab, {label}");
+            assert_eq!(
+                page.eval("window.__esdev_test_marker").await,
+                "here",
+                "the {which} tab reloaded"
+            );
+        }
+    }
+}
+
+/// A tab whose connection dropped is told on its return that it missed an
+/// update, and takes it without a reload.
+#[tokio::test]
+async fn a_tab_that_missed_an_edit_takes_it_when_it_reconnects() {
+    let Some(fixture) = Fixture::start(
+        "missed",
+        "import { label } from \"./counter.mjs\";\n\
+         document.getElementById(\"out\").textContent = label;\n\
+         import.meta.hot.accept();\n",
+    ) else {
+        eprintln!("skipped: no chromium on this machine");
+        return;
+    };
+
+    let mut page = Page::open(&fixture).await;
+    // Sockets the test can cut, and keep cut.
+    page.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        r#"{"source":"const Real = WebSocket; window.WebSocket = class extends Real { constructor(url) { super(window.__cut ? 'ws://127.0.0.1:1/' : url); window.__socket = this; } };"}"#,
+    )
+    .await;
+    page.eval("window.__esdev_previous_document = true").await;
+    page.call("Page.reload", "{}").await;
+    assert!(
+        page.until(
+            "window.__esdev_previous_document === undefined && window.__socket?.readyState === 1 && \
+             document.getElementById('out')?.textContent === 'ONE'"
+        )
+        .await,
+        "the page never connected"
+    );
+    page.eval(MARK).await;
+    page.eval("window.__cut = true; window.__socket.close()")
+        .await;
+    assert!(page.until("window.__socket.readyState !== 1").await);
+
+    fixture.edit("src/counter.mjs", "export const label = \"TWO\";\n");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !std::fs::read_to_string(&fixture.log)
+        .unwrap_or_default()
+        .contains("hot-swapped")
+    {
+        assert!(Instant::now() < deadline, "the edit was never built");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        page.eval("document.getElementById('out').textContent")
+            .await,
+        "ONE",
+        "the page was still connected"
+    );
+
+    page.eval("window.__cut = false").await;
+    assert!(
+        page.until("document.getElementById('out').textContent === 'TWO'")
+            .await,
+        "the missed edit never reached the page"
+    );
+    assert_eq!(page.eval("window.__esdev_test_marker").await, "here");
+}
+
+/// An edit to a module behind an `import()` nobody has made yet: the page keeps
+/// its state, and gets the new code when it does.
+#[tokio::test]
+async fn an_edit_to_a_module_not_yet_run_is_what_its_first_run_gets() {
+    let Some(fixture) = Fixture::start(
+        "not-yet-run",
+        "const out = document.getElementById(\"out\");\n\
+         out.textContent = \"ready\";\n\
+         window.__load = () => import(\"./counter.mjs\").then((m) => { out.textContent = m.label; });\n\
+         import.meta.hot.accept();\n",
+    ) else {
+        eprintln!("skipped: no chromium on this machine");
+        return;
+    };
+
+    let mut page = Page::open(&fixture).await;
+    page.eval(MARK).await;
+    page.eval("window.__before = window.__load").await;
+    fixture.edit("src/counter.mjs", "export const label = \"TWO\";\n");
+    assert!(
+        page.until("window.__load !== window.__before").await,
+        "the module that imports it was never replaced"
+    );
+    page.eval("window.__load()").await;
+    assert!(
+        page.until("document.getElementById('out').textContent === 'TWO'")
+            .await,
+        "the old code ran"
+    );
+    assert_eq!(page.eval("window.__esdev_test_marker").await, "here");
 }

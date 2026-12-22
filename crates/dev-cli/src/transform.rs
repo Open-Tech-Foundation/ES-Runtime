@@ -325,7 +325,7 @@ impl<'a> oxc::ast_visit::VisitMut<'a> for LowerAccessors<'a> {
                 return;
             }
             let name = match &accessor.key {
-                PropertyKey::StaticIdentifier(ident) if !accessor.computed => ident.name,
+                PropertyKey::StaticIdentifier(ident) => ident.name,
                 _ => {
                     self.refused = Some(
                         "this file has an `accessor` whose name is computed or private, which \
@@ -346,7 +346,6 @@ impl<'a> oxc::ast_visit::VisitMut<'a> for LowerAccessors<'a> {
                 PropertyKey::new_private_identifier(SPAN, backing, &builder),
                 None,
                 accessor.value,
-                false,
                 accessor.r#static,
                 false,
                 false,
@@ -398,7 +397,6 @@ impl<'a> oxc::ast_visit::VisitMut<'a> for LowerAccessors<'a> {
                 PropertyKey::new_static_identifier(SPAN, name, &builder),
                 getter,
                 MethodDefinitionKind::Get,
-                false,
                 accessor.r#static,
                 false,
                 false,
@@ -468,7 +466,6 @@ impl<'a> oxc::ast_visit::VisitMut<'a> for LowerAccessors<'a> {
                 PropertyKey::new_static_identifier(SPAN, name, &builder),
                 setter,
                 MethodDefinitionKind::Set,
-                false,
                 accessor.r#static,
                 false,
                 false,

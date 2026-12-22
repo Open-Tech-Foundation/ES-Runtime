@@ -85,14 +85,17 @@ pub const HMR_PATH: &str = "/@esdev/hmr";
 /// the module patch are new variants rather than a new protocol.
 #[derive(Clone, Debug)]
 pub enum Update {
-    /// A hot patch: the page loads it, then walks its own graph from
-    /// `changed_ids` to decide what to re-run — or reloads itself if nothing on
-    /// the way up accepted the change.
+    /// A hot update: the page walks its own graph from `changed_ids` to decide
+    /// what to re-run, and asks on this channel for the code it lacks — or
+    /// reloads itself if nothing on the way up accepted the change.
     Patch {
-        /// Where the page fetches the patch from.
-        url: String,
-        /// The modules the patch replaces.
+        /// The modules that changed.
         changed_ids: Vec<String>,
+        /// Every module whose earlier code is out of date.
+        stale_ids: Vec<String>,
+        /// The update's number. A page that sees one skipped knows it missed
+        /// an update, and asks for that too.
+        generation: u32,
     },
     /// Only stylesheets changed. The page keeps everything it has — scroll
     /// position, an open dialog, whatever was typed into a form — and fetches
@@ -135,19 +138,24 @@ impl Update {
     /// for that would be a dependency for a brace.
     fn as_message(&self) -> String {
         match self {
-            Self::Patch { url, changed_ids } => {
-                // Two strings and a list of them, so `JSON.parse` on the far
-                // side has something to parse. Ids come from module paths, which
-                // can hold a quote or a backslash on a filesystem that allows
-                // one, so they are escaped rather than trusted.
-                let ids = changed_ids
-                    .iter()
-                    .map(|id| format!("\"{}\"", escape_json(id)))
-                    .collect::<Vec<_>>()
-                    .join(",");
+            Self::Patch {
+                changed_ids,
+                stale_ids,
+                generation,
+            } => {
+                // Ids come from module paths, which can hold a quote or a
+                // backslash on a filesystem that allows one, so they are
+                // escaped rather than trusted.
+                let list = |ids: &[String]| {
+                    ids.iter()
+                        .map(|id| format!("\"{}\"", escape_json(id)))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                };
                 format!(
-                    "{{\"type\":\"patch\",\"url\":\"{}\",\"changedIds\":[{ids}]}}",
-                    escape_json(url)
+                    "{{\"type\":\"patch\",\"gen\":{generation},\"changedIds\":[{}],\"staleIds\":[{}]}}",
+                    list(changed_ids),
+                    list(stale_ids)
                 )
             }
             Self::Css => "{\"type\":\"css\"}".to_string(),
@@ -353,11 +361,15 @@ async fn handle(mut stream: TcpStream, server: std::sync::Arc<DevServer>) {
         }
         match crate::inspect::request_method(&head) {
             Some("GET") => {
+                // Before subscribing: an update published in between is then
+                // heard twice, not missed.
+                let output = crate::build::published_output();
                 updates(
                     stream,
                     &head,
                     server.reload.subscribe(),
                     server.error.subscribe(),
+                    output,
                 )
                 .await;
                 return;
@@ -456,6 +468,7 @@ async fn updates(
     head: &str,
     mut reload: broadcast::Receiver<Update>,
     mut error: tokio::sync::watch::Receiver<Option<String>>,
+    output: (u32, u32),
 ) {
     // Not an upgrade, so not this endpoint. Answered rather than dropped: this
     // is the URL somebody reaches for when they want to know whether the dev
@@ -497,10 +510,18 @@ async fn updates(
         return;
     }
 
-    // A page has arrived, and it may not hold what the last one was sent. The
-    // next patch is computed as though nothing had been delivered, so it carries
-    // what this page needs rather than a delta it cannot apply.
-    crate::build::forget_shipped().await;
+    // Which output the page has loaded, which it cannot tell by itself. After a
+    // dropped connection it is how the page finds out what it missed.
+    let (epoch, generation) = output;
+    if socket
+        .send_text(&format!(
+            "{{\"type\":\"hello\",\"epoch\":{epoch},\"gen\":{generation}}}"
+        ))
+        .await
+        .is_err()
+    {
+        return;
+    }
 
     loop {
         tokio::select! {
@@ -528,17 +549,42 @@ async fn updates(
                     return;
                 }
             }
-            // Nothing is expected from the page — the ship map that decides what
-            // a patch contains is the server's own record, so a client has
-            // nothing to report. This arm exists because the socket has to be
-            // *polled* for its pong to be sent and for a close to be noticed,
-            // and a channel nobody reads is a connection that never ends.
+            // A page asks for the code an update needs. Reading is also what
+            // sends a pong and notices a close.
             frame = socket.recv() => match frame {
                 Some(Ok(Message::Close { .. })) | None | Some(Err(_)) => return,
+                Some(Ok(Message::Text(text))) => {
+                    if let Some(answer) = answer_pull(&text).await
+                        && socket.send_text(&answer).await.is_err()
+                    {
+                        return;
+                    }
+                }
                 Some(Ok(_)) => {}
             },
         }
     }
+}
+
+/// The answer to `{"type":"pull","id":…,"query":…}`, or `None` for a message
+/// that is not one.
+async fn answer_pull(text: &str) -> Option<String> {
+    let message: serde_json::Value = serde_json::from_str(text).ok()?;
+    if message.get("type")?.as_str()? != "pull" {
+        return None;
+    }
+    let id = message.get("id")?.as_u64()?;
+    let answer = match crate::build::pull(message.get("query")?.as_str()?).await {
+        // From the page's own origin: see `crate::build::pull`.
+        Ok(crate::build::Pulled::Patch(name)) => {
+            format!("\"url\":\"/{}/{name}\"", crate::html::ASSET_DIR)
+        }
+        Ok(crate::build::Pulled::Reload(reason)) => {
+            format!("\"reload\":\"{}\"", escape_json(&reason))
+        }
+        Err(why) => format!("\"error\":\"{}\"", escape_json(&strip_ansi(&why))),
+    };
+    Some(format!("{{\"type\":\"pulled\",\"id\":{id},{answer}}}"))
 }
 
 /// Answers a file request, falling back to `index.html` the way a single-page

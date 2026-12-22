@@ -183,6 +183,7 @@ impl Plugin for Rewrite {
     fn resolve_id_meta(&self) -> Option<PluginHookMeta> {
         Some(PluginHookMeta {
             order: Some(PluginOrder::Pre),
+            ..PluginHookMeta::default()
         })
     }
 
