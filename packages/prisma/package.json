@@ -1,0 +1,60 @@
+{
+  "name": "@opentf/esrun-prisma",
+  "version": "0.0.0",
+  "description": "Prisma ORM on esrun: PostgreSQL and SQLite through runtime:db.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./v7/postgres": {
+      "types": "./dist/v7/postgres/index.d.ts",
+      "default": "./dist/v7/postgres/index.js"
+    },
+    "./v7/sqlite": {
+      "types": "./dist/v7/sqlite/index.d.ts",
+      "default": "./dist/v7/sqlite/index.js"
+    },
+    "./v7/plugin": {
+      "types": "./dist/v7/plugin.d.ts",
+      "default": "./dist/v7/plugin.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "esrun": ">0.51.0"
+  },
+  "scripts": {
+    "build": "esdev build --lib src"
+  },
+  "peerDependencies": {
+    "@prisma/client": "^7.10.0"
+  },
+  "devDependencies": {
+    "@opentf/esrun-types": "workspace:*",
+    "@prisma/client": "7.10.1",
+    "prisma": "7.10.1",
+    "typescript": "^7.0.2"
+  },
+  "keywords": [
+    "esrun",
+    "es-runtime",
+    "opentf",
+    "prisma",
+    "orm",
+    "postgres",
+    "sqlite",
+    "database"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Open-Tech-Foundation/ES-Runtime.git",
+    "directory": "packages/prisma"
+  },
+  "homepage": "https://esrun.opentechf.org/docs/db/prisma",
+  "publishConfig": {
+    "access": "public"
+  }
+}

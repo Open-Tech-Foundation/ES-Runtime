@@ -1,0 +1,83 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../.generated/postgres"
+  runtime  = "workerd"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+model User {
+  id      Int      @id @default(autoincrement())
+  email   String   @unique
+  name    String?
+  role    Role     @default(USER)
+  visits  Int      @default(0)
+  created DateTime @default(now())
+  posts   Post[]
+}
+
+model Post {
+  id       Int    @id @default(autoincrement())
+  title    String
+  authorId Int
+  author   User   @relation(fields: [authorId], references: [id])
+  tags     Tag[]
+
+  @@unique([authorId, title])
+}
+
+model Tag {
+  id    Int    @id @default(autoincrement())
+  name  String @unique @db.VarChar(8)
+  posts Post[]
+}
+
+model Everything {
+  id        Int       @id
+  bool      Boolean?
+  small     Int?      @db.SmallInt
+  big       BigInt?
+  oid       Int?      @db.Oid
+  float     Float?    @db.Real
+  double    Float?
+  dec       Decimal?
+  money     Decimal?  @db.Money
+  char      String?   @db.Char(4)
+  uuid      String?   @db.Uuid
+  xml       String?   @db.Xml
+  inet      String?   @db.Inet
+  bit       String?   @db.VarBit
+  json      Json?     @db.Json
+  jsonb     Json?
+  bytes     Bytes?
+  ts        DateTime?
+  tstz      DateTime? @db.Timestamptz(6)
+  date      DateTime? @db.Date
+  time      DateTime? @db.Time(3)
+  timetz    DateTime? @db.Timetz(3)
+  role      Role?
+  bools     Boolean[]
+  ints      Int[]
+  bigs      BigInt[]
+  doubles   Float[]
+  decs      Decimal[]
+  monies    Decimal[] @db.Money
+  strings   String[]
+  chars     String[]  @db.Char(4)
+  uuids     String[]  @db.Uuid
+  inets     String[]  @db.Inet
+  jsons     Json[]
+  bytesList Bytes[]
+  tss       DateTime[]
+  tstzs     DateTime[] @db.Timestamptz(6)
+  dates     DateTime[] @db.Date
+  times     DateTime[] @db.Time(3)
+  roles     Role[]
+}

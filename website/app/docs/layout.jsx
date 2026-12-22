@@ -125,6 +125,7 @@ const NAV = [
       },
       { title: "Valkey", path: "/docs/db/valkey" },
       { title: "Drizzle ORM", path: "/docs/db/drizzle" },
+      { title: "Prisma ORM", path: "/docs/db/prisma" },
       {
         title: "Drivers & ORMs",
         items: [

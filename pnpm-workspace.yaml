@@ -12,3 +12,6 @@ allowBuilds:
   cbor-extract: true
   esbuild: true
   msgpackr-extract: true
+  # Prisma's scripts download engines that `prisma generate` does not use.
+  '@prisma/engines': false
+  prisma: false

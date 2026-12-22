@@ -1,0 +1,161 @@
+---
+title: Prisma ORM
+description: Use Prisma ORM 7 on esrun with PostgreSQL or SQLite through runtime:db — setup, transactions, migrations and deployment.
+---
+
+import { Callout } from "@opentf/afw-docs";
+
+# Prisma ORM
+
+[`@opentf/esrun-prisma`](https://www.npmjs.com/package/@opentf/esrun-prisma)
+runs [Prisma ORM](https://www.prisma.io/docs/orm) on
+[`runtime:db`](/api/db)'s PostgreSQL and SQLite drivers. The schema, the
+generated client and its queries are Prisma's own.
+
+```sh
+npm install @opentf/esrun-prisma @prisma/client@7
+npm install --save-dev prisma@7
+```
+
+The Prisma version is in the import path: `v7` is Prisma 7. Name the version
+when installing, because `prisma` without one may install another.
+
+## Set up
+
+Generate the client for `workerd`, the build of it that uses no Node modules:
+
+```prisma
+// prisma/schema.prisma
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+  runtime  = "workerd"
+}
+```
+
+Add the plugin to `esdev.json`. It loads Prisma's query compiler, a WebAssembly
+module, in the way esrun can:
+
+```json
+{ "plugins": ["@opentf/esrun-prisma/v7/plugin"] }
+```
+
+Then run `npx prisma generate`, now and after each change to the schema.
+
+## Connect
+
+### PostgreSQL
+
+```ts
+import { connect, postgres } from "runtime:db";
+import { prismaAdapter } from "@opentf/esrun-prisma/v7/postgres";
+import { PrismaClient } from "./generated/prisma/client.ts";
+
+const pool = await connect("postgres://user@host/app", { driver: postgres, pool: true });
+const prisma = new PrismaClient({ adapter: prismaAdapter(pool) });
+
+const users = await prisma.user.findMany({ include: { posts: true } });
+```
+
+`prismaAdapter(pool, { schema })` names another PostgreSQL schema than `public`.
+
+### SQLite
+
+```ts
+import { connect, sqlite } from "runtime:db";
+import { prismaAdapter } from "@opentf/esrun-prisma/v7/sqlite";
+import { PrismaClient } from "./generated/prisma/client.ts";
+
+const db = await connect("sqlite:../app.db", { driver: sqlite });
+const prisma = new PrismaClient({ adapter: prismaAdapter(db) });
+```
+
+<Callout type="info" title="Two tools, two starting folders">
+  esrun finds a relative path from the program's folder, and the Prisma CLI from
+  `prisma.config.ts`. Above, `src/main.ts` and the built `dist/main.js` both open
+  the `app.db` beside `prisma.config.ts`.
+</Callout>
+
+SQLite takes a single connection, not a pool. The adapter turns foreign key
+checks on for it.
+
+`prismaAdapter(db, { timestampFormat: "unixepoch-ms" })` writes dates as
+milliseconds, as Prisma's built-in SQLite engine did before version 7. Both
+forms are read. Use it for a database that already holds such dates.
+
+`prisma.$disconnect()` leaves the connection open. Close it yourself, with
+`await pool.close()` or `await db.close()`.
+
+## Run and deploy
+
+`esdev src/main.ts`, `esdev test` and `esdev build` all use the plugin. In
+production, run the bundle:
+
+```sh
+esdev build src/main.ts --out=dist/main.js
+esrun --allow-net dist/main.js
+```
+
+Permissions are the driver's: `--allow-net` for
+[PostgreSQL](/docs/db/postgres), `--allow-read` and `--allow-write` for
+[SQLite](/docs/db/sqlite).
+
+Most of the bundle is the query compiler. `compilerBuild = "small"` in the
+generator block picks a smaller, slightly slower one.
+
+## Transactions
+
+Both of Prisma's forms work, with its `isolationLevel`, `maxWait` and `timeout`:
+
+```ts
+await prisma.$transaction(async (tx) => {
+  const order = await tx.order.create({ data: { userId } });
+  await tx.item.create({ data: { orderId: order.id, sku } });
+});
+```
+
+Use `tx`, not `prisma`, inside the callback. On a single connection, other
+queries wait for the transaction to end, so `prisma` there waits until the
+transaction times out.
+
+PostgreSQL abandons a transaction at its first failed statement, even if you
+catch the error. `$transaction()` then throws, instead of reporting success for
+work that was rolled back.
+
+## Migrations
+
+`prisma migrate` runs on Node, against the same database:
+
+```sh
+npx prisma migrate dev      # while developing
+npx prisma migrate deploy   # before starting a release
+```
+
+The CLI takes the database's URL from `prisma.config.ts`, not from the adapter.
+
+## Errors
+
+Errors carry Prisma's codes, such as `P2002` for a unique constraint and `P2034`
+for a write conflict:
+
+```ts
+import { Prisma } from "./generated/prisma/client.ts";
+
+try {
+  await prisma.user.create({ data: { email } });
+} catch (e) {
+  if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+    return { taken: true };
+  }
+  throw e;
+}
+```
+
+## Differences from Prisma on Node
+
+- **A date in a PostgreSQL query** is sent with its time zone. A `timestamptz`
+  is right whatever the session's time zone is.
+- **`$queryRaw`** returns a PostgreSQL type Prisma does not know, such as an
+  `interval`, as text instead of failing.
+- **An `infinity` timestamp or date** cannot be read, because `Temporal` has no
+  such value.

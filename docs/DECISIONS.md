@@ -5731,3 +5731,18 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Rejected:** rewriting the SQL text, in the runtime or in each adapter, which means finding the target in text the engine is about to parse anyway. A vendored `turso_core`, a large crate to carry for one line.
 
 **Consequences:** a statement inside a trigger is still affected, since the parsed form of a trigger's `UPDATE` has no place for an alias. The dialect goes when the engine folds the name itself; `update_and_delete_find_columns_of_a_table_with_capitals_in_its_name` says whether it does.
+
+### D287 — Prisma 7: a driver adapter, and a plugin for its one WASM import · *Accepted (2026-12-22)* · *applies D284*
+
+**Context:** Prisma 7 takes a driver adapter for any database client, and generates its client per host. The `nodejs` and `bun` clients import `node:` modules. The `workerd` client imports none, and loads its query compiler with `import("./query_compiler_….wasm?module")`, which esrun does not have.
+
+**Decision (maintainer, 2026-12-22):**
+
+- **The generated `workerd` client, not one of our own.** The plugin answers that import with a module that compiles the bytes. It works in `esdev <file>`, `esdev test` and `esdev build`.
+- **A second step makes the client's lazy imports static,** so the bundle stays one file and production needs no `--allow-imports`. It edits generated code, so it is optional: when the code no longer matches, the build warns and still works.
+- **The adapter sends `COMMIT` and `ROLLBACK` itself** (`usePhantomQuery`). PostgreSQL answers the `COMMIT` of a failed transaction by rolling back, without an error; only the adapter knows a statement failed, and it throws, as Drizzle's does (D284).
+- **SQLite takes a single connection.** Relations need `PRAGMA foreign_keys`, which is set per connection, and SQLite has one writer.
+- **Dates are sent with their zone.** Prisma's own PostgreSQL adapter sends none, and the server then reads a `timestamptz` in the session's time zone.
+- **The reference is Prisma's own adapter.** `packages/prisma/test/postgres/expected.json` is what `@prisma/adapter-pg` answered on Node to the scenarios the suite runs on esrun.
+
+**Rejected:** a migrator of our own, as Drizzle has. `prisma migrate deploy` applies migrations before a release, and its bookkeeping is Prisma's to change. A dependency on `@prisma/driver-adapter-utils`, for one error class and a table of numbers.

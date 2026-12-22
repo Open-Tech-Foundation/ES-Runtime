@@ -1,0 +1,48 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../.generated/sqlite"
+  runtime  = "workerd"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model User {
+  id      Int      @id @default(autoincrement())
+  email   String   @unique
+  name    String?
+  visits  Int      @default(0)
+  created DateTime @default(now())
+  posts   Post[]
+}
+
+model Post {
+  id       Int    @id @default(autoincrement())
+  title    String
+  authorId Int
+  author   User   @relation(fields: [authorId], references: [id])
+  tags     Tag[]
+
+  @@unique([authorId, title])
+}
+
+model Tag {
+  id    Int    @id @default(autoincrement())
+  name  String @unique
+  posts Post[]
+}
+
+model Everything {
+  id     Int       @id
+  bool   Boolean?
+  int    Int?
+  big    BigInt?
+  float  Float?
+  dec    Decimal?
+  string String?
+  json   Json?
+  bytes  Bytes?
+  date   DateTime?
+  made   DateTime  @default(dbgenerated("CURRENT_TIMESTAMP"))
+}

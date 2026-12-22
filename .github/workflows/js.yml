@@ -201,6 +201,10 @@ jobs:
         env:
           ESRUN: ${{ github.workspace }}/target/debug/esrun
           PG_URL: postgres://postgres:esrun@127.0.0.1:5432/esrun_test?sslmode=disable
+      - run: tsr test:prisma
+        env:
+          ESRUN: ${{ github.workspace }}/target/debug/esrun
+          PG_URL: postgres://postgres:esrun@127.0.0.1:5432/esrun_test?sslmode=disable
 
   # The MySQL driver (packages/mysql), split the same way as the PostgreSQL job
   # above. MySQL 8.4 rather than MariaDB: its default `caching_sha2_password`
