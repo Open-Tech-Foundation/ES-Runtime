@@ -45,12 +45,15 @@ pub(crate) struct Options {
     pub params: Vec<(String, String)>,
     /// Already normalized (NFKC) by the driver.
     pub password: Option<String>,
-    /// How many prepared statements to keep; `0` prepares every query anew.
+    /// How many prepared statements to keep; `0` leaves none on the server and
+    /// sends each query as one exchange ([`Connection::direct`]).
     pub cache_limit: usize,
     /// Type OIDs whose columns are asked for in binary.
     pub binary_oids: Vec<u32>,
     /// Random bytes for the SCRAM nonce.
     pub nonce: [u8; 18],
+    /// Random bytes that make this connection's statement names its own.
+    pub statement_tag: [u8; 8],
 }
 
 /// Why an operation failed.
@@ -158,6 +161,10 @@ pub(crate) struct Connection {
     inbox: Inbox,
     statements: HashMap<String, Prepared>,
     next_statement: u64,
+    /// What every statement name starts with. Unique to this connection: a
+    /// pooler may hand it a server session other clients have prepared on, and
+    /// a shared name would run *their* statement (D293).
+    statement_prefix: String,
     tick: u64,
     cache_limit: usize,
     binary_oids: Vec<u32>,
@@ -203,6 +210,7 @@ impl Connection {
             inbox: Inbox::default(),
             statements: HashMap::new(),
             next_statement: 0,
+            statement_prefix: statement_prefix(options.statement_tag),
             tick: 0,
             cache_limit: options.cache_limit,
             binary_oids: options.binary_oids.clone(),
@@ -486,13 +494,16 @@ impl Connection {
     ) -> Result<Started, Failure> {
         self.check()?;
         match self.start(text, params, max_bytes, discard).await {
-            Err(Failure::Server(fields)) if is_stale_plan(&fields) => {
+            // Not in a transaction the error has just aborted: nothing can run
+            // there, and the server's own error says more than that would.
+            Err(Failure::Server(fields)) if is_stale_plan(&fields) && self.status != b'E' => {
                 // Retried exactly once, and only for this: the error was followed
                 // by a drain to ReadyForQuery, so the connection is clean. The
                 // whole cache goes, since whatever invalidated one plan — a
-                // migration, a DISCARD — rarely stopped at one.
+                // migration, a DISCARD, a pooler — rarely stopped at one. Sent
+                // as one exchange, which needs nothing the server may lack.
                 let mut evicted: Vec<u64> = self.statements.drain().map(|(_, p)| p.id).collect();
-                let mut started = self.start(text, params, max_bytes, discard).await?;
+                let mut started = self.direct(text, params, max_bytes, discard).await?;
                 evicted.append(&mut started.evicted);
                 started.evicted = evicted;
                 Ok(started)
@@ -545,6 +556,9 @@ impl Connection {
         max_bytes: usize,
         discard: bool,
     ) -> Result<Started, Failure> {
+        if self.cache_limit == 0 {
+            return self.direct(text, params, max_bytes, discard).await;
+        }
         let mut evicted = Vec::new();
         self.tick += 1;
         let (statement, fresh) = match self.statements.get_mut(text) {
@@ -556,21 +570,15 @@ impl Connection {
                 let prepared = self.prepare(text, &mut evicted).await?;
                 let fresh = (prepared.columns.clone(), prepared.formats.clone());
                 let id = prepared.id;
-                if self.cache_limit > 0 {
-                    self.statements.insert(text.to_string(), prepared);
-                }
+                self.statements.insert(text.to_string(), prepared);
                 (id, Some(fresh))
             }
         };
 
         let mut out = Out::with_capacity(64 + params.len());
         {
-            let (name, formats) = match self.statements.get(text) {
-                Some(p) => (p.name.as_str(), p.formats.as_slice()),
-                // Caching off: the unnamed statement, just prepared.
-                None => ("", fresh.as_ref().map(|f| f.1.as_slice()).unwrap_or(&[])),
-            };
-            wire::bind(&mut out, name, params, formats);
+            let prepared = &self.statements[text];
+            wire::bind(&mut out, &prepared.name, params, &prepared.formats);
         }
         wire::execute(&mut out);
         wire::sync(&mut out);
@@ -598,36 +606,80 @@ impl Connection {
         })
     }
 
+    /// Runs `text` in one exchange, on the unnamed statement: everything up to a
+    /// single `Sync`. A pooler that shares server sessions between clients moves
+    /// a client only at that point, so nothing of another client's can come
+    /// between the parse and the bind (D293). Every column is text, since the
+    /// formats go out before the columns are known.
+    ///
+    /// The statement's id is `0`, which no cached statement has.
+    async fn direct(
+        &mut self,
+        text: &str,
+        params: &[u8],
+        max_bytes: usize,
+        discard: bool,
+    ) -> Result<Started, Failure> {
+        let mut out = Out::with_capacity(96 + text.len() + params.len());
+        wire::parse(&mut out, "", text);
+        wire::describe_statement(&mut out, "");
+        wire::bind(&mut out, "", params, &[]);
+        wire::execute(&mut out);
+        wire::sync(&mut out);
+        self.write(out).await?;
+
+        let mut columns = None;
+        loop {
+            let message = self.message().await?;
+            match message.tag {
+                back::BIND_COMPLETE => break,
+                back::PARSE_COMPLETE | back::PARAMETER_DESCRIPTION | back::NO_DATA => {}
+                back::ROW_DESCRIPTION => {
+                    let parsed = read_row_description(self.inbox.slice(message.body));
+                    columns = Some(Arc::new(parsed.map_err(|e| self.die(e))?));
+                }
+                back::ERROR_RESPONSE => {
+                    let fields = self.server_fields(message)?;
+                    self.drain_to_ready().await?;
+                    return Err(Failure::Server(fields));
+                }
+                _ => self.observe(message)?,
+            }
+        }
+        self.streaming = true;
+        let first = self.batch(max_bytes, discard).await?;
+        Ok(Started {
+            statement: 0,
+            fresh: Some((columns, Vec::new())),
+            evicted: Vec::new(),
+            first,
+        })
+    }
+
     /// Prepares `text`, learning its shape: the result formats go in `Bind`, so
     /// they have to be known before it, which only a statement `Describe` can
     /// say. One extra round trip the first time a statement is seen.
     async fn prepare(&mut self, text: &str, evicted: &mut Vec<u64>) -> Result<Prepared, Failure> {
         let mut out = Out::default();
-        if self.cache_limit > 0 {
-            while self.statements.len() >= self.cache_limit {
-                let Some(oldest) = self
-                    .statements
-                    .iter()
-                    .min_by_key(|(_, p)| p.last_used)
-                    .map(|(k, _)| k.clone())
-                else {
-                    break;
-                };
-                let gone = self
-                    .statements
-                    .remove(&oldest)
-                    .expect("the key was just found");
-                wire::close_statement(&mut out, &gone.name);
-                evicted.push(gone.id);
-            }
+        while self.statements.len() >= self.cache_limit {
+            let Some(oldest) = self
+                .statements
+                .iter()
+                .min_by_key(|(_, p)| p.last_used)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            let gone = self
+                .statements
+                .remove(&oldest)
+                .expect("the key was just found");
+            wire::close_statement(&mut out, &gone.name);
+            evicted.push(gone.id);
         }
         self.next_statement += 1;
         let id = self.next_statement;
-        let name = if self.cache_limit > 0 {
-            format!("esrun_s{id}")
-        } else {
-            String::new()
-        };
+        let name = format!("{}{id}", self.statement_prefix);
         wire::parse(&mut out, &name, text);
         wire::describe_statement(&mut out, &name);
         wire::sync(&mut out);
@@ -967,6 +1019,11 @@ fn read_row_description(body: &[u8]) -> Result<Columns, String> {
     Ok(Columns { names, oids })
 }
 
+/// `esrun_` and 16 hex digits, before the statement's number.
+fn statement_prefix(tag: [u8; 8]) -> String {
+    format!("esrun_{:016x}_", u64::from_be_bytes(tag))
+}
+
 fn is_stale_plan(fields: &[(u8, String)]) -> bool {
     fields
         .iter()
@@ -997,6 +1054,15 @@ mod tests {
         let columns = read_row_description(&body).unwrap();
         assert_eq!(columns.names, ["a", "b"]);
         assert_eq!(columns.oids, [23, 25]);
+    }
+
+    #[test]
+    fn two_connections_never_share_a_statement_name() {
+        let a = statement_prefix([0, 0, 0, 0, 0, 0, 0, 1]);
+        assert_eq!(a, "esrun_0000000000000001_");
+        assert_ne!(a, statement_prefix([1, 0, 0, 0, 0, 0, 0, 0]));
+        // PostgreSQL cuts a name at 63 bytes, which would bring clashes back.
+        assert!(format!("{a}{}", u64::MAX).len() < 63);
     }
 
     #[test]

@@ -30,6 +30,19 @@ const held = await (
 console.log("cache of 2 holds:", held.n <= 3, `(${held.n})`);
 await small.close();
 
+// Two connections never use one name: behind a pooler, a shared name would run
+// the other connection's statement (D293).
+const other = await connect(url, { driver: postgres });
+const names = async (c) =>
+  (await (await c.query("SELECT name FROM pg_prepared_statements")).toArray()).map((r) => r.name);
+const mine = await names(db);
+const theirs = await names(other);
+console.log(
+  "names are this connection's own:",
+  mine.length > 0 && theirs.length > 0 && !mine.some((name) => theirs.includes(name)),
+);
+await other.close();
+
 // Disabled means disabled.
 const off = await connect(url, { driver: postgres, preparedStatementCacheSize: 0 });
 for (let i = 0; i < 3; i++) await (await off.query("SELECT 1 AS v")).first();

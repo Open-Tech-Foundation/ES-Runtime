@@ -288,6 +288,11 @@ dir = "packages/esdev-plugin-react"
 run = "./test/run.sh"
 dir = "packages/postgres"
 
+# Behind PgBouncer. Starts its own containers.
+[tasks."test:postgres-pooler"]
+run = "./test/pooler.sh"
+dir = "packages/postgres"
+
 [tasks."test:mysql"]
 run = "./test/run.sh"
 dir = "packages/mysql"

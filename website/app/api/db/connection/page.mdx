@@ -58,7 +58,7 @@ and the URL over the `PG*` environment variables, which are read only with the
 | `sslCert`, `sslKey` | `string \| Uint8Array` | A client certificate (PEM) and its key, for a server that requires one (PostgreSQL `clientcert`, MySQL `REQUIRE X509`). Together or not at all. |
 | `connectTimeout` | `number` | Milliseconds for the connection and its handshake. Default `10000`; `0` waits forever. The URL's `connect_timeout` is in seconds. |
 | `statementTimeout` | `number` | Milliseconds, enforced by the server on every statement. |
-| `preparedStatementCacheSize` | `number` | Prepared statements kept per connection. Default `100`; `0` prepares every query. |
+| `preparedStatementCacheSize` | `number` | Prepared statements kept per connection. Default `100`; `0` keeps none and sends each query as one exchange, for [a connection pooler](/docs/db/postgres#behind-a-connection-pooler). |
 | `temporal` | `boolean` | Decode dates and times to Temporal values (default) or to `Date` and strings. `infinity` is the number `Infinity` in both, except an `interval`, which stays a string with `false`. |
 | `applicationName` | `string` | Reported to the server as `application_name`. |
 

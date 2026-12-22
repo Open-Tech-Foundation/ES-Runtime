@@ -411,8 +411,14 @@ const PG_FAILURE_CODES = {
 function pgError(failure) {
   if (failure.kind === "server") {
     const server = pgServerMessage(failure.fields);
+    // One of ours missing means a pooler moved this connection to another
+    // server session. Outside a transaction the engine has already retried.
+    const message =
+      server.code === "26000" && server.message.includes('"esrun_')
+        ? `${server.message} — behind a connection pooler that does not track prepared statements, set preparedStatementCacheSize: 0`
+        : server.message;
     const error = asDbError(
-      Object.assign(new Error(server.message), { code: server.code }),
+      Object.assign(new Error(message), { code: server.code }),
       pgPortableCode(server.code),
     );
     return Object.assign(error, { server });

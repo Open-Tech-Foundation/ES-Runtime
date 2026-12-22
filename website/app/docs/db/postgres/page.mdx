@@ -75,6 +75,34 @@ await db.execute(sql`SELECT pg_notify(${"orders"}, ${"42"})`);
 
 A pooled connection cannot subscribe: a listener needs a connection of its own.
 
+## Behind a connection pooler
+
+PgBouncer, and the poolers hosted databases offer, share a few server
+connections among many clients. In transaction mode a client may get a
+different one for each transaction, and a prepared statement stays behind on the
+one it was made on.
+
+Set `preparedStatementCacheSize: 0` unless you know the pooler tracks prepared
+statements, as PgBouncer does from 1.21 with `max_prepared_statements` above
+zero:
+
+```js
+const pool = await connect(url, {
+  driver: postgres,
+  pool: { max: 10 },
+  preparedStatementCacheSize: 0,
+});
+```
+
+Each query is then planned again, which costs the server a little and saves
+nothing between queries. Without the setting, a query the pooler has moved is
+sent again by itself, but one inside a transaction fails with `prepared
+statement "esrun_…" does not exist`.
+
+What belongs to a session does not work through a transaction-mode pooler,
+with any driver: `LISTEN`, `SET`, temporary tables and `pg_advisory_lock`. Use a
+direct connection for those.
+
 ## CockroachDB
 
 `postgres` connects to CockroachDB too. Three things differ there:

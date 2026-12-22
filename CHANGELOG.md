@@ -99,6 +99,13 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **`postgres`: a query behind a connection pooler could run another client's
+  statement (D293).** Through a pooler in transaction mode, such as PgBouncer,
+  connections used the same statement names, so one could be answered with
+  another's result. Names are now unique to a connection.
+  `preparedStatementCacheSize: 0`, which had the same fault, now sends each
+  query as one exchange and is the setting to use behind such a pooler.
+
 - **V8 is updated from 152.2 to 158.1,** which brings in its fixes since
   August. `Math.exp` is several times faster. Two things are slower: starting
   a program takes about 2 ms longer, because V8 now waits for its own

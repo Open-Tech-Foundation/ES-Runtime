@@ -414,7 +414,11 @@ declare module "runtime:db" {
      * connection. Default unset.
      */
     statementTimeout?: number;
-    /** Prepared statements kept per connection. Default 100; `0` prepares every query. */
+    /**
+     * Prepared statements kept per connection. Default 100; `0` keeps none and
+     * sends each query as one exchange, which a transaction-mode pooler
+     * (PgBouncer) needs unless it tracks prepared statements.
+     */
     preparedStatementCacheSize?: number;
     /**
      * Decode date and time columns to Temporal values. Default `true`; `false`

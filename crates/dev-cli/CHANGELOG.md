@@ -28,6 +28,9 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Security
 
+- **`postgres` queries behind a connection pooler no longer run another client's
+  statement.** The same fix as `esrun`'s (D293).
+
 - **V8 is updated to 158.1, and other dependencies with it.** The same updates
   as `esrun`'s.
 

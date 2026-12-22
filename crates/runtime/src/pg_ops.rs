@@ -74,7 +74,10 @@ pub(crate) fn install(
                 let sides = sides.clone();
                 let ticket = arg_u64(&args, 8);
                 let mut nonce = [0u8; 18];
-                let filled = entropy.fill(&mut nonce);
+                let mut statement_tag = [0u8; 8];
+                let filled = entropy
+                    .fill(&mut nonce)
+                    .and_then(|()| entropy.fill(&mut statement_tag));
                 let options = Options {
                     host: arg_str(&args, 0),
                     port: arg_u64(&args, 1) as u16,
@@ -94,6 +97,7 @@ pub(crate) fn install(
                     cache_limit: arg_u64(&args, 6) as usize,
                     binary_oids: numbers(args.get(7)),
                     nonce,
+                    statement_tag,
                     // `sslCert`/`sslKey` (D201), after the ticket.
                     identity: crate::net_ops::identity(&args, 9),
                 };

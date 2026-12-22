@@ -197,6 +197,9 @@ jobs:
         env:
           ESRUN: ${{ github.workspace }}/target/debug/esrun
           PG_URL: postgres://postgres:esrun@127.0.0.1:5432/esrun_test?sslmode=disable
+      - run: tsr test:postgres-pooler
+        env:
+          ESRUN: ${{ github.workspace }}/target/debug/esrun
       # The ORM adapters also run on CockroachDB. Started by hand, because a
       # service cannot be given the command it needs.
       - name: Start CockroachDB

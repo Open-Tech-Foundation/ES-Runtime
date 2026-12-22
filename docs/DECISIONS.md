@@ -5818,3 +5818,19 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Rejected:** a limit on the length or nesting of the text alone, which neither a chain of views nor a tree of rows is subject to. The engine's `stacker` feature, which logs the stack and does not grow it. A larger stack alone, which moves the crash and does not remove it. SQLite's own limit of 1,000 levels for cascades: counting them needs the engine's help, and this allows more.
 
 **Consequences:** SQL stored in a file is parsed while the engine opens it, before any of this applies. The larger stack holds at least 10,000 levels where 1,000 was too many, but a file made for the purpose can still end the process, and the documentation says so. A temporary view or trigger cannot be read back from the engine, so each is remembered from the statement that made it. `deep_data_and_deep_statements_do_not_end_the_process` runs every shape above.
+
+### D293 — `runtime:db`: a PostgreSQL query is safe behind a pooler that shares server sessions · *Accepted (2026-12-22)* · *amends D147*
+
+**Context:** a pooler in transaction mode (PgBouncer and hosted equivalents) moves a client to another server session after any `ReadyForQuery` outside a transaction. Every connection named its statements `esrun_s1`, `esrun_s2`, …, so a client could bind a name another client had prepared on that session and run that client's statement, with no error: 401 of 720 answers in a test of 12 clients on 3 sessions. With `preparedStatementCacheSize: 0` it was worse, and on a pooler that tracks named statements too: the unnamed statement was parsed in one exchange and bound in the next, and 672 of 720 were another client's.
+
+**Decision:**
+
+- **A statement's name belongs to its connection:** 64 random bits from the `Entropy` provider, then a number. On the wrong session the name does not exist, which is an error rather than somebody else's query.
+- **`preparedStatementCacheSize: 0` sends parse, describe, bind and execute before one `Sync`,** which a pooler cannot split. It is one round trip where it was two. Result columns come in text, since their formats are sent before they are known; the values decoded are the same.
+- **A statement the server does not have is sent again that way, once,** and not inside a transaction the error has already aborted. The server's own error is reported there, naming the setting.
+
+**Compared:** postgres.js has `prepare: false`, node-postgres prepares only what is given a name, and Prisma takes `pgbouncer=true` in the URL.
+
+**Rejected:** a second option beside the cache size, which would say the same thing. Turning the cache off when a pooler is suspected: it cannot be told reliably, and a restarted server looks the same. Naming a statement by a hash of its text: two clients would share it, and the same text can mean different tables under another `search_path`.
+
+**Consequences:** `packages/postgres/test/pooler.sh` runs both kinds of pooler in CI.
