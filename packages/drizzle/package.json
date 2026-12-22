@@ -1,0 +1,51 @@
+{
+  "name": "@opentf/esrun-drizzle",
+  "version": "0.0.0",
+  "description": "Drizzle ORM on esrun: PostgreSQL and SQLite through runtime:db, with migrations.",
+  "type": "module",
+  "sideEffects": ["./dist/v0/version.js"],
+  "exports": {
+    "./v0/postgres": {
+      "types": "./dist/v0/postgres/index.d.ts",
+      "default": "./dist/v0/postgres/index.js"
+    },
+    "./v0/postgres/migrator": {
+      "types": "./dist/v0/postgres/migrator.d.ts",
+      "default": "./dist/v0/postgres/migrator.js"
+    },
+    "./v0/sqlite": {
+      "types": "./dist/v0/sqlite/index.d.ts",
+      "default": "./dist/v0/sqlite/index.js"
+    },
+    "./v0/sqlite/migrator": {
+      "types": "./dist/v0/sqlite/migrator.d.ts",
+      "default": "./dist/v0/sqlite/migrator.js"
+    }
+  },
+  "files": ["dist", "README.md"],
+  "engines": {
+    "esrun": ">=0.51.0"
+  },
+  "scripts": {
+    "build": "esdev build --lib src"
+  },
+  "peerDependencies": {
+    "drizzle-orm": "^0.45.0"
+  },
+  "devDependencies": {
+    "@opentf/esrun-types": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "typescript": "^7.0.2"
+  },
+  "keywords": ["esrun", "es-runtime", "opentf", "drizzle", "drizzle-orm", "orm", "postgres", "sqlite", "database"],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Open-Tech-Foundation/ES-Runtime.git",
+    "directory": "packages/drizzle"
+  },
+  "homepage": "https://esrun.opentechf.org/docs/db/drizzle",
+  "publishConfig": {
+    "access": "public"
+  }
+}

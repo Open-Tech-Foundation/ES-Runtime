@@ -5685,3 +5685,27 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Docs:** a **Drawing** section on the `runtime:images` API page, a **Drawing over images** task in the images guide, and the limits and font rules on the internals page.
 
 **Not here:** shadows and blend modes (when `draw` has them), rich text (Typeset), SVG overlays, measuring text from JS (`measureText`) until a task needs it.
+
+### D284 — Existing ORMs through adapter packages: one per ORM, one path per major version · *Accepted (2026-12-22)* · *applies D56*
+
+**Context:** D56 keeps an ORM out of the runtime and exports what one needs. Applications arrive with an ORM already chosen. npm downloads for 14–20 December 2026: `drizzle-orm` 55.5 M, `kysely` 32.9 M, `@prisma/client` 25.6 M, then `mongoose` 9.1 M, `typeorm` 7.8 M, `knex` 7.6 M, `sequelize` 4.7 M. The first three were run on esrun 0.51 over `runtime:db`. Drizzle and Kysely import no `node:` module outside their file-based migrators. Prisma 7's `workerd` client has none either; it needs a driver adapter and a build step for one WASM import, and with both a generated client passed queries, relations, error codes and transactions on PostgreSQL. The others are CommonJS built on Node's own modules.
+
+**Decision (maintainer, 2026-12-22):**
+
+- **Adapters, not an ORM of our own.** In order: Drizzle, Prisma, Kysely. The rest would need Node compatibility, which is a non-goal.
+- **One package per ORM:** `@opentf/esrun-drizzle`, `@opentf/esrun-prisma`, `@opentf/esrun-kysely`. ORMs break their APIs at different times, and one package for all would pass each break on to everybody.
+- **The ORM's major version and the database are in the path:** `@opentf/esrun-drizzle/v0/postgres`. Two majors live side by side on `main`, share what does not differ, and are released together; an application moves by changing an import. There is no path without a version, because its meaning would change under whoever used it. Removing a version is a major release of the package.
+- **The supported range is a peer dependency, and a version of the ORM the path does not fit is refused by name when it loads.** Drizzle 0.45 and 1.0 are one npm package, so installing cannot always catch it.
+- **On a single connection, a transaction takes the connection whole.** Other statements and transactions wait for it. Interleaved, they would join a transaction they were not part of and be rolled back with it. Using `db` inside its own transaction would then wait for itself, so it is found through `runtime:context` and refused with an error. A pool gives each transaction its own connection and has neither rule.
+- **A PostgreSQL transaction in which a statement failed and the error was caught does not commit quietly.** PostgreSQL answers that `COMMIT` by rolling back, without an error; the adapter throws.
+- **Values arrive as the ORM's types promise.** `runtime:db` decodes dates to `Temporal`; Drizzle's columns are typed `Date` or `string`, so the adapter hands them the text they parse.
+- **Migrations are drizzle-kit's files and drizzle-kit's table,** applied by a migrator of our own over `runtime:fs`, since Drizzle's reads through `node:fs`. PostgreSQL runs take an advisory lock, so replicas starting together apply each migration once.
+
+**Rejected:**
+- **An ORM of our own.** Schema types, relations, migrations and a dialect per database, kept up for years, to replace what users already have.
+- **A client generated from `schema.prisma`.** Prisma's query API and types rebuilt and then chased, where its driver interface is public.
+- **One `orm` package with a folder per ORM,** for the reason above.
+- **The package's major version following the ORM's** (`esrun-prisma@7`, `@8`). Two majors of one package need two release branches, and each shared fix twice.
+- **Drizzle's `pg-proxy` driver as it is.** It refuses transactions.
+
+**Consequences:** `packages/drizzle` with `v0/postgres` and `v0/sqlite`. Drizzle 1.0 (`v1`) and Prisma 8 wait for their stable releases: both were release candidates, and Prisma 8 replaces `@prisma/client` with packages of another design, so the Prisma 7 adapter will not carry over. MySQL follows.

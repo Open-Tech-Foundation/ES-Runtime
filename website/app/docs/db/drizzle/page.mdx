@@ -1,0 +1,163 @@
+---
+title: Drizzle ORM
+description: Use Drizzle ORM on esrun with PostgreSQL or SQLite through runtime:db — queries, transactions and migrations.
+---
+
+import { Callout } from "@opentf/afw-docs";
+
+# Drizzle ORM
+
+[`@opentf/esrun-drizzle`](https://www.npmjs.com/package/@opentf/esrun-drizzle)
+runs [Drizzle ORM](https://orm.drizzle.team) on
+[`runtime:db`](/api/db)'s PostgreSQL and SQLite drivers. Schemas and queries are
+Drizzle's own; only the connection differs.
+
+```sh
+npm install @opentf/esrun-drizzle drizzle-orm@0.45
+npm install --save-dev drizzle-kit
+```
+
+The Drizzle version is in the import path: `v0` is Drizzle 0.45. With another
+version installed, importing it throws an error that names both.
+
+## Connect
+
+### PostgreSQL
+
+```js
+import { connect, postgres } from "runtime:db";
+import { drizzle } from "@opentf/esrun-drizzle/v0/postgres";
+import * as schema from "./schema.js";
+
+const pool = await connect("postgres://user@host/app", { driver: postgres, pool: true });
+const db = drizzle(pool, { schema });
+
+const users = await db.select().from(schema.users);
+```
+
+### SQLite
+
+```js
+import { connect, sqlite } from "runtime:db";
+import { drizzle } from "@opentf/esrun-drizzle/v0/sqlite";
+import * as schema from "./schema.js";
+
+const db = drizzle(await connect("sqlite:./app.db", { driver: sqlite }), { schema });
+```
+
+`drizzle()` takes Drizzle's options: `schema`, `casing`, `logger` and `cache`.
+The connection is on `db.$client`; close it with `await db.$client.close()`.
+
+Permissions are the driver's: `--allow-net` for
+[PostgreSQL](/docs/db/postgres), `--allow-read` and `--allow-write` for
+[SQLite](/docs/db/sqlite).
+
+## Pool or single connection
+
+| | Use | Why |
+| --- | --- | --- |
+| PostgreSQL | `pool: true` | Requests run side by side, each transaction on its own connection. |
+| SQLite | a single connection | SQLite has one writer at a time. Transactions on one connection wait for each other; in a pool, a second writer fails with `ERR_DB_BUSY`. |
+
+On a single connection, everything else waits while a transaction is open.
+
+## Transactions
+
+```js
+await db.transaction(async (tx) => {
+  const [order] = await tx.insert(orders).values({ userId }).returning();
+  await tx.insert(items).values({ orderId: order.id, sku });
+});
+```
+
+Use `tx`, not `db`, inside the callback. On a single connection, `db` there is
+an error, because it would wait for the transaction it is in.
+
+PostgreSQL takes Drizzle's `isolationLevel`, `accessMode` and `deferrable`, and
+SQLite its `behavior`.
+
+### A statement that may fail
+
+PostgreSQL abandons the whole transaction when a statement in it fails, even if
+you catch the error. Put that statement in a nested transaction, which is a
+savepoint:
+
+```js
+await db.transaction(async (tx) => {
+  await tx.insert(events).values(event);
+  await tx
+    .transaction((inner) => inner.insert(tags).values(tag))
+    .catch(() => {}); // the event is still saved
+});
+```
+
+Without the nested transaction, `db.transaction()` throws instead of reporting
+success for work PostgreSQL rolled back.
+
+## Migrations
+
+Generate them with `drizzle-kit`, which runs on Node during development:
+
+```sh
+npx drizzle-kit generate --dialect postgresql --schema src/schema.ts --out drizzle
+```
+
+Apply them on esrun when the program starts, or from a script of its own:
+
+```js
+import { migrate } from "@opentf/esrun-drizzle/v0/postgres/migrator";
+
+const { applied } = await migrate(db, {
+  migrationsFolder: new URL("./drizzle", import.meta.url),
+});
+```
+
+For SQLite, import from `v0/sqlite/migrator`. `migrate()` needs `--allow-read`
+for the folder. Pending migrations run in one transaction, so a failure leaves
+the database as it was. On PostgreSQL, several instances may start at once: they
+take turns, and each migration runs once.
+
+| Option | Default | |
+| --- | --- | --- |
+| `migrationsFolder` | — | A path or a `file:` URL. A relative path starts from the program's directory. |
+| `migrationsTable` | `__drizzle_migrations` | Where applied migrations are recorded, in drizzle-kit's format. |
+| `migrationsSchema` | `drizzle` | PostgreSQL only: the schema of that table. |
+
+<Callout type="info" title="Deploy the folder with the bundle">
+  `esdev build` bundles code, not SQL files. Copy the migrations folder beside
+  the built program.
+</Callout>
+
+## Errors
+
+Drizzle wraps a failed query in its own error. The
+[`runtime:db` error](/api/db/queries#errors) is the `cause`:
+
+```js
+import { DbErrorCode } from "runtime:db";
+
+try {
+  await db.insert(users).values({ email });
+} catch (e) {
+  if (e.cause?.code === DbErrorCode.UniqueViolation) return { taken: true };
+  throw e;
+}
+```
+
+## Differences from Drizzle on Node
+
+- **`db.execute()` on PostgreSQL** resolves to `{ rows, rowCount }`. `rowCount`
+  is `null` for raw SQL that returns no columns.
+- **A `timestamp` in `string` mode** is always in UTC
+  (`2026-01-02 03:04:05.678+00`), whatever the session's time zone.
+- **An `interval`** is an ISO 8601 string (`P1DT2H`).
+- **An `infinity` timestamp or date** cannot be read, because `Temporal` has no
+  such value.
+- **SQLite `blob()` columns** need Node's `Buffer`, which esrun does not have.
+  Declare one with `customType`:
+
+```js
+import { customType } from "drizzle-orm/sqlite-core";
+
+export const bytes = customType({ dataType: () => "blob" }); // Uint8Array in and out
+```
