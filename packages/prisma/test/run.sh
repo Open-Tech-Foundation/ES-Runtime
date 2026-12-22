@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Runs the adapter's tests: unit and SQLite always, PostgreSQL and MySQL when
-# there is a server to run them against. The PostgreSQL run empties the server's
-# `public` schema; the MySQL one uses a database of its own, `esrun_prisma`.
+# Runs the adapter's tests: unit and SQLite always, PostgreSQL, MySQL and
+# CockroachDB when there is a server to run them against. The PostgreSQL run empties the server's
+# `public` schema; the others use a database of their own, `esrun_prisma`.
 #
 #   docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=esrun -e POSTGRES_DB=esrun_test postgres:18
 #   PG_URL='postgres://postgres:esrun@127.0.0.1:5433/esrun_test?sslmode=disable' ./test/run.sh
 #
 #   docker run -d -p 3307:3306 -e MYSQL_ROOT_PASSWORD=esrun mysql:8.4   # or mariadb:11.8
 #   MYSQL_URL='mysql://root:esrun@127.0.0.1:3307/?ssl-mode=DISABLED&allowPublicKeyRetrieval=true' ./test/run.sh
+#
+#   docker run -d -p 26257:26257 cockroachdb/cockroach:latest-v25.4 start-single-node --insecure
+#   COCKROACH_URL='postgres://root@127.0.0.1:26257/defaultdb?sslmode=disable' ./test/run.sh
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,6 +32,11 @@ if [ -n "${MYSQL_URL:-}" ]; then
   suites+=(mysql)
 else
   echo "MYSQL_URL is not set: skipping the MySQL tests"
+fi
+if [ -n "${COCKROACH_URL:-}" ]; then
+  suites+=(cockroach)
+else
+  echo "COCKROACH_URL is not set: skipping the CockroachDB tests"
 fi
 
 status=0

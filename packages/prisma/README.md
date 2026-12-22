@@ -1,8 +1,8 @@
 # @opentf/esrun-prisma
 
 [Prisma ORM](https://www.prisma.io/docs/orm) on
-[esrun](https://esrun.opentechf.org): PostgreSQL, MySQL, MariaDB and
-SQLite through `runtime:db`.
+[esrun](https://esrun.opentechf.org): PostgreSQL, CockroachDB,
+MySQL, MariaDB and SQLite through `runtime:db`.
 
 ```sh
 npm install @opentf/esrun-prisma @prisma/client@7

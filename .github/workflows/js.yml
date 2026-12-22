@@ -197,14 +197,27 @@ jobs:
         env:
           ESRUN: ${{ github.workspace }}/target/debug/esrun
           PG_URL: postgres://postgres:esrun@127.0.0.1:5432/esrun_test?sslmode=disable
+      # The ORM adapters also run on CockroachDB. Started by hand, because a
+      # service cannot be given the command it needs.
+      - name: Start CockroachDB
+        run: |
+          docker run -d --name cockroach -p 26257:26257 cockroachdb/cockroach:latest-v25.4 start-single-node --insecure
+          for _ in $(seq 30); do
+            docker exec cockroach ./cockroach sql --insecure -e 'SELECT 1' && exit 0
+            sleep 1
+          done
+          docker logs cockroach
+          exit 1
       - run: tsr test:drizzle
         env:
           ESRUN: ${{ github.workspace }}/target/debug/esrun
           PG_URL: postgres://postgres:esrun@127.0.0.1:5432/esrun_test?sslmode=disable
+          COCKROACH_URL: postgres://root@127.0.0.1:26257/defaultdb?sslmode=disable
       - run: tsr test:prisma
         env:
           ESRUN: ${{ github.workspace }}/target/debug/esrun
           PG_URL: postgres://postgres:esrun@127.0.0.1:5432/esrun_test?sslmode=disable
+          COCKROACH_URL: postgres://root@127.0.0.1:26257/defaultdb?sslmode=disable
 
   # The MySQL driver (packages/mysql), split the same way as the PostgreSQL job
   # above. MySQL 8.4 rather than MariaDB: its default `caching_sha2_password`

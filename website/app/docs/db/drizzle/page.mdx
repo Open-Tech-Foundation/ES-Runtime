@@ -35,6 +35,10 @@ const db = drizzle(pool, { schema });
 const users = await db.select().from(schema.users);
 ```
 
+The same import serves CockroachDB, with Drizzle's PostgreSQL schemas. Its
+`SERIAL` makes values too large for a number, so give keys the type `uuid`, or
+`bigint` with `mode: "bigint"`.
+
 ### MySQL and MariaDB
 
 ```js
@@ -136,6 +140,10 @@ For the others, import from `v0/mysql/migrator` or `v0/sqlite/migrator`.
 `migrate()` needs `--allow-read` for the folder. On PostgreSQL and MySQL,
 several instances may start at once: they take turns, and each migration runs
 once.
+
+On CockroachDB, `migrate()` is refused, because there it could not make sure
+that each migration runs once. Run `npx drizzle-kit migrate` before starting a
+release.
 
 On PostgreSQL and SQLite, pending migrations run in one transaction, so a
 failure leaves the database as it was.

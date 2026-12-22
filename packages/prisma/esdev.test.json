@@ -4,6 +4,10 @@
     "targets": {
       "postgres": { "entry": "test/postgres/postgres.ts", "out": "test/.generated/postgres.js" },
       "mysql": { "entry": "test/mysql/mysql.ts", "out": "test/.generated/mysql.js" },
+      "cockroach": {
+        "entry": "test/cockroach/cockroach.ts",
+        "out": "test/.generated/cockroach.js"
+      },
       "sqlite": { "entry": "test/sqlite/sqlite.ts", "out": "test/.generated/sqlite.js" }
     }
   }

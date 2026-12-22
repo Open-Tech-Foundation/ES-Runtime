@@ -18,6 +18,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { drizzle } from "../dist/v0/postgres/index.js";
+import { migrate } from "../dist/v0/postgres/migrator.js";
 import { is, ok, report, throws } from "./assert.mjs";
 
 const users = pgTable("dz_users", {
@@ -58,7 +59,13 @@ const DDL = `DROP TABLE IF EXISTS dz_posts, dz_users;
 
 async function suite(label, options) {
   const client = await connect(env.PG_URL, { driver: postgres, ...options });
-  await client.withConnection((c) => c.executeScript(DDL));
+  const cockroach = await client.withConnection(async (c) => {
+    const { crdb_version } = c.parameters;
+    // Its serial is a large random-looking number unless it is asked for this.
+    if (crdb_version) await c.execute("SET serial_normalization = 'sql_sequence'");
+    for (const statement of DDL.split(";")) await c.executeScript(statement);
+    return crdb_version !== undefined;
+  });
   const db = drizzle(client, { schema });
   const at = (what) => `${label}: ${what}`;
   const names = async () => (await db.select({ n: users.name }).from(users)).map((r) => r.n).sort();
@@ -209,6 +216,13 @@ async function suite(label, options) {
       () => db.transaction(() => db.select().from(users)),
       /inside its own transaction/,
       at("reentry"),
+    );
+  }
+  if (cockroach) {
+    await throws(
+      () => migrate(db, { migrationsFolder: new URL("./cockroach-migrations", import.meta.url) }),
+      /drizzle-kit migrate/,
+      at("migrate() refuses CockroachDB"),
     );
   }
   await client.withConnection((c) => c.executeScript("DROP TABLE dz_posts, dz_users"));

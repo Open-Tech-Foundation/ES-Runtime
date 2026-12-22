@@ -4,6 +4,7 @@ import {
   columnType as mysqlType,
   toParam as toMysql,
 } from "../../dist/v7/mysql/values.js";
+import { describeError as describePg } from "../../dist/v7/postgres/errors.js";
 import { columnType, fromDriver, parseArray, toParam } from "../../dist/v7/postgres/values.js";
 import {
   columnTypes,
@@ -56,6 +57,14 @@ is(
   "a list of bytes",
 );
 is(toParam([1, 2], scalar("json")), [1, 2], "an array that is not a list");
+
+const duplicate = (constraint) =>
+  describePg({
+    message: "duplicate",
+    server: { code: "23505", constraint, detail: "Key (a, b)=(1, 2) already exists." },
+  }).table ?? null;
+is(duplicate("My_Table_a_b_key"), "My_Table", "the table, from the constraint's default name");
+is(duplicate("by_hand"), null, "and not from another name");
 
 // -- SQLite --------------------------------------------------------------------
 

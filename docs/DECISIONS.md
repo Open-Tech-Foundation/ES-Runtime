@@ -5761,3 +5761,16 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - **The reference is `@prisma/adapter-mariadb`** on Node, recorded per server in `packages/prisma/test/mysql/expected.*.json`.
 
 **Rejected:** choosing Drizzle's `mode` ourselves, as `"planetscale"` for everyone. It works on both, but Drizzle's documentation asks for the option, and lateral joins are what it recommends for MySQL.
+
+### D289 — CockroachDB through the PostgreSQL adapters · *Accepted (2026-12-22)* · *applies D284, D287*
+
+**Context:** CockroachDB speaks PostgreSQL's protocol, and the `postgres` driver of `runtime:db` serves it as it is. Prisma 7 has a query compiler for it and uses its PostgreSQL adapter. Drizzle 0.45 has no dialect of its own for it, and its PostgreSQL one works; Drizzle 1.0 adds one. It has no advisory locks. By default it commits before each schema change, and inside one transaction it refuses ordinary migrations: tested on 25.4, changing a column's type, filling a column just added, and using an enum value just added all fail.
+
+**Decision:**
+
+- **No path of its own.** `/postgres` in both packages, tested against CockroachDB 25.4. For Prisma the reference is `@prisma/adapter-pg` on Node, in `packages/prisma/test/cockroach/expected.json`.
+- **Drizzle's `migrate()` refuses CockroachDB,** which the handshake's `crdb_version` identifies, and names `drizzle-kit migrate`. It keeps the same table.
+
+**Rejected:**
+- **`migrate()` there without a lock.** Instances that start together would run a migration's data changes twice, which is what `migrate()` promises against.
+- **A lock kept in a table.** It needs an expiry, since a crashed process never frees it, and a schema change on a large table outlasts any expiry worth waiting for.

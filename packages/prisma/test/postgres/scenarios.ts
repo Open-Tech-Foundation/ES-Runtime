@@ -28,6 +28,7 @@ export async function scenarios(
   db: Client,
   Prisma: any,
   report: (name: string, value: unknown) => void,
+  missing: readonly string[] = [],
 ): Promise<void> {
   const ann = await db.user.create({
     data: {
@@ -149,6 +150,7 @@ export async function scenarios(
     times: [at],
     roles: ["ADMIN", "USER"],
   };
+  for (const column of missing) delete (everything as Record<string, unknown>)[column];
   await db.everything.create({ data: { id: 1, ...everything } });
   const stored = await db.everything.findUnique({ where: { id: 1 } });
   for (const [column, value] of Object.entries(stored)) report(`value ${column}`, value);
@@ -188,7 +190,7 @@ export async function scenarios(
   report(
     "queryRaw",
     await db.$queryRaw`SELECT count(*) AS n, ${"a"}::text AS s, ${at}::timestamptz AS t, ${5} + 1 AS i,
-      1.50::numeric AS d, '{"a":1}'::jsonb AS j, ARRAY[1,2] AS l, true AS b, NULL AS z, ''::bytea AS e FROM "User"`,
+      1.50::numeric AS d, '{"a":1}'::jsonb AS j, ARRAY[1,2] AS l, true AS b, NULL::text AS z, ''::bytea AS e FROM "User"`,
   );
   report("executeRaw", await db.$executeRaw`UPDATE "User" SET visits = 1 WHERE id < ${3}`);
 

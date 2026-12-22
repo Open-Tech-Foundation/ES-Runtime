@@ -59,6 +59,9 @@ const users = await prisma.user.findMany({ include: { posts: true } });
 
 `prismaAdapter(pool, { schema })` names another PostgreSQL schema than `public`.
 
+For CockroachDB, set `provider = "cockroachdb"` in the `datasource` block of
+`schema.prisma` and connect the same way.
+
 ### MySQL and MariaDB
 
 ```ts

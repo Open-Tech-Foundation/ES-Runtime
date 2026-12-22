@@ -344,8 +344,8 @@ run = "./test/run.sh"
 dir = "packages/s3"
 
 # The Drizzle adapter's suite: unit tests and SQLite always, PostgreSQL when
-# `PG_URL` names a server, and MySQL or MariaDB when `MYSQL_URL` does. CI runs it
-# in the jobs of those drivers.
+# `PG_URL` names a server, MySQL or MariaDB when `MYSQL_URL` does, and
+# CockroachDB when `COCKROACH_URL` does. CI runs it in the drivers' jobs.
 [tasks."test:drizzle"]
 run = "./test/run.sh"
 dir = "packages/drizzle"

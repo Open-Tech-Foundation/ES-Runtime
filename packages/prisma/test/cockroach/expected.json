@@ -1,0 +1,404 @@
+{
+  "nested create": {
+    "id": 1,
+    "email": "ann@x",
+    "name": "Ann",
+    "role": "ADMIN",
+    "visits": 0,
+    "created": "2026-03-04T05:06:07.089Z",
+    "posts": [
+      {
+        "id": 1,
+        "title": "one",
+        "authorId": 1,
+        "tags": [
+          {
+            "id": 1,
+            "name": "js"
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "title": "two",
+        "authorId": 1,
+        "tags": []
+      }
+    ]
+  },
+  "createMany": {
+    "count": 2
+  },
+  "createMany skipDuplicates": {
+    "count": 0
+  },
+  "createManyAndReturn": [
+    {
+      "id": 2,
+      "name": "a"
+    },
+    {
+      "id": 3,
+      "name": "b"
+    }
+  ],
+  "find": [
+    {
+      "email": "bob@x",
+      "role": "USER",
+      "visits": 0
+    }
+  ],
+  "find in": [
+    {
+      "email": "ann@x",
+      "role": "ADMIN",
+      "visits": 0
+    },
+    {
+      "email": "cat@x",
+      "role": "USER",
+      "visits": 5
+    }
+  ],
+  "enum filter": [
+    {
+      "email": "ann@x",
+      "role": "ADMIN",
+      "visits": 0
+    }
+  ],
+  "page": [
+    {
+      "email": "bob@x",
+      "role": "USER",
+      "visits": 0
+    }
+  ],
+  "cursor": [
+    {
+      "email": "bob@x",
+      "role": "USER",
+      "visits": 0
+    },
+    {
+      "email": "cat@x",
+      "role": "USER",
+      "visits": 5
+    }
+  ],
+  "relations": [
+    {
+      "id": 2,
+      "title": "two",
+      "authorId": 1,
+      "tags": [],
+      "author": {
+        "email": "ann@x",
+        "_count": {
+          "posts": 2
+        }
+      }
+    },
+    {
+      "id": 1,
+      "title": "one",
+      "authorId": 1,
+      "tags": [
+        {
+          "id": 1,
+          "name": "js"
+        }
+      ],
+      "author": {
+        "email": "ann@x",
+        "_count": {
+          "posts": 2
+        }
+      }
+    }
+  ],
+  "increment": {
+    "email": "bob@x",
+    "role": "USER",
+    "visits": 3
+  },
+  "updateMany": {
+    "count": 2
+  },
+  "upsert": {
+    "email": "bob@x",
+    "role": "USER",
+    "visits": 9
+  },
+  "aggregate": {
+    "_sum": {
+      "visits": 0
+    },
+    "_avg": {
+      "visits": 0
+    },
+    "_max": {
+      "created": "2026-03-04T05:06:07.089Z"
+    },
+    "_count": 1
+  },
+  "groupBy": [
+    {
+      "_count": 2,
+      "role": "USER"
+    },
+    {
+      "_count": 1,
+      "role": "ADMIN"
+    }
+  ],
+  "value id": 1,
+  "value bool": true,
+  "value small": -7,
+  "value big": "9007199254740993n",
+  "value oid": 4000000,
+  "value float": 1.5,
+  "value double": 0.1,
+  "value dec": "12345678901234567890.123456789",
+  "value char": "ab  ",
+  "value uuid": "6b1f9c1e-6a0b-4c39-9d5f-0a7f5d8e3a11",
+  "value inet": "10.0.0.1",
+  "value bit": "1011",
+  "value json": {
+    "a": [1, "x", null],
+    "b": {
+      "c": true
+    }
+  },
+  "value jsonb": "just a string",
+  "value bytes": "bytes:0,1,255",
+  "value ts": "2026-03-04T05:06:07.089Z",
+  "value tstz": "2026-03-04T05:06:07.089Z",
+  "value date": "2026-03-04T00:00:00.000Z",
+  "value time": "1970-01-01T05:06:07.089Z",
+  "value role": "ADMIN",
+  "value bools": [true, false],
+  "value ints": [1, -2],
+  "value bigs": ["1n", "9007199254740993n"],
+  "value doubles": [0.5, -1],
+  "value decs": ["1.1", "99999999999999999999.5"],
+  "value strings": ["a \"quoted\" \\ one", "comma, {brace}", "", "NULL", "ü\n"],
+  "value chars": ["a", "bcd"],
+  "value uuids": ["6b1f9c1e-6a0b-4c39-9d5f-0a7f5d8e3a11"],
+  "value inets": ["10.0.0.1", "::1"],
+  "value bytesList": ["bytes:1,2", "bytes:"],
+  "value tss": ["2026-03-04T05:06:07.089Z"],
+  "value tstzs": ["2026-03-04T05:06:07.089Z"],
+  "value dates": ["2026-03-04T00:00:00.000Z"],
+  "value times": ["1970-01-01T05:06:07.089Z"],
+  "value roles": ["ADMIN", "USER"],
+  "nulls and empty lists": {
+    "id": 2,
+    "bool": null,
+    "small": null,
+    "big": null,
+    "oid": null,
+    "float": null,
+    "double": null,
+    "dec": null,
+    "char": null,
+    "uuid": null,
+    "inet": null,
+    "bit": null,
+    "json": null,
+    "jsonb": null,
+    "bytes": null,
+    "ts": null,
+    "tstz": null,
+    "date": null,
+    "time": null,
+    "role": null,
+    "bools": [],
+    "ints": [],
+    "bigs": [],
+    "doubles": [],
+    "decs": [],
+    "strings": [],
+    "chars": [],
+    "uuids": [],
+    "inets": [],
+    "bytesList": [],
+    "tss": [],
+    "tstzs": [],
+    "dates": [],
+    "times": [],
+    "roles": []
+  },
+  "filter by big": 1,
+  "filter by dec": 1,
+  "filter by uuid": 1,
+  "filter by ts": 1,
+  "filter by tstz": 1,
+  "filter by date": 1,
+  "filter by bytes": 1,
+  "filter by time": 1,
+  "list has": 1,
+  "list push": [1, -2, 9],
+  "json path": 1,
+  "json null": [
+    {
+      "jsonb": null
+    },
+    1,
+    0
+  ],
+  "queryRaw": [
+    {
+      "n": "3n",
+      "s": "a",
+      "t": "2026-03-04T05:06:07.089Z",
+      "i": "6n",
+      "d": "1.5",
+      "j": {
+        "a": 1
+      },
+      "l": ["1n", "2n"],
+      "b": true,
+      "z": null,
+      "e": "bytes:"
+    }
+  ],
+  "executeRaw": 2,
+  "unique": {
+    "code": "P2002",
+    "cause": {
+      "originalCode": "23505",
+      "originalMessage": "duplicate key value violates unique constraint \"User_email_key\"",
+      "kind": "UniqueConstraintViolation",
+      "constraint": {
+        "index": "User_email_key"
+      },
+      "table": "User"
+    },
+    "message": "Unique constraint failed on the constraint: `User_email_key`"
+  },
+  "compound unique": {
+    "code": "P2002",
+    "cause": {
+      "originalCode": "23505",
+      "originalMessage": "duplicate key value violates unique constraint \"Post_authorId_title_key\"",
+      "kind": "UniqueConstraintViolation",
+      "constraint": {
+        "index": "Post_authorId_title_key"
+      },
+      "table": "Post"
+    },
+    "message": "Unique constraint failed on the constraint: `Post_authorId_title_key`"
+  },
+  "foreign key": {
+    "code": "P2003",
+    "cause": {
+      "originalCode": "23503",
+      "originalMessage": "insert on table \"Post\" violates foreign key constraint \"Post_authorId_fkey\"",
+      "kind": "ForeignKeyConstraintViolation",
+      "constraint": {
+        "index": "Post_authorId_fkey"
+      }
+    },
+    "message": "Foreign key constraint violated on the constraint: `Post_authorId_fkey`"
+  },
+  "restrict": {
+    "code": "P2003",
+    "cause": {
+      "originalCode": "23503",
+      "originalMessage": "delete on table \"User\" violates foreign key constraint \"Post_authorId_fkey\" on table \"Post\"",
+      "kind": "ForeignKeyConstraintViolation",
+      "constraint": {
+        "index": "Post_authorId_fkey"
+      }
+    },
+    "message": "Foreign key constraint violated on the constraint: `Post_authorId_fkey`"
+  },
+  "not found": {
+    "code": "P2025",
+    "cause": null,
+    "message": "An operation failed because it depends on one or more records that were required but not found. No record was found for an update."
+  },
+  "too long": {
+    "code": "P2000",
+    "cause": {
+      "originalCode": "22001",
+      "originalMessage": "value too long for type STRING(8)",
+      "kind": "LengthMismatch"
+    },
+    "message": "The provided value for the column is too long for the column's type. Column: (not available)"
+  },
+  "out of range": {
+    "code": "P2010",
+    "cause": {
+      "originalCode": "22003",
+      "originalMessage": "integer out of range for type int4",
+      "kind": "ValueOutOfRange",
+      "cause": "integer out of range for type int4"
+    },
+    "message": "Raw query failed. Code: `22003`. Message: `integer out of range for type int4`"
+  },
+  "bad input": {
+    "code": "P2010",
+    "cause": {
+      "originalCode": "22P02",
+      "originalMessage": "error in argument for $1: could not parse \"x\" as type uuid: uuid: incorrect UUID length: x",
+      "kind": "InvalidInputValue",
+      "message": "error in argument for $1: could not parse \"x\" as type uuid: uuid: incorrect UUID length: x"
+    },
+    "message": "Raw query failed. Code: `22P02`. Message: `error in argument for $1: could not parse \"x\" as type uuid: uuid: incorrect UUID length: x`"
+  },
+  "null": {
+    "code": "P2010",
+    "cause": {
+      "originalCode": "23502",
+      "originalMessage": "null value in column \"name\" violates not-null constraint",
+      "kind": "NullConstraintViolation"
+    },
+    "message": "Raw query failed. Code: `23502`. Message: `null value in column \"name\" violates not-null constraint`"
+  },
+  "no table": {
+    "code": "P2010",
+    "cause": {
+      "originalCode": "42P01",
+      "originalMessage": "relation \"nope\" does not exist",
+      "kind": "TableDoesNotExist",
+      "table": "nope"
+    },
+    "message": "Raw query failed. Code: `42P01`. Message: `relation \"nope\" does not exist`"
+  },
+  "no column": {
+    "code": "P2010",
+    "cause": {
+      "originalCode": "42703",
+      "originalMessage": "column \"nope\" does not exist",
+      "kind": "ColumnNotFound",
+      "column": "nope"
+    },
+    "message": "Raw query failed. Code: `42703`. Message: `column \"nope\" does not exist`"
+  },
+  "syntax": {
+    "code": "P2010",
+    "cause": {
+      "originalCode": "42601",
+      "originalMessage": "at or near \"selec\": syntax error",
+      "kind": "postgres",
+      "code": "42601",
+      "severity": "ERROR",
+      "message": "at or near \"selec\": syntax error",
+      "detail": "source SQL:\nSELEC 1\n^"
+    },
+    "message": "Raw query failed. Code: `42601`. Message: `at or near \"selec\": syntax error`"
+  },
+  "interactive commit": [6, 6],
+  "interactive rollback": [
+    {
+      "cause": null,
+      "message": "no"
+    },
+    6
+  ],
+  "batch rollback": ["P2002", 6],
+  "batch commit": [4]
+}

@@ -31,6 +31,13 @@ export async function migrate<TSchema extends Record<string, unknown>>(
   const table = `${schema}.${quote(config.migrationsTable ?? "__drizzle_migrations")}`;
 
   const run = async (tx: Connection): Promise<MigrateResult> => {
+    // No advisory locks, and a transaction that ends at each schema change.
+    if ((tx as unknown as PgConnection).parameters["crdb_version"] !== undefined) {
+      throw new Error(
+        "migrate() cannot make sure each migration runs once on CockroachDB: " +
+          "apply them with `drizzle-kit migrate` before starting the program",
+      );
+    }
     await tx.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
       `esrun-drizzle:${table}`,
     ]);

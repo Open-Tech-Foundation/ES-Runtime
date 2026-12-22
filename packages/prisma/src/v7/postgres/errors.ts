@@ -1,6 +1,12 @@
 import type { PgServerMessage } from "runtime:db";
 import type { ErrorPayload } from "../driver.js";
 
+/** The table in a constraint's default name, for CockroachDB, which leaves it out. */
+function tableOf(constraint: string | undefined, fields: string[] | undefined) {
+  const suffix = `_${fields?.join("_")}_key`;
+  return constraint?.endsWith(suffix) ? constraint.slice(0, -suffix.length) : undefined;
+}
+
 /** PostgreSQL's error in Prisma's terms, by its SQLSTATE. */
 export function describeError(error: unknown): ErrorPayload | undefined {
   const { server, code, message } = error as {
@@ -25,7 +31,7 @@ export function describeError(error: unknown): ErrorPayload | undefined {
       return {
         kind: "UniqueConstraintViolation",
         constraint: constraint ? { index: constraint } : fields && { fields },
-        table,
+        table: table ?? tableOf(constraint, fields),
       };
     }
     case "23502":

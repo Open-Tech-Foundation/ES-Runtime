@@ -12,8 +12,8 @@ Drizzle version it adapts is in the import path. See the root
 
 ### Added
 
-- The `@opentf/esrun-drizzle` package (DECISIONS D284, D288): Drizzle ORM 0.45 over
-  `runtime:db`, for PostgreSQL (`/v0/postgres`), MySQL and MariaDB (`/v0/mysql`), and
+- The `@opentf/esrun-drizzle` package (DECISIONS D284, D288, D289): Drizzle ORM 0.45 over
+  `runtime:db`, for PostgreSQL and CockroachDB (`/v0/postgres`), MySQL and MariaDB (`/v0/mysql`), and
   SQLite (`/v0/sqlite`).
   Queries, relational queries, prepared queries, and transactions with
   isolation levels and nesting.

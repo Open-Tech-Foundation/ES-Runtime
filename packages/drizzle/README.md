@@ -1,7 +1,7 @@
 # @opentf/esrun-drizzle
 
 [Drizzle ORM](https://orm.drizzle.team) on [esrun](https://esrun.opentechf.org):
-PostgreSQL, MySQL, MariaDB and SQLite through `runtime:db`, with migrations.
+PostgreSQL, CockroachDB, MySQL, MariaDB and SQLite through `runtime:db`, with migrations.
 
 ```sh
 npm install @opentf/esrun-drizzle drizzle-orm@0.45

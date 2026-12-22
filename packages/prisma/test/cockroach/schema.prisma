@@ -1,0 +1,78 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../.generated/cockroach"
+  runtime  = "workerd"
+}
+
+datasource db {
+  provider = "cockroachdb"
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+model User {
+  id      Int      @id @default(sequence())
+  email   String   @unique
+  name    String?
+  role    Role     @default(USER)
+  visits  Int      @default(0)
+  created DateTime @default(now())
+  posts   Post[]
+}
+
+model Post {
+  id       Int    @id @default(sequence())
+  title    String
+  authorId Int
+  author   User   @relation(fields: [authorId], references: [id])
+  tags     Tag[]
+
+  @@unique([authorId, title])
+}
+
+model Tag {
+  id    Int    @id @default(sequence())
+  name  String @unique @db.String(8)
+  posts Post[]
+}
+
+model Everything {
+  id        Int       @id
+  bool      Boolean?
+  small     Int?      @db.Int2
+  big       BigInt?
+  oid       Int?      @db.Oid
+  float     Float?    @db.Float4
+  double    Float?
+  dec       Decimal?
+  char      String?   @db.Char(4)
+  uuid      String?   @db.Uuid
+  inet      String?   @db.Inet
+  bit       String?   @db.VarBit
+  json      Json?     
+  jsonb     Json?
+  bytes     Bytes?
+  ts        DateTime?
+  tstz      DateTime? @db.Timestamptz(6)
+  date      DateTime? @db.Date
+  time      DateTime? @db.Time(3)
+  role      Role?
+  bools     Boolean[]
+  ints      Int[]
+  bigs      BigInt[]
+  doubles   Float[]
+  decs      Decimal[]
+  strings   String[]
+  chars     String[]  @db.Char(4)
+  uuids     String[]  @db.Uuid
+  inets     String[]  @db.Inet
+  bytesList Bytes[]
+  tss       DateTime[]
+  tstzs     DateTime[] @db.Timestamptz(6)
+  dates     DateTime[] @db.Date
+  times     DateTime[] @db.Time(3)
+  roles     Role[]
+}

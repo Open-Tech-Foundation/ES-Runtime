@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs the adapter's tests: unit and SQLite always, PostgreSQL and MySQL when
-# there is a server to run them against. The MySQL tests use databases of their
+# Runs the adapter's tests: unit and SQLite always, PostgreSQL, MySQL and
+# CockroachDB when there is a server to run them against. The MySQL tests use databases of their
 # own, `esrun_drizzle` and `esrun_mig`.
 #
 #   docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=esrun -e POSTGRES_DB=esrun_test postgres:18
@@ -8,6 +8,9 @@
 #
 #   docker run -d -p 3307:3306 -e MYSQL_ROOT_PASSWORD=esrun mysql:8.4   # or mariadb:11.8
 #   MYSQL_URL='mysql://root:esrun@127.0.0.1:3307/?ssl-mode=DISABLED&allowPublicKeyRetrieval=true' ./test/run.sh
+#
+#   docker run -d -p 26257:26257 cockroachdb/cockroach:latest-v25.4 start-single-node --insecure
+#   COCKROACH_URL='postgres://root@127.0.0.1:26257/defaultdb?sslmode=disable' ./test/run.sh
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,4 +40,12 @@ for test in "${tests[@]}"; do
   printf '\n== %s ==\n' "$test"
   "$esrun" --allow-imports --allow-net --allow-env --allow-read --allow-write "$here/$test.mjs" || status=1
 done
+
+# The PostgreSQL tests again, over the same adapter.
+if [ -n "${COCKROACH_URL:-}" ]; then
+  printf '\n== cockroach ==\n'
+  PG_URL="$COCKROACH_URL" "$esrun" --allow-imports --allow-net --allow-env --allow-read "$here/postgres.mjs" || status=1
+else
+  echo "COCKROACH_URL is not set: skipping the CockroachDB tests"
+fi
 exit $status

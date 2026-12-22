@@ -75,6 +75,16 @@ await db.execute(sql`SELECT pg_notify(${"orders"}, ${"42"})`);
 
 A pooled connection cannot subscribe: a listener needs a connection of its own.
 
+## CockroachDB
+
+`postgres` connects to CockroachDB too. Three things differ there:
+
+- **Integers are 64-bit.** `INT` and `SERIAL` columns hold values beyond what a
+  number can, and those arrive as a `bigint`.
+- **Transactions are serializable,** so one that meets a conflict fails with
+  `ERR_DB_SERIALIZATION_FAILURE` and has to be run again.
+- **There is no `LISTEN` or `NOTIFY`,** and there are no advisory locks.
+
 ## Scripts
 
 `executeScript(sql)` runs several statements without parameters, which is the
