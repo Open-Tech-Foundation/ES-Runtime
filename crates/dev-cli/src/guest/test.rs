@@ -1838,7 +1838,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.test.js");
         std::fs::write(&file, "one\ntwo\nthree\nfour\n").unwrap();
-        let url = format!("file://{}", file.display());
+        let url = es_runtime_default_providers::path::file_url(&file).unwrap();
         let stack =
             format!("Error: boom\n    at assertEquals (runtime:test:1:1)\n    at {url}:3:4\n");
         let frame = code_frame(&stack).expect("a frame for a file that exists");
@@ -1852,7 +1852,7 @@ mod tests {
         // A line past the end of the file, a missing file, and a stack with no
         // file frame all give no frame rather than a guessed one.
         assert_eq!(code_frame(&format!("Error\n    at {url}:99:1\n")), None);
-        let gone = format!("file://{}", dir.join("gone.js").display());
+        let gone = es_runtime_default_providers::path::file_url(dir.join("gone.js")).unwrap();
         assert_eq!(code_frame(&format!("Error\n    at {gone}:1:1\n")), None);
         assert_eq!(code_frame("Error\n    at runtime:test:1:1\n"), None);
         let _ = std::fs::remove_dir_all(&dir);
