@@ -1,0 +1,62 @@
+{
+  "name": "@opentf/esrun-kysely",
+  "version": "0.0.0",
+  "description": "Kysely on esrun: PostgreSQL, CockroachDB, MySQL, MariaDB and SQLite through runtime:db.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./v0/postgres": {
+      "types": "./dist/v0/postgres.d.ts",
+      "default": "./dist/v0/postgres.js"
+    },
+    "./v0/mysql": {
+      "types": "./dist/v0/mysql.d.ts",
+      "default": "./dist/v0/mysql.js"
+    },
+    "./v0/sqlite": {
+      "types": "./dist/v0/sqlite.d.ts",
+      "default": "./dist/v0/sqlite.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "esrun": ">0.51.0"
+  },
+  "scripts": {
+    "build": "esdev build --lib src"
+  },
+  "peerDependencies": {
+    "kysely": "^0.29.0"
+  },
+  "devDependencies": {
+    "@opentf/esrun-types": "workspace:*",
+    "kysely": "0.29.10",
+    "typescript": "^7.0.2"
+  },
+  "keywords": [
+    "esrun",
+    "es-runtime",
+    "opentf",
+    "kysely",
+    "query-builder",
+    "sql",
+    "postgres",
+    "mysql",
+    "mariadb",
+    "sqlite",
+    "database"
+  ],
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Open-Tech-Foundation/ES-Runtime.git",
+    "directory": "packages/kysely"
+  },
+  "homepage": "https://esrun.opentechf.org/docs/db/kysely",
+  "publishConfig": {
+    "access": "public"
+  }
+}

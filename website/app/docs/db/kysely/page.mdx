@@ -1,0 +1,165 @@
+---
+title: Kysely
+description: Use the Kysely query builder on esrun with PostgreSQL, CockroachDB, MySQL, MariaDB or SQLite through runtime:db.
+---
+
+import { Callout } from "@opentf/afw-docs";
+
+# Kysely
+
+[`@opentf/esrun-kysely`](https://www.npmjs.com/package/@opentf/esrun-kysely)
+runs [Kysely](https://kysely.dev) on [`runtime:db`](/api/db)'s drivers. Queries
+are Kysely's own; only the dialect differs.
+
+```sh
+npm install @opentf/esrun-kysely kysely@0.29
+```
+
+The Kysely version is in the import path: `v0` is Kysely 0.29.
+
+## Connect
+
+### PostgreSQL
+
+```ts
+import { connect, postgres } from "runtime:db";
+import { Kysely, type Generated } from "kysely";
+import { dialect } from "@opentf/esrun-kysely/v0/postgres";
+
+interface Database {
+  users: { id: Generated<number>; name: string };
+}
+
+const pool = await connect("postgres://user@host/app", { driver: postgres, pool: true });
+const db = new Kysely<Database>({ dialect: dialect(pool) });
+
+const users = await db.selectFrom("users").selectAll().execute();
+```
+
+The same import serves CockroachDB.
+
+### MySQL and MariaDB
+
+```ts
+import { connect, mysql } from "runtime:db";
+import { dialect } from "@opentf/esrun-kysely/v0/mysql";
+
+const pool = await connect("mysql://user@host/app", { driver: mysql, pool: true });
+const db = new Kysely<Database>({ dialect: dialect(pool) });
+```
+
+### SQLite
+
+```ts
+import { connect, sqlite } from "runtime:db";
+import { dialect } from "@opentf/esrun-kysely/v0/sqlite";
+
+const connection = await connect("sqlite:./app.db", { driver: sqlite });
+const db = new Kysely<Database>({ dialect: dialect(connection) });
+```
+
+SQLite takes a single connection, not a pool. It checks foreign keys only after
+`PRAGMA foreign_keys = ON`, so run that on the connection first if you rely on
+them.
+
+`await db.destroy()` closes the connection or pool.
+
+Permissions are the driver's: `--allow-net` for
+[PostgreSQL](/docs/db/postgres) and [MySQL](/docs/db/mysql), `--allow-read` and
+`--allow-write` for [SQLite](/docs/db/sqlite).
+
+## Types of values
+
+Kysely returns what the driver gives, so write your table types to match it:
+
+- Dates are `Temporal` values, such as `Temporal.Instant` for a `timestamptz`.
+  Connect with `temporal: false` to get `Date`.
+- A 64-bit integer is a `number`, or a `bigint` when a number cannot hold it.
+- A `numeric` or `decimal` is a string.
+- JSON columns are parsed, except on MariaDB, which stores JSON as text. Use
+  Kysely's `ParseJSONResultsPlugin` there.
+
+## Transactions
+
+```ts
+await db.transaction().execute(async (trx) => {
+  const order = await trx
+    .insertInto("orders")
+    .values({ userId })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await trx.insertInto("items").values({ orderId: order.id, sku }).execute();
+});
+```
+
+`setIsolationLevel()`, `setAccessMode()`, `startTransaction()` and savepoints
+work too.
+
+<Callout type="warning" title="Use trx, not db, inside a transaction">
+  On a single connection, a query on `db` waits for the transaction to end. If
+  the transaction waits for that query, neither finishes.
+</Callout>
+
+PostgreSQL abandons a transaction at its first failed statement, even if you
+catch the error, and MySQL does so after a deadlock. The transaction then fails
+with Kysely's `AbortedTransactionError`, instead of reporting success for work
+that was rolled back. On PostgreSQL, run a statement that may fail after a
+savepoint.
+
+## Cancelling
+
+A query with a `signal` stops waiting when it is aborted. To stop it on the
+server as well, on PostgreSQL and MySQL, choose a strategy:
+
+```ts
+await query.execute({
+  signal: AbortSignal.timeout(5_000),
+  inflightQueryAbortStrategy: "cancel query",
+});
+```
+
+`"kill session"` also discards the connection, and needs a pool.
+
+## Migrations
+
+Use Kysely's `Migrator`. Import the migrations rather than reading a folder, so
+that they are part of the bundle:
+
+```ts
+import { Migrator } from "kysely/migration";
+import * as createUsers from "./migrations/001_create_users.ts";
+import * as addEmail from "./migrations/002_add_email.ts";
+
+const migrator = new Migrator({
+  db,
+  provider: {
+    getMigrations: async () => ({
+      "001_create_users": createUsers,
+      "002_add_email": addEmail,
+    }),
+  },
+});
+
+const { error } = await migrator.migrateToLatest();
+if (error) throw error;
+```
+
+On PostgreSQL and MySQL, several instances may start at once: they take turns,
+and each migration runs once. Only PostgreSQL runs them in a transaction, so on
+the others a failed migration can be half applied.
+
+CockroachDB has no lock for this. Run migrations there from one place, before
+starting a release, with the lock and the transaction turned off:
+
+```ts
+const db = new Kysely<Database>({ dialect: dialect(pool, { migrationLock: false }) });
+const migrator = new Migrator({ db, provider, disableTransactions: true });
+```
+
+## Differences from Kysely on Node
+
+- **Raw SQL that writes**, through `` sql`…`.execute(db) ``, reports
+  `numAffectedRows` only on MySQL.
+- **`numChangedRows`** is not reported on MySQL.
+- **A SQLite transaction** refuses an isolation level or a read-only mode, which
+  Kysely's own dialect ignores.

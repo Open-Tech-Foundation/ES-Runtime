@@ -253,7 +253,7 @@ importers:
     devDependencies:
       vitest:
         specifier: ^5.1.2
-        version: 5.1.2(@types/node@26.6.2)(vite@8.4.2(@types/node@26.6.2))
+        version: 5.1.2(@types/node@26.6.2)(vite@8.4.2(@types/node@26.6.2)(jiti@2.7.0))
 
   crates/dev-cli/js:
     devDependencies:
@@ -280,7 +280,7 @@ importers:
         version: link:../types
       drizzle-orm:
         specifier: 0.45.4
-        version: 0.45.4(mysql2@3.24.4(@types/node@26.6.2))(postgres@3.4.9)
+        version: 0.45.4(@electric-sql/pglite@0.4.3)(@prisma/client@7.10.1(prisma@7.10.1(@types/node@26.6.2)(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2))(typescript@7.0.2))(kysely@0.29.10)(mysql2@3.24.4(@types/node@26.6.2))(postgres@3.4.9)(prisma@7.10.1(@types/node@26.6.2)(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2))
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -292,6 +292,18 @@ importers:
         version: 0.19.0
 
   packages/esdev-templates: {}
+
+  packages/kysely:
+    devDependencies:
+      '@opentf/esrun-types':
+        specifier: workspace:*
+        version: link:../types
+      kysely:
+        specifier: 0.29.10
+        version: 0.29.10
+      typescript:
+        specifier: ^7.0.2
+        version: 7.0.2
 
   packages/mongodb:
     devDependencies:
@@ -1888,6 +1900,10 @@ packages:
   jsonc-parser@3.3.1:
     resolution: {integrity: sha512-HUgH65KyejrUFPvHFPbqOY0rsFip3Bo5wb4ngvdi1EpCYWUQDC5V+Y7mZws+DLkr4M//zQJoanu1SP+87Dv1oQ==}
 
+  kysely@0.29.10:
+    resolution: {integrity: sha512-iA90P/U8gpUd2LNn3rm4Y+aZnOdBkN+AWzHHgBPe8tVNC3BtOvmMY1uYngwFSK/bZ71a9b6EXY8hoEwAt2rgNA==}
+    engines: {node: '>=22.0.0'}
+
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
     engines: {node: '>= 12.0.0'}
@@ -3210,14 +3226,14 @@ snapshots:
       d3-time-format: 4.1.0
       internmap: 2.0.3
 
-  '@vitest/mocker@5.1.2(vite@8.4.2(@types/node@26.6.2))':
+  '@vitest/mocker@5.1.2(vite@8.4.2(@types/node@26.6.2)(jiti@2.7.0))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 8.4.2(@types/node@26.6.2)
+      vite: 8.4.2(@types/node@26.6.2)(jiti@2.7.0)
 
   '@vitest/spy@5.1.2': {}
 
@@ -3385,10 +3401,14 @@ snapshots:
 
   dotenv@17.4.2: {}
 
-  drizzle-orm@0.45.4(mysql2@3.24.4(@types/node@26.6.2))(postgres@3.4.9):
+  drizzle-orm@0.45.4(@electric-sql/pglite@0.4.3)(@prisma/client@7.10.1(prisma@7.10.1(@types/node@26.6.2)(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2))(typescript@7.0.2))(kysely@0.29.10)(mysql2@3.24.4(@types/node@26.6.2))(postgres@3.4.9)(prisma@7.10.1(@types/node@26.6.2)(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2)):
     optionalDependencies:
+      '@electric-sql/pglite': 0.4.3
+      '@prisma/client': 7.10.1(prisma@7.10.1(@types/node@26.6.2)(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2))(typescript@7.0.2)
+      kysely: 0.29.10
       mysql2: 3.24.4(@types/node@26.6.2)
       postgres: 3.4.9
+      prisma: 7.10.1(@types/node@26.6.2)(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@7.0.2)
 
   effect@3.20.0:
     dependencies:
@@ -3551,6 +3571,8 @@ snapshots:
   json5@2.2.3: {}
 
   jsonc-parser@3.3.1: {}
+
+  kysely@0.29.10: {}
 
   lightningcss-android-arm64@1.33.0:
     optional: true
@@ -3993,7 +4015,7 @@ snapshots:
     optionalDependencies:
       typescript: 7.0.2
 
-  vite@8.4.2(@types/node@26.6.2):
+  vite@8.4.2(@types/node@26.6.2)(jiti@2.7.0):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -4003,12 +4025,13 @@ snapshots:
     optionalDependencies:
       '@types/node': 26.6.2
       fsevents: 2.3.3
+      jiti: 2.7.0
       napi-windows-process-start-time: 0.1.0
 
-  vitest@5.1.2(@types/node@26.6.2)(vite@8.4.2(@types/node@26.6.2)):
+  vitest@5.1.2(@types/node@26.6.2)(vite@8.4.2(@types/node@26.6.2)(jiti@2.7.0)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@26.6.2))
+      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@26.6.2)(jiti@2.7.0))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -4019,7 +4042,7 @@ snapshots:
       tinybench: 6.2.5
       tinyexec: 1.5.1
       tinyglobby: 0.2.17
-      vite: 8.4.2(@types/node@26.6.2)
+      vite: 8.4.2(@types/node@26.6.2)(jiti@2.7.0)
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@types/node': 26.6.2

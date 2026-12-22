@@ -5774,3 +5774,17 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Rejected:**
 - **`migrate()` there without a lock.** Instances that start together would run a migration's data changes twice, which is what `migrate()` promises against.
 - **A lock kept in a table.** It needs an expiry, since a crashed process never frees it, and a schema change on a large table outlasts any expiry worth waiting for.
+
+### D290 — Kysely: a dialect per database, on Kysely's own SQL · *Accepted (2026-12-22)* · *applies D284*
+
+**Context:** a Kysely dialect is a driver, a query compiler, a migration adapter and an introspector. Kysely exports its own of each, and only its drivers depend on Node's database clients.
+
+**Decision:**
+
+- **`dialect(client)` from `/v0/postgres`, `/v0/mysql` and `/v0/sqlite`:** a driver over `runtime:db`, and Kysely's own compiler, adapter and introspector. `v0` is Kysely 0.29, as a peer dependency, because its minor versions break.
+- **Values are the driver's own.** Kysely promises no types: the application writes them. Dates are `Temporal` values, or `Date` with `temporal: false`.
+- **`db.destroy()` closes the connection,** unlike the other two adapters' equivalents. It does in Kysely's own dialects, and Kysely gives the application no other handle.
+- **A transaction the database undid is reported through Kysely's `AbortedTransactionError`,** as with the other adapters (D284, D288).
+- **Migrations are Kysely's `Migrator`.** On CockroachDB, whose lack of advisory locks (D289) would fail it with an unknown function, the dialect says so, and `migrationLock: false` turns the lock off for whoever runs migrations from one place.
+
+**Rejected:** finding a `db` used inside its own transaction on a single connection, as Drizzle's adapter does. Kysely runs the callback itself, so the driver cannot mark what runs inside it; the query waits for the transaction, as with Kysely's own SQLite dialect.

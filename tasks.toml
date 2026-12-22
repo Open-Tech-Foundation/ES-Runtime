@@ -11,7 +11,7 @@
 # Docs: https://tsr.opentechf.org/docs
 
 [workspace]
-members = ["packages/postgres", "packages/mysql", "packages/mongodb", "packages/redis", "packages/valkey", "packages/smtp", "packages/rabbitmq", "packages/mqtt", "packages/nats", "packages/s3", "packages/drizzle", "packages/prisma", "packages/types", "packages/esdev-plugin-react", "crates/runtime/js", "crates/dev-cli/js", "website", "bench"]
+members = ["packages/postgres", "packages/mysql", "packages/mongodb", "packages/redis", "packages/valkey", "packages/smtp", "packages/rabbitmq", "packages/mqtt", "packages/nats", "packages/s3", "packages/drizzle", "packages/prisma", "packages/kysely", "packages/types", "packages/esdev-plugin-react", "crates/runtime/js", "crates/dev-cli/js", "website", "bench"]
 
 # --- the runtime (Rust) ------------------------------------------------------
 
@@ -121,7 +121,7 @@ run = "pnpm install --frozen-lockfile"
 # script, so the alternative is a no-op script that exists to be skipped, which
 # is a worse thing to leave in a published manifest.
 [tasks.build]
-run = "pnpm --filter @opentf/esrun-postgres --filter @opentf/esrun-mysql --filter @opentf/esrun-mongodb --filter @opentf/esrun-redis --filter @opentf/esrun-valkey --filter @opentf/esrun-smtp --filter @opentf/esrun-rabbitmq --filter @opentf/esrun-mqtt --filter @opentf/esrun-nats --filter @opentf/esrun-s3 --filter @opentf/esrun-drizzle --filter @opentf/esrun-prisma --filter esrun-serialization --filter esdev-dom-color --parallel run build"
+run = "pnpm --filter @opentf/esrun-postgres --filter @opentf/esrun-mysql --filter @opentf/esrun-mongodb --filter @opentf/esrun-redis --filter @opentf/esrun-valkey --filter @opentf/esrun-smtp --filter @opentf/esrun-rabbitmq --filter @opentf/esrun-mqtt --filter @opentf/esrun-nats --filter @opentf/esrun-s3 --filter @opentf/esrun-drizzle --filter @opentf/esrun-prisma --filter @opentf/esrun-kysely --filter esrun-serialization --filter esdev-dom-color --parallel run build"
 
 # Not "*": `crates/runtime/js` has 25 standing type errors and has never been
 # typechecked standalone (its tsconfig sets `types: []` and drives the editor).
@@ -145,7 +145,7 @@ run = "pnpm --filter @opentf/esrun-postgres --filter @opentf/esrun-mysql --filte
 # declarations `@opentf/esrun-redis` builds, as a consumer of the published
 # package would be.
 [tasks.typecheck]
-run = "pnpm --filter @opentf/esrun-postgres --filter @opentf/esrun-mysql --filter @opentf/esrun-mongodb --filter @opentf/esrun-redis --filter @opentf/esrun-valkey --filter @opentf/esrun-smtp --filter @opentf/esrun-rabbitmq --filter @opentf/esrun-mqtt --filter @opentf/esrun-nats --filter @opentf/esrun-s3 --filter @opentf/esrun-drizzle --filter @opentf/esrun-prisma --filter @opentf/esrun-types --parallel exec esdev typecheck"
+run = "pnpm --filter @opentf/esrun-postgres --filter @opentf/esrun-mysql --filter @opentf/esrun-mongodb --filter @opentf/esrun-redis --filter @opentf/esrun-valkey --filter @opentf/esrun-smtp --filter @opentf/esrun-rabbitmq --filter @opentf/esrun-mqtt --filter @opentf/esrun-nats --filter @opentf/esrun-s3 --filter @opentf/esrun-drizzle --filter @opentf/esrun-prisma --filter @opentf/esrun-kysely --filter @opentf/esrun-types --parallel exec esdev typecheck"
 
 [tasks.lint]
 run = "biome check"
@@ -355,6 +355,11 @@ dir = "packages/drizzle"
 [tasks."test:prisma"]
 run = "./test/run.sh"
 dir = "packages/prisma"
+
+# The Kysely adapter's suite, the same way as Drizzle's.
+[tasks."test:kysely"]
+run = "./test/run.sh"
+dir = "packages/kysely"
 
 # The Valkey package's suite: the unit tests, and a run against a real Valkey.
 # CI runs the Redis package's own suite against Valkey too, in the same job, since
