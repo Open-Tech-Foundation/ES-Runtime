@@ -11,6 +11,14 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ## [Unreleased]
 
+### Changed
+
+- **The headers of `Response.redirect()` and `Response.error()` are read-only,**
+  as the Fetch standard says and Node does: `append`, `set` and `delete` throw a
+  `TypeError`. **This can break code that adds a header to a redirect.** Build
+  the response instead: `new Response(null, { status: 302, headers: { location,
+  … } })`. `request.cookies` still sets cookies on a redirect.
+
 ## [0.52.0] - 2026-12-22
 
 ### Added

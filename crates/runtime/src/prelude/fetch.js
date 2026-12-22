@@ -102,8 +102,18 @@
     return v;
   }
 
+  // Marks a `Headers` read-only: Fetch's "immutable" guard. Assigned by the
+  // class below, which is the only code that can reach the field.
+  let makeImmutable;
+
   class Headers {
     #map = new Map(); // lowercased name -> [value, ...]
+    #immutable = false;
+    static {
+      makeImmutable = (headers) => {
+        headers.#immutable = true;
+      };
+    }
     constructor(init = undefined) {
       if (init === undefined || init === null) return;
       if (init instanceof Headers) {
@@ -117,15 +127,23 @@
         for (const k of Object.keys(init)) this.append(k, init[k]);
       }
     }
+    // After the name and value are validated, as Fetch orders it.
+    #assertMutable() {
+      if (this.#immutable) throw new TypeError("Headers are immutable");
+    }
     append(name, value) {
       const n = normalizeName(name);
       const v = normalizeValue(value);
+      this.#assertMutable();
       const list = this.#map.get(n);
       if (list) list.push(v);
       else this.#map.set(n, [v]);
     }
     set(name, value) {
-      this.#map.set(normalizeName(name), [normalizeValue(value)]);
+      const n = normalizeName(name);
+      const v = normalizeValue(value);
+      this.#assertMutable();
+      this.#map.set(n, [v]);
     }
     get(name) {
       const list = this.#map.get(normalizeName(name));
@@ -138,7 +156,9 @@
       return this.#map.has(normalizeName(name));
     }
     delete(name) {
-      this.#map.delete(normalizeName(name));
+      const n = normalizeName(name);
+      this.#assertMutable();
+      this.#map.delete(n);
     }
     #sortedEntries() {
       const out = [];
@@ -737,6 +757,7 @@
     #url;
     #type = "default";
     #redirected = false;
+    #immutableHeaders = false;
     constructor(body = null, init = {}) {
       const options = init ?? {};
       const internal = options[INTERNAL_RESPONSE] === true;
@@ -775,6 +796,10 @@
       if (extracted.type && !this.#headers.has("content-type")) {
         this.#headers.set("content-type", extracted.type);
       }
+      if (internal && options.immutableHeaders === true) {
+        this.#immutableHeaders = true;
+        makeImmutable(this.#headers);
+      }
       this[BODY] = makeBodyState(extracted);
     }
     get status() {
@@ -806,6 +831,7 @@
         url: this.#url,
         type: this.#type,
         redirected: this.#redirected,
+        immutableHeaders: this.#immutableHeaders,
         [INTERNAL_RESPONSE]: true,
       });
       r[BODY] = cloneBodyState(this[BODY], "a Response");
@@ -829,6 +855,7 @@
       return new Response(null, {
         status: 0,
         type: "error",
+        immutableHeaders: true,
         [INTERNAL_RESPONSE]: true,
       });
     }
@@ -840,6 +867,7 @@
       return new Response(null, {
         status,
         headers: { location },
+        immutableHeaders: true,
         [INTERNAL_RESPONSE]: true,
       });
     }

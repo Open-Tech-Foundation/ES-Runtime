@@ -384,3 +384,28 @@ test("a body stream chunk is measured in bytes, not elements", async () => {
   assertEquals(fromView[0], 2);
   assertEquals(fromView[1], 3);
 });
+
+test("the headers of Response.redirect() and Response.error() are read-only", () => {
+  const made = [
+    Response.redirect("https://a.example/"),
+    Response.error(),
+    Response.redirect("https://a.example/").clone(),
+  ];
+  for (const { headers } of made) {
+    const before = [...headers].join();
+    assertThrows(() => headers.append("x-test", "1"), "TypeError");
+    assertThrows(() => headers.set("location", "/elsewhere"), "TypeError");
+    assertThrows(() => headers.delete("location"), "TypeError");
+    assertEquals([...headers].join(), before);
+  }
+});
+
+test("headers copied from a redirect can be changed", () => {
+  const redirect = Response.redirect("https://a.example/", 303);
+  const headers = new Headers(redirect.headers);
+  headers.append("set-cookie", "a=1");
+  const response = new Response(null, { status: redirect.status, headers });
+  response.headers.append("x-test", "1");
+  assertEquals(response.headers.get("location"), "https://a.example/");
+  assertEquals(response.headers.get("x-test"), "1");
+});

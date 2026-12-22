@@ -113,6 +113,14 @@ serve(async (request) => {
 });
 ```
 
+The headers of `Response.redirect()` are read-only, as the Fetch standard has
+them: changing one throws a `TypeError`. `request.cookies` still works with it.
+For any other header, build the response yourself:
+
+```js
+new Response(null, { status: 303, headers: { location: "/", "x-reason": "expired" } });
+```
+
 A new cookie is `Path=/; SameSite=Lax` unless you say otherwise. For a session
 cookie, the `__Host-` prefix is the strongest choice: the browser only accepts
 it over HTTPS, for this host alone, on every path.
