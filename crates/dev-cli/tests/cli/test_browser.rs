@@ -940,7 +940,10 @@ test("button", async () => {{
         return;
     }
     assert!(!ok, "{out}{err}");
-    assert!(out.contains("--ci does not write them"), "{out}");
+    assert!(
+        out.contains("or the CI environment variable) does not write them"),
+        "{out}"
+    );
     assert!(!dir.join("__screenshots__").exists());
 
     let (ok, out, _) = run(&[]);

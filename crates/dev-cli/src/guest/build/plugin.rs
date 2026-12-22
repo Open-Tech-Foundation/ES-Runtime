@@ -215,7 +215,7 @@ pub struct GuestPass {
     /// and a dev server builds forty times a minute.
     plugin: Arc<contract::Plugin>,
     /// Where this pass runs: the facts its hooks read as `ctx.command`,
-    /// `ctx.platform`, `ctx.target` and `ctx.hot`.
+    /// `ctx.platform`, `ctx.target`, `ctx.hot` and `ctx.sourcemap`.
     ///
     /// **A plugin cannot work these out for itself.** A framework compiles a
     /// component one way for the browser and another for the server, and a

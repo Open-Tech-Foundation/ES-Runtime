@@ -709,3 +709,95 @@ fn a_page_asked_for_during_the_first_build_waits_for_it() {
     assert!(page.starts_with("HTTP/1.1 200"), "the first answer: {page}");
     assert!(page.contains("<title>early</title>"), "{page}");
 }
+
+/// Behind a mapped port or a reverse proxy the browser's address is not the one
+/// esdev bound, so the page esdev serves connects back to its own origin, and
+/// esdev answers there. The dev directory's old chunks go at startup, and what
+/// esdev did not write stays.
+#[test]
+fn a_page_esdev_serves_updates_over_its_own_origin_and_old_chunks_go() {
+    let dir = project(
+        "origin",
+        r#"{ "build": { "targets": { "web": { "entry": "index.html", "outDir": "dist" } } }, "dev": { "servers": { "web": {} } } }"#,
+    );
+    std::fs::write(
+        dir.join("index.html"),
+        "<!doctype html><title>t</title><script type=\"module\" src=\"./src/main.js\"></script>\n",
+    )
+    .expect("write the page");
+    std::fs::write(
+        dir.join("src/main.js"),
+        "import('./page.js').then((m) => m.default());\n",
+    )
+    .expect("write the script");
+    let page = |n: usize| {
+        std::fs::write(
+            dir.join("src/page.js"),
+            format!("export default () => console.log('version {n}');\n"),
+        )
+        .expect("write the page's module");
+    };
+    page(0);
+    let assets = dir.join(".dev/dist/assets");
+    std::fs::create_dir_all(&assets).expect("create assets");
+    std::fs::write(
+        assets.join("page-zvt2tSFS.js"),
+        "__rolldown_runtime__.registerGraph({});",
+    )
+    .expect("write an old chunk");
+    std::fs::write(assets.join("data-zvt2tSFS.js"), "the server's own").expect("write data");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_esdev"))
+        .args(["start", "--port=0"])
+        .current_dir(&dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn esdev start");
+    let stderr = child.stderr.take().expect("stderr");
+    let _dev = Loop {
+        child,
+        dir: dir.clone(),
+    };
+    let lines = lines_of(stderr);
+    let port = port_in(&read_until(&lines, "http://localhost:"));
+    let html = get_path(port, "/");
+    assert!(html.contains("[location.host,location.hostname+"), "{html}");
+
+    // The handshake as a browser sends it from a port mapped to this one.
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("timeout");
+    write!(
+        stream,
+        "GET /@esdev/hmr HTTP/1.1\r\nHost: localhost:18080\r\nOrigin: http://localhost:18080\r\n\
+         Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    )
+    .expect("send the handshake");
+    let mut head = [0u8; 12];
+    stream.read_exact(&mut head).expect("an answer");
+    assert_eq!(&head, b"HTTP/1.1 101");
+
+    let chunks = || {
+        let mut names: Vec<String> = std::fs::read_dir(&assets)
+            .expect("read assets")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("page-"))
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(chunks().len(), 1, "an old chunk stayed: {:?}", chunks());
+    assert!(!assets.join("page-zvt2tSFS.js").exists());
+
+    // Saved often enough that the first versions are no longer kept.
+    for n in 1..=11 {
+        page(n);
+        read_until(&lines, "hot-swapped");
+    }
+    assert_eq!(chunks().len(), 9, "{:?}", chunks());
+    assert!(assets.join("data-zvt2tSFS.js").exists());
+}

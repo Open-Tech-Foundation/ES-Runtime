@@ -918,6 +918,7 @@ async fn rebuild(
         targets,
         dev: Some(Dev {
             reload_port: port,
+            serves_page: project.start.web.is_some(),
             hot,
             out_dir: PathBuf::from(project.start.out_dir()),
         }),

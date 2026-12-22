@@ -105,6 +105,7 @@ Its context is the one every hook gets, with no module in hand:
 | `ctx.platform` | `"browser"` or `"server"` |
 | `ctx.target` | The target being built |
 | `ctx.hot` | `true` in a hot dev build |
+| `ctx.sourcemap` | Whether the build writes source maps |
 | `ctx.resolve()`, `ctx.emit()` | As in any hook ([context](/esdev/plugins/context)) |
 | `ctx.warn()`, `ctx.info()`, `ctx.debug()`, `ctx.error()` | Report, or fail the build |
 

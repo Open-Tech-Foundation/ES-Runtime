@@ -13,6 +13,10 @@ itself.
 
 ## [Unreleased]
 
+### Added
+
+- `sourcemap` on `PluginContext`: whether a `map` a hook returns is used.
+
 ## [0.27.0] - 2026-12-22
 
 ### Added

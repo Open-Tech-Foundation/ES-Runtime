@@ -1412,7 +1412,12 @@ async fn execute(bin: &'static str, config: Config) -> Result<(), RunError> {
     // load via the interrupt; exit with that code (not as an error).
     if let Some(code) = process.requested_exit_code() {
         finish_trace(config.observer.as_ref());
-        leave(code);
+        leave(
+            options
+                .on_exit
+                .as_ref()
+                .map_or(code, |hook| hook.call(code)),
+        );
     }
     if let Err(err) = loaded {
         if timed_out.load(Ordering::SeqCst) {
@@ -1514,7 +1519,12 @@ async fn execute(bin: &'static str, config: Config) -> Result<(), RunError> {
     // interrupt; exit with that code rather than reporting the termination.
     if let Some(code) = process.requested_exit_code() {
         finish_trace(config.observer.as_ref());
-        leave(code);
+        leave(
+            options
+                .on_exit
+                .as_ref()
+                .map_or(code, |hook| hook.call(code)),
+        );
     }
 
     // The drive also returns, `Ok`, when the engine was terminated under it —

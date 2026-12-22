@@ -321,3 +321,89 @@ fn test_dom_globs_give_the_dom_to_the_files_they_name() {
     assert!(stderr(&bad).contains("`test`'s `dom`"), "{}", stderr(&bad));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A test file that calls `exit()` fails and says so, whatever the code: an
+/// `exit(0)` that passed would hide every test after it. What had finished is
+/// still reported.
+#[test]
+fn a_test_file_that_exits_fails_and_says_why() {
+    for code in [0, 3] {
+        let dir = build_dir(&format!("t_exit_{code}"));
+        write_in(
+            &dir,
+            "exits.test.mjs",
+            &format!(
+                "import {{ test }} from 'runtime:test';\n\
+                 import {{ exit }} from 'runtime:process';\n\
+                 test('finishes', () => {{}});\n\
+                 test('leaves', () => exit({code}));\n\
+                 test('never runs', () => {{}});\n"
+            ),
+        );
+        for extra in [&[][..], &["--jobs=1"][..], &["--isolation=none"][..]] {
+            let out = esdev_in(&dir)
+                .arg("test")
+                .args(extra)
+                .output()
+                .expect("spawn esdev test");
+            let text = format!("{}{}", stdout(&out), stderr(&out));
+            assert!(
+                !out.status.success(),
+                "exit({code}) {extra:?} passed: {text}"
+            );
+            assert!(
+                text.contains(&format!("FAIL exit({code}) was called")),
+                "{extra:?}: {text}"
+            );
+        }
+        let out = esdev_in(&dir)
+            .args(["test", "--reporter=json"])
+            .output()
+            .expect("spawn esdev test --reporter=json");
+        assert!(!out.status.success());
+        assert!(
+            stdout(&out).contains(&format!("exit({code}) was called")),
+            "{}",
+            stdout(&out)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// `esdev test | head`: the reader leaves before the run is over. Its own exit
+/// code stands, and nothing panics.
+#[test]
+fn a_closed_stdout_is_not_a_panic() {
+    use std::io::Read;
+    let dir = build_dir("t_closed_stdout");
+    for n in 0..3 {
+        write_in(
+            &dir,
+            &format!("t{n}.test.mjs"),
+            &format!(
+                "import {{ test, expect }} from 'runtime:test';\n\
+                 test('t', () => expect({n}).toBeLessThan(2));\n"
+            ),
+        );
+    }
+    for (filter, code) in [("t0", 0), ("t", 1)] {
+        let mut child = esdev_in(&dir)
+            .args(["test", filter])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn esdev test");
+        drop(child.stdout.take());
+        let mut text = String::new();
+        child
+            .stderr
+            .take()
+            .expect("stderr")
+            .read_to_string(&mut text)
+            .expect("read stderr");
+        let status = child.wait().expect("wait");
+        assert!(!text.contains("panicked"), "{text}");
+        assert_eq!(status.code(), Some(code), "{filter}: {text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

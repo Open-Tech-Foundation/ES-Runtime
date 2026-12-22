@@ -75,7 +75,7 @@ struct Loaded {
 /// project's plugins behind esdev's own passes, and `then` after them.
 ///
 /// `site` is what the plugins read as `ctx.command`, `ctx.platform`,
-/// `ctx.target` and `ctx.hot`.
+/// `ctx.target`, `ctx.hot` and `ctx.sourcemap`.
 pub async fn pipeline(
     source: &crate::settings::Source,
     site: &contract::Site,

@@ -26,6 +26,46 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ## [Unreleased]
 
+### Added
+
+- **`ctx.sourcemap` in the plugin context.** Whether a `map` returned from
+  `load` or `transform` is used, so a plugin can skip generating one.
+
+### Changed
+
+- **A test file that calls `exit()` fails and says so,** with the results of the
+  tests that finished. `exit(0)` used to pass, and any other code failed the
+  file with no reason.
+
+- **The headers of `Response.redirect()` are read-only.** The same change as
+  `esrun`'s.
+
+### Fixed
+
+- **A plugin with a top-level `await` no longer adds a second to every
+  command.** The same fix as `esrun`'s.
+
+- **`esdev start` removes its old chunks from `.dev`.** Every edit left one
+  behind, for ever. The last eight changes are kept while it runs, and what an
+  earlier session left goes at the next start. Only files esdev wrote are
+  removed; a directory from an older version is cleaned once.
+
+- **Hot reload works behind a mapped port or a reverse proxy.** A page esdev
+  serves connects to the address it was loaded from, rather than to the port
+  esdev bound.
+
+- **A closed stdout is not a panic.** `esdev test | head` ended in a backtrace
+  and exit code 101; the run now finishes with its own exit code.
+
+- **A syntax error in `esdev test` and `esdev <file>` shows the file, the line
+  and the source.** It said only `Unexpected token`.
+
+- **The command a changed snapshot prints works for a file in a directory.** It
+  named the file without its path.
+
+- **A missing snapshot in CI names the `CI` variable** beside `--ci`, and an
+  `html` hook that returns a string is told to return `{ html }`.
+
 ## [0.33.0] - 2026-12-22
 
 ### Security

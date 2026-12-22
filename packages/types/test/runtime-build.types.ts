@@ -25,8 +25,9 @@ export const framework: Plugin = {
       const platform: "browser" | "server" | "node" | undefined = ctx.platform;
       const target: string | undefined = ctx.target;
       const hot: boolean = ctx.hot;
+      const map: string | undefined = ctx.sourcemap ? "{}" : undefined;
       const mode = platform === "server" ? "ssr" : hot ? "hot" : "csr";
-      return { code: `${code}\n// ${id} ${command} ${target} ${mode}`, type: "js" };
+      return { code: `${code}\n// ${id} ${command} ${target} ${mode}`, type: "js", map };
     },
   },
 };

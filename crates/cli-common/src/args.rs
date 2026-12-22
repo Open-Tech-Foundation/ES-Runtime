@@ -81,6 +81,31 @@ pub struct RunOptions {
     /// Read `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` when the flags do not say
     /// (D205). Set by esdev; never by esrun.
     pub proxy_from_env: bool,
+    /// Called when the program ends its own process with `exit(code)`, and
+    /// answers the code to leave with: how `esdev test` reports a test file
+    /// that did. Never set by esrun, where `exit` is the program's last word.
+    pub on_exit: Option<ExitHook>,
+}
+
+/// See [`RunOptions::on_exit`].
+#[derive(Clone)]
+pub struct ExitHook(std::sync::Arc<dyn Fn(i32) -> i32 + Send + Sync>);
+
+impl ExitHook {
+    /// Wraps the function to call.
+    pub fn new(hook: impl Fn(i32) -> i32 + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(hook))
+    }
+
+    pub(crate) fn call(&self, code: i32) -> i32 {
+        (self.0)(code)
+    }
+}
+
+impl std::fmt::Debug for ExitHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ExitHook")
+    }
 }
 
 impl Default for RunOptions {
@@ -103,6 +128,7 @@ impl Default for RunOptions {
             proxy: None,
             no_proxy: None,
             proxy_from_env: false,
+            on_exit: None,
         }
     }
 }

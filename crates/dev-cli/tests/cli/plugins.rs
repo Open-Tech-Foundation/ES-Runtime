@@ -153,7 +153,7 @@ export default {
   load: {
     filter: { id: "virtual:site" },
     handler: (id, ctx) => ({
-      code: `export default ${JSON.stringify(`${ctx.command}/${ctx.platform}/${ctx.target}/${ctx.hot}`)};`,
+      code: `export default ${JSON.stringify(`${ctx.command}/${ctx.platform}/${ctx.target}/${ctx.hot}/${ctx.sourcemap}`)};`,
     }),
   },
 };
@@ -174,15 +174,17 @@ fn a_plugin_reads_where_each_build_runs() {
     write_in(
         &dir,
         "esdev.json",
-        r#"{"plugins": ["./site.mjs"], "build": {"targets": {"api": {"entry": "src/app.mjs", "out": "dist/api.js"}, "web": {"entry": "src/app.mjs", "outDir": "dist/web", "platform": "browser"}}}}"#,
+        r#"{"plugins": ["./site.mjs"], "build": {"targets": {"api": {"entry": "src/app.mjs", "out": "dist/api.js"}, "web": {"entry": "src/app.mjs", "outDir": "dist/web", "platform": "browser", "sourcemap": true}, "bare": {"entry": "src/app.mjs", "out": "dist/bare.js", "sourcemap": false}}}}"#,
     );
 
     let out = esdev_in(&dir).arg("build").output().expect("spawn esdev");
     assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
     let api = std::fs::read_to_string(dir.join("dist/api.js")).expect("api");
-    assert!(api.contains("build/server/api/false"), "{api}");
+    assert!(api.contains("build/server/api/false/false"), "{api}");
     let web = std::fs::read_to_string(dir.join("dist/web/app.js")).expect("web");
-    assert!(web.contains("build/browser/web/false"), "{web}");
+    assert!(web.contains("build/browser/web/false/true"), "{web}");
+    let bare = std::fs::read_to_string(dir.join("dist/bare.js")).expect("bare");
+    assert!(bare.contains("build/server/bare/false/false"), "{bare}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -884,7 +886,7 @@ fn a_test_loads_a_plugins_virtual_module() {
         "site.test.mjs",
         "import { test, assertEquals } from 'runtime:test';\n\
          import site from 'virtual:site';\n\
-         const expected = typeof document === 'undefined' ? 'test/server/undefined/false' : 'test/browser/undefined/false';\n\
+         const expected = typeof document === 'undefined' ? 'test/server/undefined/false/true' : 'test/browser/undefined/false/true';\n\
          test('the plugin served it', () => assertEquals(site, expected));\n",
     );
     write_in(&dir, "esdev.json", r#"{"plugins": ["./site.mjs"]}"#);

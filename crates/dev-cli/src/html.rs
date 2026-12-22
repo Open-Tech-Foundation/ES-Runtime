@@ -393,7 +393,15 @@ pub fn hashed_name(path: &Path, bytes: &[u8]) -> String {
 ///
 /// It is `esdev`'s endpoint rather than the application's, so no template ships
 /// dev-only code and nothing has to be stripped from it later.
-fn reload_client(port: u16) -> String {
+///
+/// **Which address it connects to.** When esdev serves the page
+/// (`serves_page`), the channel is on the page's own origin, and that address
+/// is tried first: the port esdev bound is not the port the browser reached
+/// when a container maps it or a reverse proxy stands in front. The bound port
+/// is still tried in turn, because a server beside a `web` entry can be opened
+/// at its own port. Without a `web` entry the application's server answers the
+/// page's origin, so only the bound port is right.
+fn reload_client(port: u16, serves_page: bool) -> String {
     // Two things live in here, and both are worth the bytes.
     //
     // **Reconnection**, because `EventSource` used to provide it and a
@@ -439,9 +447,11 @@ fn reload_client(port: u16) -> String {
           document.head.appendChild(el);\
           }}\
           {overlay}\
+          var at=[{own}location.hostname+\":{port}\"],n=0;\
           function open(){{\
-          var s=new WebSocket((location.protocol===\"https:\"?\"wss://\":\"ws://\")+location.hostname+\":{port}{path}\");\
-          s.onopen=function(){{wait=250;}};\
+          var ok=false;\
+          var s=new WebSocket((location.protocol===\"https:\"?\"wss://\":\"ws://\")+at[n%at.length]+\"{path}\");\
+          s.onopen=function(){{ok=true;wait=250;}};\
           s.onmessage=function(e){{\
           var m;try{{m=JSON.parse(e.data);}}catch(_){{return;}}\
           if(m.type===\"error\"){{err(m);return;}}\
@@ -451,12 +461,13 @@ fn reload_client(port: u16) -> String {
           else if(m.type===\"reload\")location.reload();\
           else if(m.type===\"event\"){{var h=globalThis.__esdev_hot;if(h&&h.emit)h.emit(m.name,m.data);}}\
           }};\
-          s.onclose=function(){{setTimeout(open,wait);wait=Math.min(wait*2,5000);}};\
+          s.onclose=function(){{if(!ok)n++;setTimeout(open,wait);wait=Math.min(wait*2,5000);}};\
           s.onerror=function(){{s.close();}};\
           }}\
           open();\
           }})();\
           </script>\n",
+        own = if serves_page { "location.host," } else { "" },
         path = crate::devserver::HMR_PATH,
         overlay = overlay_script(),
     )
@@ -1054,7 +1065,10 @@ pub async fn build(
         // Into the *output*, never the source. The file the developer edits is
         // never written to by a build. After the plugins, so one replacing the
         // document cannot drop it.
-        document.insert_str(injection_point(&document), &reload_client(dev.reload_port));
+        document.insert_str(
+            injection_point(&document),
+            &reload_client(dev.reload_port, dev.serves_page),
+        );
     }
     std::fs::create_dir_all(out_dir)
         .map_err(|e| format!("cannot create {}: {e}", out_dir.display()))?;
@@ -1401,7 +1415,7 @@ mod tests {
     /// balanced one from a broken one.
     #[test]
     fn the_client_shows_and_clears_build_errors() {
-        let client = reload_client(5173);
+        let client = reload_client(5173, false);
         assert!(client.contains("m.type===\"error\""), "no error branch");
         assert!(client.contains("clearErr()"), "nothing dismisses it");
         assert!(client.contains("__esdev_err"), "no overlay");
@@ -1417,6 +1431,18 @@ mod tests {
             !client.contains("127.0.0.1"),
             "the channel is pinned to loopback"
         );
+    }
+
+    /// A page esdev serves connects back to the address it was loaded from, so
+    /// a mapped port or a reverse proxy works; one an application's server
+    /// serves must not, because that origin has no update channel.
+    #[test]
+    fn the_client_tries_the_pages_own_origin_only_when_esdev_serves_it() {
+        assert!(
+            reload_client(5173, true)
+                .contains("var at=[location.host,location.hostname+\":5173\"]")
+        );
+        assert!(reload_client(5173, false).contains("var at=[location.hostname+\":5173\"]"));
     }
 
     #[test]

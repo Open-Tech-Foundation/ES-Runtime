@@ -38,6 +38,9 @@ use es_runtime_cli_common::permissions::{Baseline, Permissions};
 use es_runtime_cli_common::{Config, Source};
 use es_runtime_default_providers::TrustSource;
 
+#[macro_use]
+mod stdout;
+
 mod adapter;
 mod alias;
 mod assets;
@@ -59,6 +62,7 @@ mod declarations;
 mod devserver;
 mod dom;
 mod dts;
+mod frame;
 mod global_setup;
 mod guest;
 mod html;
@@ -84,6 +88,7 @@ mod resolve;
 mod screenshot;
 mod settings;
 mod staging;
+mod stale;
 mod start;
 mod static_serve;
 mod style;
@@ -3020,6 +3025,27 @@ async fn run_selected(
     }
 }
 
+/// What a test file that calls `exit()` leaves behind: the tests that finished,
+/// and a failure saying the rest did not run.
+///
+/// Whatever the code: `exit(0)` ended the file before its tests were done, and
+/// a run that reported that as a pass would hide every test after it.
+fn exit_in_a_test(config: &TestConfig, file: &str) -> es_runtime_cli_common::args::ExitHook {
+    let (config, file) = (config.clone(), file.to_string());
+    es_runtime_cli_common::args::ExitHook::new(move |code| {
+        let why =
+            format!("exit({code}) was called, so the tests still to run in this file did not");
+        finish_test_file(&config, &file);
+        if let Some(summary) = &config.summary {
+            guest::test::write_summary(summary, &file, Some(&why));
+        }
+        if !config.run.quiet {
+            eprintln!("  FAIL {why}");
+        }
+        if code == 0 { 1 } else { code }
+    })
+}
+
 /// Runs one test file in this process: what every child of a run does, and a
 /// supported way to run one file directly.
 async fn run_test_file(config: &TestConfig, file: String) -> ExitCode {
@@ -3083,6 +3109,7 @@ async fn run_test_file(config: &TestConfig, file: String) -> ExitCode {
                 track_pending_work: config.run.detect_leaks,
                 env_defaults: settings::runtime_env("test"),
                 proxy_from_env: true,
+                on_exit: Some(exit_in_a_test(config, &file)),
                 ..RunOptions::default()
             },
             stripper,
@@ -3120,7 +3147,7 @@ async fn run_test_file(config: &TestConfig, file: String) -> ExitCode {
     };
     // The results, for the parent to report and to count for `--bail`.
     if let Some(summary) = &config.summary {
-        guest::test::write_summary(summary, &file);
+        guest::test::write_summary(summary, &file, None);
     }
     if let Some(out) = &config.coverage_out {
         coverage::collect::write(out, &std::env::current_dir().unwrap_or_default());
@@ -3308,6 +3335,14 @@ pub(crate) async fn run_tests_unisolated(
             options: RunOptions {
                 env_defaults: settings::runtime_env("test"),
                 proxy_from_env: true,
+                on_exit: Some(es_runtime_cli_common::args::ExitHook::new(|code| {
+                    guest::test::finish();
+                    eprintln!(
+                        "  FAIL exit({code}) was called, and --isolation=none runs every \
+                         file in one process, so no test after it ran"
+                    );
+                    if code == 0 { 1 } else { code }
+                })),
                 ..RunOptions::default()
             },
             stripper: match &config.run.import_meta_env {

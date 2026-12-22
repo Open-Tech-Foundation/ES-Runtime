@@ -93,6 +93,12 @@ declare module "runtime:build" {
      */
     readonly hot: boolean;
     /**
+     * Whether a `map` returned from `load` or `transform` is used: the build
+     * writes source maps, or `esdev test` / `esdev <file>` is about to run the
+     * module. When `false`, generating one is work nobody reads.
+     */
+    readonly sourcemap: boolean;
+    /**
      * On an `html` hook that is not ordered `pre`: what the build produced,
      * with `fileName` relative to the output directory — the URL is `/` + it.
      * What a `modulepreload` for the chunks an entry imports is written from.

@@ -90,7 +90,7 @@ impl PluginHost {
     /// declared.
     ///
     /// `site` is where that build runs, which the plugins read as
-    /// `ctx.command`, `ctx.platform`, `ctx.target` and `ctx.hot`. It is passed
+    /// `ctx.command`, `ctx.platform`, `ctx.target`, `ctx.hot` and `ctx.sourcemap`. It is passed
     /// per build rather than held per plugin because one plugin object serves
     /// every target, and a browser target can be hot while the server target
     /// beside it is not.

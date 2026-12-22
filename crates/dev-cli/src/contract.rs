@@ -276,13 +276,17 @@ pub struct Site {
     /// A hot dev-loop build: modules may be replaced in place, so a refresh
     /// scheme installs itself. Never true in anything shipped.
     pub hot: bool,
+    /// Whether a map a pass returns is used: the build writes source maps, or
+    /// the module is about to run and its stack traces are mapped. A pass that
+    /// returns none either way is not wrong, only unmapped.
+    pub sourcemap: bool,
 }
 
 impl Site {
-    /// The facts as the hook's context carries them. `hot` is always present;
-    /// the rest only when known, so a plugin reads absence, not `null`.
+    /// The facts as the hook's context carries them. `hot` and `sourcemap` are
+    /// always present; the rest only when known, so a plugin reads absence, not `null`.
     pub fn meta(&self) -> Vec<(String, Value)> {
-        let mut meta = Vec::with_capacity(4);
+        let mut meta = Vec::with_capacity(5);
         if let Some(command) = self.command {
             meta.push(("command".to_string(), Value::String(command.to_string())));
         }
@@ -293,6 +297,7 @@ impl Site {
             meta.push(("target".to_string(), Value::String(target.clone())));
         }
         meta.push(("hot".to_string(), Value::Bool(self.hot)));
+        meta.push(("sourcemap".to_string(), Value::Bool(self.sourcemap)));
         meta
     }
 }
@@ -577,8 +582,13 @@ pub fn html_result(value: &Value) -> Result<Option<HtmlResult>, String> {
         Value::Object(_) => value,
         other => {
             return Err(format!(
-                "html must return {{ html?, tags? }} or null, got {}",
-                describe(other)
+                "html must return {{ html?, tags? }} or null, got {}{}",
+                kind(other),
+                if matches!(other, Value::String(_)) {
+                    " (return { html } to replace the document)"
+                } else {
+                    ""
+                }
             ));
         }
     };
@@ -588,7 +598,7 @@ pub fn html_result(value: &Value) -> Result<Option<HtmlResult>, String> {
         Some(other) => {
             return Err(format!(
                 "html: `html` must be a string, got {}",
-                describe(other)
+                kind(other)
             ));
         }
     };
@@ -596,10 +606,7 @@ pub fn html_result(value: &Value) -> Result<Option<HtmlResult>, String> {
         None | Some(Value::Null | Value::Undefined) => Vec::new(),
         Some(Value::Array(tags)) => tags.iter().map(html_tag).collect::<Result<_, _>>()?,
         Some(other) => {
-            return Err(format!(
-                "html: `tags` must be a list, got {}",
-                describe(other)
-            ));
+            return Err(format!("html: `tags` must be a list, got {}", kind(other)));
         }
     };
     Ok(Some(HtmlResult { html, tags }))
@@ -631,7 +638,7 @@ fn html_tag(value: &Value) -> Result<HtmlTag, String> {
                 other => {
                     return Err(format!(
                         "html: <{tag}>'s {name:?} must be a string, a number or a boolean, got {}",
-                        describe(other)
+                        kind(other)
                     ));
                 }
             }

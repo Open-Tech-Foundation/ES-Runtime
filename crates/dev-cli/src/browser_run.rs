@@ -113,7 +113,7 @@ const INSTALL: &str = r#"(send, config) => {
       const stored = store.snapshots[full];
       if (stored !== undefined && stored[0] === kind && stored[1] === actual) return undefined;
       if (stored !== undefined && !store.update) return `snapshot changed — ${full}`;
-      if (stored === undefined && store.ci) return `no stored snapshot: ${full}; --ci does not write them`;
+      if (stored === undefined && store.ci) return `no stored snapshot: ${full}; a run in CI (--ci, or the CI environment variable) does not write them`;
       return undefined;
     },
     test_file_snapshot(id, name, actual) {
@@ -132,14 +132,14 @@ const INSTALL: &str = r#"(send, config) => {
       const stored = store.files[name];
       if (stored === encoded) return undefined;
       if (stored !== undefined && !store.update) return `file snapshot differs: ${path}`;
-      if (stored === undefined && store.ci) return `no stored file snapshot: ${path}; --ci does not write them`;
+      if (stored === undefined && store.ci) return `no stored file snapshot: ${path}; a run in CI (--ci, or the CI environment variable) does not write them`;
       return undefined;
     },
     test_inline_snapshot(id, stack, actual, existing) {
       post("inline-snapshot", id, String(stack), String(actual), existing);
       if (existing === actual) return undefined;
       if (existing !== null && !store.update) return "inline snapshot changed";
-      if (existing === null && store.ci) return "no inline snapshot; --ci does not write them";
+      if (existing === null && store.ci) return "no inline snapshot; a run in CI (--ci, or the CI environment variable) does not write them";
       return undefined;
     },
     test_options() { return JSON.stringify(store.options); },

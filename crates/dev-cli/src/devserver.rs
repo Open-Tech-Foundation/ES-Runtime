@@ -415,19 +415,14 @@ async fn handle(mut stream: TcpStream, server: std::sync::Arc<DevServer>) {
     // The build that failed, if the last one did: a page that has nothing
     // built to load is shown the failure instead of a blank miss.
     let failure = server.error.borrow().clone();
-    let failed = failure.as_deref().map(|message| Failed {
-        message,
-        port: stream.local_addr().map_or(0, |at| at.port()),
-    });
+    let failed = failure.as_deref().map(|message| Failed { message });
     serve_file(&mut stream, root, &path, &head, server.miss, failed).await;
 }
 
-/// The dev loop's last build failed with `message`, and this endpoint is on
-/// `port` — which the page it answers with connects back to.
+/// The dev loop's last build failed with `message`.
 #[derive(Clone, Copy)]
 struct Failed<'a> {
     message: &'a str,
-    port: u16,
 }
 
 /// An error answer: `text/plain` with the length a GET would carry, and no
@@ -770,7 +765,7 @@ async fn respond_build_failed(stream: &mut TcpStream, head_only: bool, failed: F
          </head>\n<body>\n<main>\n<h1>Build failed &#8212; fix and save</h1>\n\
          <pre id=\"__esdev_err_pre\">{message}</pre>\n</main>\n\
          <script>(function(){{var wait=250;function open(){{\
-         var s=new WebSocket((location.protocol===\"https:\"?\"wss://\":\"ws://\")+location.hostname+\":{port}{path}\");\
+         var s=new WebSocket((location.protocol===\"https:\"?\"wss://\":\"ws://\")+location.host+\"{path}\");\
          s.onopen=function(){{wait=250;}};\
          s.onmessage=function(e){{var m;try{{m=JSON.parse(e.data);}}catch(_){{return;}}\
          if(m.type===\"error\"){{document.getElementById(\"__esdev_err_pre\").textContent=m.message||\"\";return;}}\
@@ -779,7 +774,6 @@ async fn respond_build_failed(stream: &mut TcpStream, head_only: bool, failed: F
          s.onerror=function(){{s.close();}};}}open();}})();</script>\n\
          </body>\n</html>\n",
         message = escape_html(failed.message),
-        port = failed.port,
         path = HMR_PATH,
     );
     let head = format!(

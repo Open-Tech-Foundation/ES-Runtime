@@ -380,6 +380,7 @@ pub fn run_site() -> crate::contract::Site {
     crate::contract::Site {
         command: Some("run"),
         platform: Some("server"),
+        sourcemap: true,
         ..crate::contract::Site::default()
     }
 }

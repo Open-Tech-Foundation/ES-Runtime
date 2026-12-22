@@ -301,7 +301,10 @@ fn ci_never_creates_a_missing_snapshot() {
         .expect("spawn esdev test --ci");
     let text = stdout(&out);
     assert!(!out.status.success(), "CI must reject missing snapshots");
-    assert!(text.contains("--ci does not write them"), "{text}");
+    assert!(
+        text.contains("or the CI environment variable) does not write them"),
+        "{text}"
+    );
     assert!(
         !dir.join("__snapshots__/ci.test.mjs.snap").exists(),
         "CI wrote a snapshot:\n{text}"
@@ -443,7 +446,7 @@ fn snapshots_number_hints_and_honor_the_ci_environment() {
         .expect("run CI test");
     assert!(!ci.status.success(), "CI must reject a missing snapshot");
     assert!(
-        stdout(&ci).contains("--ci does not write them"),
+        stdout(&ci).contains("or the CI environment variable) does not write them"),
         "{}",
         stdout(&ci)
     );

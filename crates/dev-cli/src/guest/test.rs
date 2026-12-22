@@ -262,12 +262,21 @@ fn snapshot_accept_hint(ci: bool, file: &std::path::Path) -> String {
     } else {
         format!(
             "\naccept with: esdev test --update-snapshots --file={}",
-            file.file_name()
-                .unwrap_or(file.as_os_str())
-                .to_string_lossy()
+            // As it is reached from here, which is what `--file` takes: a bare
+            // name is only right for a file in the current directory.
+            std::env::current_dir()
+                .ok()
+                .and_then(|cwd| file.strip_prefix(cwd).ok())
+                .unwrap_or(file)
+                .display()
         )
     }
 }
+
+/// Why a missing snapshot was not written. Names both ways a run comes to be
+/// one, because the variable is set by the machine and not by the reader.
+pub const CI_WRITES_NONE: &str =
+    "a run in CI (--ci, or the CI environment variable) does not write them";
 
 fn file_snapshot_path(test_file: &std::path::Path, name: &str) -> Result<PathBuf, String> {
     let path = std::path::Path::new(name);
@@ -583,9 +592,7 @@ fn check_snapshot_in(
             }
             None if state.ci => {
                 count(&mut state.counts, case_id, false);
-                Err(format!(
-                    "no stored snapshot: {key}; --ci does not write them"
-                ))
+                Err(format!("no stored snapshot: {key}; {CI_WRITES_NONE}"))
             }
             Some(_) => {
                 snapshots
@@ -654,7 +661,7 @@ fn check_file_snapshot_in(
             None if state.ci => {
                 count(&mut state.counts, case_id, false);
                 Err(format!(
-                    "no stored file snapshot: {}; --ci does not write them",
+                    "no stored file snapshot: {}; {CI_WRITES_NONE}",
                     path.display()
                 ))
             }
@@ -718,9 +725,7 @@ fn check_inline_in(
         }
         None if state.ci => {
             count(&mut state.counts, case_id, false);
-            Err(format!(
-                "no inline snapshot; --ci does not write them\n{at}"
-            ))
+            Err(format!("no inline snapshot; {CI_WRITES_NONE}\n{at}"))
         }
         existing => {
             let Some((path, line, column)) = caller else {
@@ -786,37 +791,9 @@ fn caller(stack: &str) -> Option<(PathBuf, u32, u32)> {
 /// snapshots. A failure with no frame in a file (a test that never finished),
 /// or a file that is no longer there, gets no frame rather than a guessed one.
 fn code_frame(detail: &str) -> Option<String> {
-    use std::fmt::Write as _;
     let (path, line, column) = caller(detail)?;
     let source = std::fs::read_to_string(path).ok()?;
-    let lines: Vec<&str> = source.lines().collect();
-    let failed = (line as usize).checked_sub(1)?;
-    let current = *lines.get(failed)?;
-    let width = line.to_string().len();
-    let mut out = String::new();
-    let first = failed.saturating_sub(2);
-    for (number, text) in lines[first..=failed].iter().enumerate() {
-        let number = first + number;
-        let marker = if number == failed { ">" } else { " " };
-        let _ = writeln!(
-            out,
-            "  {marker} {:>width$} | {text}",
-            number + 1,
-            width = width
-        );
-    }
-    let column = (column as usize)
-        .saturating_sub(1)
-        .min(current.chars().count());
-    let _ = writeln!(
-        out,
-        "    {:>width$} | {:column$}^",
-        "",
-        "",
-        width = width,
-        column = column
-    );
-    Some(out)
+    crate::frame::around(&source, line as usize, column as usize)
 }
 
 fn text_snapshot(bytes: &[u8]) -> Option<&str> {
@@ -1589,14 +1566,24 @@ fn counts(cases: &[Case]) -> (usize, usize) {
 
 /// Writes this process's pass and fail counts for the parent that ran it,
 /// which adds them up — what `--bail` counts across files.
-pub fn write_summary(path: &std::path::Path, file: &str) {
-    let (passed, failed) = CASES.with_borrow(|cases| counts(cases));
+///
+/// `ended` is why the file stopped before its tests were done, when it did:
+/// one more failure, beside whatever had already finished.
+pub fn write_summary(path: &std::path::Path, file: &str, ended: Option<&str>) {
+    let (passed, mut failed) = CASES.with_borrow(|cases| counts(cases));
+    let mut result = file_result(file, file);
+    if let Some(why) = ended {
+        failed += 1;
+        result.cases.extend(
+            crate::report::FileResult::broken(file.to_string(), file.to_string(), why).cases,
+        );
+    }
     let _ = std::fs::write(
         path,
         serde_json::json!({
             "passed": passed,
             "failed": failed,
-            "result": file_result(file, file),
+            "result": result,
         })
         .to_string(),
     );

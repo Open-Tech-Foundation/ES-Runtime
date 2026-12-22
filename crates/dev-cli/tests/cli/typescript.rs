@@ -209,3 +209,36 @@ fn a_javascript_file_keeps_its_own_line_numbers() {
     // The throw is on line 5 of the file as written.
     assert!(stderr(&out).contains(":5:"), "{}", stderr(&out));
 }
+
+/// A file that does not parse is named with the line and column, and shown:
+/// run by itself, imported, or as a test.
+#[test]
+fn a_syntax_error_says_where_it_is() {
+    let dir = build_dir("syntax_error_place");
+    write_in(&dir, "bad.ts", "const a: number = 1;\nconst b = = 2;\n");
+    write_in(&dir, "imports.mjs", "import './bad.ts';\n");
+    write_in(
+        &dir,
+        "bad.test.ts",
+        "const a: number = 1;\nconst b = = 2;\n",
+    );
+    write_in(&dir, "plain.mjs", "const a = 1;\nconst b = = 2;\n");
+    let run = |args: &[&str]| {
+        let out = esdev_in(&dir).args(args).output().expect("spawn esdev");
+        assert!(!out.status.success(), "{args:?}");
+        stderr(&out)
+    };
+    for (args, file) in [
+        (&["bad.ts"][..], "bad.ts"),
+        (&["imports.mjs"][..], "bad.ts"),
+        (&["test", "bad.test.ts"][..], "bad.test.ts"),
+    ] {
+        let text = run(args);
+        assert!(text.contains(&format!("{file}:2:11")), "{args:?}: {text}");
+        assert!(text.contains("> 2 | const b = = 2;"), "{args:?}: {text}");
+    }
+    // Plain JavaScript is the engine's to parse, and says the same place.
+    let text = run(&["plain.mjs"]);
+    assert!(text.contains("plain.mjs:2:11"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

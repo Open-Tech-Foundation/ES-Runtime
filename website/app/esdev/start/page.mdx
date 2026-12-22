@@ -109,6 +109,11 @@ as `.dev/dist/server.js`), so a save never overwrites the deployment. Run
 [`esdev build`](/esdev/build) again before deploying — `dist/` is only ever
 a release build now.
 
+A changed module is a new file there, since its name carries a hash. esdev
+keeps the last few versions, so a tab that is still open finds its own, and
+removes the rest. It only removes files it wrote: what your server stores under
+`.dev/` stays.
+
 ```json
 "dev": { "outDir": "tmp-dev" }
 ```
@@ -170,23 +175,24 @@ than holding its port.
 
 ## The update channel
 
-Every built document gets a WebSocket to `/@esdev/hmr` on esdev's port, at
-the page's own host — so a phone on your network, or a forwarded port, gets
-updates as `localhost` does. It acts on a module patch, stylesheet swap,
+Every built document gets a WebSocket to `/@esdev/hmr`. A page esdev serves (a
+`web` entry) connects to the address it was loaded from, so a phone on your
+network, a port mapped by a container and a reverse proxy all get updates as
+`localhost` does. A proxy has to pass WebSocket upgrades. It acts on a module patch, stylesheet swap,
 or reload. It is esdev's endpoint rather than your application's, so nothing
 dev-only reaches your source and the file you edit is never written to.
 
 An update is sent **after** a restart finishes. The client reconnects on its
 own, backing off to a 5 s ceiling, because a restarted dev server is ordinary.
-The port is written into the document when it is built, so this works while the
-endpoint keeps the same port. If you stop and start esdev again and its
-unpinned endpoint chooses a different port, reload the page; the old document
-cannot discover that new endpoint. For a frontend project, use `--port=<n>` to
-pin the endpoint.
+
+A page your own server renders is on that server's port, which has no update
+channel. It connects to esdev's port at the page's host instead: a free port,
+chosen at each start and written into the document. Reload the page after
+restarting esdev. A container cannot map a port that is not known beforehand, so
+such a page does not update from outside one.
 
 esdev's listeners — the web entry's and the update channel — are on loopback.
-`esdev start --host` opens them to the network, for a phone or a container;
-forward the update channel's port too, which the banner names. A server's own
+`esdev start --host` opens them to the network, for a phone or a container. A server's own
 binding is its `serve()` call, as in production.
 
 ### Which names it answers to

@@ -477,7 +477,8 @@ impl Check<'_> {
         let Ok(stored) = std::fs::read(self.reference) else {
             if self.ci {
                 return Some(format!(
-                    "no reference screenshot at {shown}; --ci does not write them"
+                    "no reference screenshot at {shown}; {}",
+                    crate::guest::test::CI_WRITES_NONE
                 ));
             }
             if let Err(err) = write_reference() {

@@ -202,6 +202,9 @@ heap or calls `exit()` must not decide the fate of the others, and a global left
 behind by one must not be visible to the next. Each file gets its own process —
 the prelude snapshot makes that cheap.
 
+A file that calls `exit()` fails, `exit(0)` included: the tests after the call
+did not run. The ones that finished are still reported.
+
 `--file=<path>` is what a child is invoked with, and is equally a supported way
 to run one file by hand.
 

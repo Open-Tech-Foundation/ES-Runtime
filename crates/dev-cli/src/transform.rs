@@ -641,11 +641,28 @@ fn is_inline(path: &str) -> bool {
 /// The first error-severity diagnostic, formatted, or `None` if the batch holds
 /// only advisories. The first is the one that matters — the rest are usually
 /// cascades from it.
-fn first_error(diagnostics: &[oxc::diagnostics::OxcDiagnostic]) -> Option<String> {
-    diagnostics
+///
+/// With where it is, when the diagnostic says: the message alone ("Unexpected
+/// token") leaves the reader to find it by eye, and in an imported module does
+/// not even say in which file.
+fn first_error(
+    diagnostics: &[oxc::diagnostics::OxcDiagnostic],
+    path: &Path,
+    source: &str,
+) -> Option<String> {
+    let error = diagnostics
         .iter()
-        .find(|d| d.severity == oxc::diagnostics::Severity::Error)
-        .map(|d| format!("{d}"))
+        .find(|d| d.severity == oxc::diagnostics::Severity::Error)?;
+    let Some(label) = error.labels.first() else {
+        return Some(format!("{error}\n    at {}", path.display()));
+    };
+    let (line, column) = crate::frame::position(source, label.offset() as usize);
+    let frame = crate::frame::around(source, line, column).unwrap_or_default();
+    Some(format!(
+        "{error}\n    at {}:{line}:{column}\n{}",
+        path.display(),
+        frame.trim_end()
+    ))
 }
 
 impl SourceTransform for TypeStripper {
@@ -804,7 +821,7 @@ impl TypeStripper {
         // Only genuine errors stop the run: the parser also reports advisory
         // diagnostics, and refusing to run a file over one of those would be a
         // typechecker's behaviour, which this deliberately is not.
-        if let Some(error) = first_error(&parsed.diagnostics) {
+        if let Some(error) = first_error(&parsed.diagnostics, path, &source) {
             return Err(error);
         }
         let mut program = parsed.program;
@@ -881,7 +898,7 @@ impl TypeStripper {
             }
             let result = Transformer::new(&allocator, path, &TransformOptions::default())
                 .build_with_scoping(scoping, &mut program);
-            if let Some(error) = first_error(&result.diagnostics) {
+            if let Some(error) = first_error(&result.diagnostics, path, &source) {
                 return Err(error);
             }
             let (code, map) = print(&program, path, registration);
@@ -893,7 +910,7 @@ impl TypeStripper {
         };
         let result =
             Transformer::new(&allocator, path, &options).build_with_scoping(scoping, &mut program);
-        if let Some(error) = first_error(&result.diagnostics) {
+        if let Some(error) = first_error(&result.diagnostics, path, &source) {
             return Err(error);
         }
 

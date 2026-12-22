@@ -209,6 +209,7 @@ pub fn site(dom: bool) -> crate::contract::Site {
     crate::contract::Site {
         command: Some("test"),
         platform: Some(if dom { "browser" } else { "server" }),
+        sourcemap: true,
         ..crate::contract::Site::default()
     }
 }

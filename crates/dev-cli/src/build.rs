@@ -388,6 +388,12 @@ pub fn sourcemap_for(target: &crate::config::Target, dev: bool) -> Option<String
     }
 }
 
+/// Whether a build under this source-map setting writes any: `"none"` is a
+/// setting too, and the one that turns the dev loop's own off.
+pub fn writes_maps(sourcemap: Option<&str>) -> bool {
+    sourcemap.is_some_and(|kind| kind != "none")
+}
+
 /// Where a bundle goes when `--out` did not say.
 fn default_out(entry: &str) -> PathBuf {
     let stem = Path::new(entry)
@@ -1417,6 +1423,11 @@ pub async fn build(config: BuildConfig) -> Result<Built, String> {
     // every shape this command takes: the one `--out` named, the one a target's
     // `outDir` named, or the parent of the single file `--out` wrote.
     assets.write(&cwd.join(&out_dir).join(crate::assets::ASSET_DIR))?;
+    // A library's chunks are named after their sources, so a rebuild overwrites
+    // them.
+    if config.dev && !config.lib {
+        crate::stale::sweep(&cwd.join(&out_dir), &config.source, hashed_names(&produced));
+    }
 
     if !config.lib {
         // `[name].js` is a pattern, not a filename, so the directory case is
@@ -1734,6 +1745,13 @@ pub async fn bundle_browser_entries(
     // writes everything hashed under one `assets/`, and an imported file is one
     // more hashed thing.
     let emitted = assets.write(out_dir)?;
+    if dev {
+        crate::stale::sweep(
+            out_dir,
+            &names.join(","),
+            hashed_names(&produced).chain(assets.take().into_iter().map(|asset| asset.name)),
+        );
+    }
 
     let mut written = Vec::new();
     for name in names {
@@ -1765,6 +1783,18 @@ pub async fn bundle_browser_entries(
         sheets: styles,
         assets: emitted,
         produced,
+    })
+}
+
+/// The files of a dev build whose names carry a hash, with the map a chunk may
+/// have beside it. An entry's name is stable, so a rebuild overwrites it.
+fn hashed_names(produced: &[crate::contract::Output]) -> impl Iterator<Item = String> + '_ {
+    produced.iter().flat_map(|output| match output {
+        crate::contract::Output::Chunk { is_entry: true, .. } => Vec::new(),
+        crate::contract::Output::Chunk { file_name, .. } => {
+            vec![file_name.clone(), format!("{file_name}.map")]
+        }
+        crate::contract::Output::Asset { file_name } => vec![file_name.clone()],
     })
 }
 
@@ -2348,6 +2378,10 @@ pub struct Dev {
     /// The port esdev's own endpoint is on, so a document can be given the few
     /// lines that reload it.
     pub reload_port: u16,
+    /// Whether that endpoint is also what serves the page (a `web` entry). The
+    /// page then connects back to the address it was loaded from, which is the
+    /// only one that is right behind a mapped port or a reverse proxy.
+    pub serves_page: bool,
     /// Whether to build the browser bundle in rolldown's dev mode — modules
     /// registered with a runtime instead of scope-hoisted into one another, and
     /// `import.meta.hot` on each.
@@ -2411,6 +2445,7 @@ pub async fn run(request: BuildRequest) -> Result<Vec<ServerOutput>, String> {
             let site = crate::contract::Site {
                 command: Some("build"),
                 platform: Some(config.platform.name()),
+                sourcemap: writes_maps(config.sourcemap.as_deref()),
                 ..crate::contract::Site::default()
             };
             config.plugins = host
@@ -2554,6 +2589,7 @@ async fn build_targets(
             target: Some(target.name.clone()),
             hot: project.dev.as_ref().is_some_and(|dev| dev.hot)
                 && platform == crate::config::Platform::Browser,
+            sourcemap: writes_maps(sourcemap_for(target, project.dev.is_some()).as_deref()),
         };
         let plugins = host
             .as_ref()
@@ -2773,6 +2809,9 @@ async fn build_targets(
     {
         let site = crate::contract::Site {
             command: Some("build"),
+            sourcemap: selected
+                .iter()
+                .any(|target| writes_maps(sourcemap_for(target, false).as_deref())),
             ..crate::contract::Site::default()
         };
         finish(&host.passes(&site), &finished, &settings.source.root)

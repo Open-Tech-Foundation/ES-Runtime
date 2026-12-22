@@ -5834,3 +5834,18 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Rejected:** a second option beside the cache size, which would say the same thing. Turning the cache off when a pooler is suspected: it cannot be told reliably, and a restarted server looks the same. Naming a statement by a hash of its text: two clients would share it, and the same text can mean different tables under another `search_path`.
 
 **Consequences:** `packages/postgres/test/pooler.sh` runs both kinds of pooler in CI.
+
+### D294 — The dev loop deletes its own old chunks, by a record of what it wrote · *Accepted (2026-12-23)* · *extends D62*
+
+**Context:** `esdev start` writes in place, under a page that is running, and a chunk's name carries a hash of its content. So each edit left a file behind: this project's own site had about 9,000 of them, 648 MB, under `.dev/dist/assets`.
+
+**Decision:**
+
+- **Each output directory holds a record, `.esdev-chunks`, of the hashed names esdev wrote there,** and only a recorded name is deleted. The application's server runs out of the same directory and may keep data in it.
+- **A chunk is kept for eight more builds that changed the output,** counted per build target. An open tab may not have loaded it yet. A save that changes nothing ages nothing.
+- **What an earlier session left goes after the first build that works,** hot patches included, which are numbered from zero each session.
+- **A directory with no record is swept once,** by a hashed `.js` name *and* a mark rolldown leaves in an unminified chunk. A file without the mark stays.
+
+**Compared:** Vite serves development modules from memory and has no such directory; webpack's `output.clean` empties the output directory, which would take a server's data with it.
+
+**Rejected:** emptying `.dev` at startup, for that reason. Deleting by name alone, since a name with eight characters after a dash is not proof of who wrote it. Dropping the hash in development: a shared chunk that changes under one name is a browser running halves of two builds.

@@ -294,6 +294,7 @@ async fn run(
     // they came from outlive them.
     let site = contract::Site {
         platform: options.bundler.platform.platform_name(),
+        sourcemap: crate::build::writes_maps(output.sourcemap.as_deref()),
         ..contract::Site::default()
     };
     plugins.extend(options.plugins.iter().map(|declared| {

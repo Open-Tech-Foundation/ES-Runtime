@@ -110,7 +110,7 @@ test("written by another runner", () => {
         .expect("spawn esdev test --ci");
     assert!(!ci.status.success());
     assert!(
-        stdout(&ci).contains("no inline snapshot; --ci does not write them"),
+        stdout(&ci).contains("no inline snapshot; a run in CI (--ci, or the CI environment variable) does not write them"),
         "{}",
         stdout(&ci)
     );
@@ -202,5 +202,38 @@ test("written by another runner", () => {
         "{}",
         stdout(&looped)
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The command a failure offers works as printed, for a file in a directory
+/// too.
+#[test]
+fn the_accept_hint_names_the_file_as_it_is_reached() {
+    let dir = build_dir("t_snapshot_hint");
+    std::fs::create_dir_all(dir.join("tests")).expect("create tests");
+    let write = |value: u8| {
+        write_in(
+            &dir,
+            "tests/snap.test.mjs",
+            &format!(
+                "import {{ test, expect }} from 'runtime:test';\n\
+                 test('s', () => expect({{ v: {value} }}).toMatchSnapshot());\n"
+            ),
+        )
+    };
+    let run = |args: &[&str]| esdev_in(&dir).args(args).output().expect("spawn esdev");
+    write(1);
+    assert!(run(&["test"]).status.success());
+    write(2);
+    let out = run(&["test"]);
+    let text = stdout(&out);
+    let hint = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("accept with: esdev "))
+        .unwrap_or_else(|| panic!("no hint: {text}"));
+    let args: Vec<&str> = hint.split_whitespace().collect();
+    let accepted = run(&args);
+    assert!(accepted.status.success(), "{hint}: {}", stderr(&accepted));
+    assert!(run(&["test"]).status.success());
     let _ = std::fs::remove_dir_all(&dir);
 }
