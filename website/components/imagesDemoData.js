@@ -45,7 +45,7 @@ export default {
     "format": "webp",
     "width": 480,
     "height": 480,
-    "bytes": 48352,
+    "bytes": 49016,
     "frames": 1
   },
   "rotated": {

@@ -44,7 +44,7 @@ const facts = (out) => `${out.format} · ${out.width}×${out.height} · ${size(o
 
 const ALT = {
   thumb: "The Cosmic Cliffs of the Carina Nebula, cropped to a square thumbnail.",
-  watermark: "The square thumbnail with the ES Runtime mark in its lower-right corner.",
+  watermark: "The square thumbnail with the ES Runtime mark in its lower-right corner and the photo's credit written along the bottom.",
   rotate: "A square crop of the nebula rotated 12 degrees, its corners transparent.",
   animated: "An animation panning slowly along the nebula's cliffs and back.",
 };
@@ -96,6 +96,7 @@ export default function ImagesDemo() {
             <span className={K}>await new</span> <span className={F}>Image</span>(upload){"\n"}
             {"  "}.<span className={F}>resize</span>(<span className={N}>480</span>, <span className={N}>480</span>, {"{ "}fit: <span className={S}>"cover"</span>{" })\n"}
             {"  "}.<span className={F}>composite</span>([{"{ "}input: logo, gravity: <span className={S}>"southeast"</span>{" }])\n"}
+            {"  "}.<span className={F}>draw</span>([{"{ "}text: {"{ "}text: <span className={S}>"© NASA, ESA, CSA, STScI"</span>, x: <span className={N}>16</span>, y: <span className={N}>441</span>, font: <span className={S}>"600 14px sans-serif"</span>, fill: <span className={S}>"white"</span>{" } }])\n"}
             {"  "}.<span className={F}>webp</span>(){"\n"}
             {"  "}.<span className={F}>bytes</span>();
           </code>
@@ -136,7 +137,7 @@ export default function ImagesDemo() {
           {tab === "thumb"
             ? `From a ${DATA.source.width}×${DATA.source.height} JPEG of ${size(DATA.source.bytes)}: one chain, and the format is one method.`
             : tab === "watermark"
-              ? "An overlay is any image or another chain, placed by gravity or by offset, with sharp's 25 blend modes."
+              ? "Overlay any image or chain by gravity or offset, then draw text and shapes over it: fonts shaped for every script, translucency mixed as a browser mixes it."
               : tab === "rotate"
                 ? "Any angle, onto the rotated image's bounding box. Multiples of 90 stay exact quarter turns."
                 : `Every step runs on every frame: a ${DATA.animated.input.frames}-frame GIF of ${size(DATA.animated.input.bytes)} becomes an animated WebP that keeps all ${DATA.animated.output.frames}.`}

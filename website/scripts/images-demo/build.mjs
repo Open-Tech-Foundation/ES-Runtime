@@ -134,11 +134,18 @@ for (const [format, ext, options] of [
   formats[format] = await save(`thumb.${ext}`, thumb[format](options));
 }
 
-// 2. A watermark in the corner, inset by a transparent margin.
+// 2. A watermark: the mark in the corner, inset by a transparent margin, and
+//    the photo's credit drawn as text along the bottom on a translucent band.
 const mark = logo(72).extend({ right: 16, bottom: 16, background: "#0000" });
 const watermark = await save(
   "watermark.webp",
-  thumb.composite([{ input: mark, gravity: "southeast" }]).webp(),
+  thumb
+    .composite([{ input: mark, gravity: "southeast" }])
+    .draw([
+      { rect: { x: 16, y: 436, width: 236, height: 28, radius: 14, fill: "rgb(0 0 0 / 0.55)" } },
+      { text: { text: "© NASA, ESA, CSA, STScI", x: 16, y: 441, width: 236, align: "center", font: "600 14px sans-serif", fill: "white" } },
+    ])
+    .webp(),
 );
 
 // 3. Any angle, onto a transparent background.

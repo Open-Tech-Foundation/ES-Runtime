@@ -492,7 +492,7 @@ export default function HomePage() {
               Images, without native code
             </h2>
             <p className="mt-4 text-lg text-zinc-600 dark:text-zinc-400">
-              Resize, convert, watermark, rotate and animate with runtime:images. No sharp, no libvips.
+              Resize, convert, watermark with text or images, rotate and animate with runtime:images. No sharp, no libvips.
             </p>
           </div>
           <div className="mx-auto max-w-5xl rounded-2xl bg-zinc-900 p-6 shadow-xl ring-1 ring-white/10 sm:p-8 dark:shadow-none">
