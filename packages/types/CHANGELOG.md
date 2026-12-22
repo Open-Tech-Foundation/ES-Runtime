@@ -13,6 +13,8 @@ itself.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-22
+
 ### Added
 
 - `executeScript()` on `SqliteConnection`, and `SqlitePooled`, the type of a

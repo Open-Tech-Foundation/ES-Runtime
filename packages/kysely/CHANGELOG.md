@@ -10,6 +10,8 @@ Kysely version it adapts is in the import path. See the root
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-22
+
 ### Added
 
 - The `@opentf/esrun-kysely` package (DECISIONS D284, D290): `dialect()` for

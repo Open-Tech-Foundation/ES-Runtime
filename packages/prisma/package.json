@@ -1,6 +1,6 @@
 {
   "name": "@opentf/esrun-prisma",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Prisma ORM on esrun: PostgreSQL, MySQL, MariaDB and SQLite through runtime:db.",
   "type": "module",
   "sideEffects": false,

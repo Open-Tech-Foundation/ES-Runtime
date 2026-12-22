@@ -10,6 +10,8 @@ Drizzle version it adapts is in the import path. See the root
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-22
+
 ### Added
 
 - The `@opentf/esrun-drizzle` package (DECISIONS D284, D288, D289): Drizzle ORM 0.45 over

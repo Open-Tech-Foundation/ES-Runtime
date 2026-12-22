@@ -11,6 +11,8 @@ here, without an esdev release.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
 ### Added
 
 - **An `h3` project template.** `esdev create my-app --template=h3` scaffolds

@@ -11,6 +11,8 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-22
+
 ### Added
 
 - **`rows.outcome` on `mysql` results (D288).** A statement that returns no

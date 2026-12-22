@@ -1,6 +1,6 @@
 {
   "name": "@opentf/esrun-kysely",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Kysely on esrun: PostgreSQL, CockroachDB, MySQL, MariaDB and SQLite through runtime:db.",
   "type": "module",
   "sideEffects": false,
