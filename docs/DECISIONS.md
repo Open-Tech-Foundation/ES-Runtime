@@ -5721,3 +5721,13 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - **A script is not wrapped in a transaction.** It is what SQLite does with one, and a script may hold its own `BEGIN`.
 
 **Rejected:** running every statement from `execute`. One set of parameters and one `changes` cannot describe several statements, a query that lets a second statement through is what SQL injection needs, and it would make SQLite the one backend that takes such a text.
+
+### D286 — SQLite statements are parsed through our own dialect, to give an `UPDATE` or `DELETE` target its lower-case name · *Accepted (2026-12-22)* · *amends D56*
+
+**Context:** `turso_core` 0.8.4 records an `UPDATE` or `DELETE` target under the name as written and looks a qualified column up in lower case, so `UPDATE User SET v = 1 WHERE User.id = 1` is "no such table: user". `SELECT` and upserts are not affected, nor are tables named in lower case. Found running Prisma (D284), which names tables after models and qualifies every column; Drizzle writes the same SQL. 0.9.0-pre.10 has the same code.
+
+**Decision (maintainer, 2026-12-22):** the engine takes a `Dialect`, and parses every statement through it: a first prepare, a script, and a re-prepare after the schema changed. Ours is SQLite's own, except that an `UPDATE` or `DELETE` target with a capital in its name gets that name in lower case as its alias, which is the name the lookup uses.
+
+**Rejected:** rewriting the SQL text, in the runtime or in each adapter, which means finding the target in text the engine is about to parse anyway. A vendored `turso_core`, a large crate to carry for one line.
+
+**Consequences:** a statement inside a trigger is still affected, since the parsed form of a trigger's `UPDATE` has no place for an alias. The dialect goes when the engine folds the name itself; `update_and_delete_find_columns_of_a_table_with_capitals_in_its_name` says whether it does.

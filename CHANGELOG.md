@@ -138,6 +138,10 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **SQLite `UPDATE` and `DELETE` find columns written as `User.id` when the table
+  has a capital in its name (D286).** They failed with "no such table: user".
+  Statements inside a trigger still do.
+
 - **A `runtime:db` pool keeps to its `max`.** An idle connection being checked
   before reuse was not counted, so every burst of calls could open more: a pool
   of 4 reached 9 after two bursts of 12.

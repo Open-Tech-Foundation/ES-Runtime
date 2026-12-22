@@ -40,12 +40,15 @@ use es_runtime_providers::{
 };
 #[cfg(unix)]
 use turso_core::CompletionError;
+use turso_core::schema::{BTreeTable, Schema};
 use turso_core::types::Text;
 use turso_core::{
-    Clock, Completion, Connection, Database, DatabaseOpts, EncryptionKey, EncryptionOpts, File, IO,
-    LimboError, MemoryIO, MonotonicInstant, NonNan, Numeric, OpenFlags, OpenOptions, PlatformIO,
-    SqliteDialect, Statement, StepResult, TempStore, Value as TursoValue, WallClockInstant,
+    Clock, Completion, Connection, Database, DatabaseOpts, Dialect, EncryptionKey, EncryptionOpts,
+    File, Func, IO, LimboError, MemoryIO, MonotonicInstant, NonNan, Numeric, OpenFlags,
+    OpenOptions, PlatformIO, SqliteDialect, Statement, StepResult, TempStore, Value as TursoValue,
+    WallClockInstant,
 };
+use turso_parser::ast::{Cmd, CreateTableBody, Name, QualifiedName, Stmt, Update};
 
 use crate::jail::Jail;
 #[cfg(unix)]
@@ -544,7 +547,7 @@ impl EmbeddedDb for SystemEmbeddedDb {
                     cipher: opts.cipher.unwrap_or_else(|| "aes256gcm".to_string()),
                     hexkey,
                 });
-                let mut open = OpenOptions::new(Arc::new(SqliteDialect)).flags(flags);
+                let mut open = OpenOptions::new(Arc::new(EsrunSqlite)).flags(flags);
                 if let Some(encryption) = encryption {
                     // The engine refuses an encrypted open unless the feature
                     // is switched on for the database as well as configured on
@@ -857,7 +860,7 @@ impl EmbeddedDb for SystemEmbeddedDb {
 /// Nothing here touches the filesystem, so nothing here consults the jail.
 fn open_in_memory(opts: &EmbeddedDbOptions) -> Result<ConnEntry, ProviderError> {
     let io: Arc<dyn IO> = Arc::new(MemoryIO::new());
-    let mut open = OpenOptions::new(Arc::new(SqliteDialect)).flags(OpenFlags::Create);
+    let mut open = OpenOptions::new(Arc::new(EsrunSqlite)).flags(OpenFlags::Create);
     if let Some(hexkey) = opts.hex_key.clone() {
         open = open
             .encryption(EncryptionOpts {
@@ -1136,6 +1139,74 @@ where
     }
 }
 
+/// SQLite as the engine speaks it, with one defect worked around (D286).
+///
+/// `UPDATE` and `DELETE` record their table under the name as it was written,
+/// and a column's `User.id` is looked up in lower case, so with a capital in
+/// the name every such column is "no such table: user". The lookup goes by the
+/// alias when there is one. Giving the statement a lower-case alias is the name
+/// it should have been recorded under. The engine parses through here for a
+/// first prepare, a script, and a re-prepare after the schema changed.
+struct EsrunSqlite;
+
+impl Dialect for EsrunSqlite {
+    fn name(&self) -> &'static str {
+        SqliteDialect.name()
+    }
+
+    fn parse(&self, sql: &str) -> turso_core::Result<(Option<Cmd>, usize)> {
+        let (mut cmd, end) = SqliteDialect.parse(sql)?;
+        if let Some(Cmd::Stmt(stmt) | Cmd::Explain(stmt) | Cmd::ExplainQueryPlan { stmt, .. }) =
+            &mut cmd
+            && let Stmt::Update(Update { tbl_name, .. }) | Stmt::Delete { tbl_name, .. } = stmt
+        {
+            let written = tbl_name.identifier();
+            let normal = written.to_ascii_lowercase();
+            if normal != written {
+                tbl_name.alias = Some(Name::exact(normal));
+            }
+        }
+        Ok((cmd, end))
+    }
+
+    fn parse_table_sql(&self, sql: &str, root_page: i64) -> turso_core::Result<BTreeTable> {
+        SqliteDialect.parse_table_sql(sql, root_page)
+    }
+
+    fn parse_table_sql_ast(&self, sql: &str) -> turso_core::Result<Stmt> {
+        SqliteDialect.parse_table_sql_ast(sql)
+    }
+
+    fn table_sql_for_replay(&self, sql: &str) -> turso_core::Result<String> {
+        SqliteDialect.table_sql_for_replay(sql)
+    }
+
+    fn format_table_sql(
+        &self,
+        input: &str,
+        tbl_name: &QualifiedName,
+        body: &CreateTableBody,
+    ) -> turso_core::Result<String> {
+        SqliteDialect.format_table_sql(input, tbl_name, body)
+    }
+
+    fn format_rewritten_table_sql(&self, stmt: &Stmt) -> turso_core::Result<String> {
+        SqliteDialect.format_rewritten_table_sql(stmt)
+    }
+
+    fn register_catalog(
+        &self,
+        schema: &mut Schema,
+        enable_custom_types: bool,
+    ) -> turso_core::Result<()> {
+        SqliteDialect.register_catalog(schema, enable_custom_types)
+    }
+
+    fn resolve_function(&self, name: &str, arg_count: usize) -> turso_core::Result<Option<Func>> {
+        SqliteDialect.resolve_function(name, arg_count)
+    }
+}
+
 /// Refuses a statement that would reach the filesystem around the jail.
 ///
 /// `VACUUM INTO '<path>'` writes a copy of the database to `<path>` — and
@@ -1149,7 +1220,6 @@ where
 /// Returns how many statements the text holds, counting one the parser cannot
 /// read.
 fn check_statements(sql: &str) -> Result<usize, ProviderError> {
-    use turso_parser::ast::{Cmd, Stmt};
     let mut statements = 0;
     for cmd in turso_parser::parser::Parser::new(sql.as_bytes()) {
         statements += 1;

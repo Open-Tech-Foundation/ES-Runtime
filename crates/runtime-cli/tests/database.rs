@@ -1926,3 +1926,63 @@ fn a_pool_never_exceeds_its_maximum() {
     assert!(out.status.success(), "stderr: {}", stderr(&out));
     assert_eq!(stdout(&out), "3 3 3 0\nbroken\n3 true 0\n0\ntrue\n");
 }
+
+/// The engine recorded an `UPDATE` or `DELETE` target under its written name
+/// and looked its columns up in lower case, so `User.id` was "no such table:
+/// user" — which is how an ORM writes every column.
+#[test]
+fn update_and_delete_find_columns_of_a_table_with_capitals_in_its_name() {
+    let out = run(
+        "capitals",
+        r#"
+        import { connect, sqlite } from "runtime:db";
+        const db = await connect("sqlite:./app.db", { driver: sqlite });
+        await db.executeScript(`
+          CREATE TABLE User (id INTEGER PRIMARY KEY, v INT);
+          CREATE TABLE "Log Book" (id INTEGER PRIMARY KEY, n INT);
+          INSERT INTO User VALUES (1, 1), (2, 2), (3, 3);
+          INSERT INTO "Log Book" VALUES (1, 10);
+        `);
+        const rows = async (q, p) => (await (await db.query(q, p)).toArray()).map((r) => r.values().join(":")).join(" ");
+        for (const q of [
+          'UPDATE User SET v = User.v + 1 WHERE User.id = 1 RETURNING User.v',
+          'UPDATE `main`.`User` SET `v` = `main`.`User`.`v` + 1 WHERE (`main`.`User`.`id` = 1 AND 1=1) RETURNING `v` AS `v`',
+          'UPDATE USER SET v = user.v + 1 WHERE User.id = 1 RETURNING v',
+          'UPDATE User AS U SET v = U.v + 1 WHERE u.id = 1 RETURNING v',
+          'UPDATE User SET v = "Log Book".n FROM "Log Book" WHERE "Log Book".id = User.id RETURNING User.v',
+          'WITH Pick AS (SELECT 2 AS id) UPDATE User SET v = 0 WHERE User.id IN (SELECT id FROM Pick) RETURNING User.id',
+          'UPDATE User SET v = (SELECT max(L.n) FROM "Log Book" L WHERE L.id < User.id) WHERE User.id = 3 RETURNING v',
+          'DELETE FROM "Log Book" WHERE EXISTS (SELECT 1 FROM User WHERE User.id = "Log Book".id) RETURNING id',
+          'DELETE FROM User WHERE User.id = 3 RETURNING User.id',
+        ]) console.log(await rows(q));
+
+        // The cached statement is compiled again when the schema changes.
+        const add = "UPDATE User SET v = User.v + ? WHERE User.id = ?";
+        await db.execute(add, [1, 2]);
+        await db.execute("ALTER TABLE User ADD COLUMN extra TEXT");
+        await db.execute(add, [1, 2]);
+        await db.executeScript("UPDATE User SET v = User.v * 10 WHERE User.id = 2; DELETE FROM User WHERE User.id = 1");
+        console.log(await rows("SELECT User.id, User.v FROM User"));
+        await db.execute("UPDATE User SET v = Nope.v").catch((e) => console.log(e.code));
+        await db.close();
+        "#,
+        &[],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(
+        stdout(&out).lines().collect::<Vec<_>>(),
+        [
+            "2",
+            "3",
+            "4",
+            "5",
+            "10",
+            "2",
+            "10",
+            "1",
+            "3",
+            "2:20",
+            "ERR_DB_UNDEFINED_TABLE"
+        ]
+    );
+}
