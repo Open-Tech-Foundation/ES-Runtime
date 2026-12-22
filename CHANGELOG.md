@@ -138,6 +138,10 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **A `runtime:db` pool keeps to its `max`.** An idle connection being checked
+  before reuse was not counted, so every burst of calls could open more: a pool
+  of 4 reached 9 after two bursts of 12.
+
 - **SQLite no longer skips statements in silence (D285).** `query()`,
   `execute()` and `executeMany()` ran the first statement of
   `INSERT …; INSERT …`, dropped the rest and reported success. Text with more

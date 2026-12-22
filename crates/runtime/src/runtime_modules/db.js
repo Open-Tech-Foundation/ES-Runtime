@@ -1901,11 +1901,22 @@ class Pool {
     for (;;) {
       const entry = this._idle.pop();
       if (entry === undefined) break;
-      if (this._validate === undefined || (await this._validate(entry.resource))) {
-        this._borrowed.add(entry.resource);
-        return entry.resource;
+      const { resource } = entry;
+      // Counted while it is checked. In neither place, it left room for every
+      // other caller of a burst to open one more, past the maximum.
+      this._borrowed.add(resource);
+      let fit = false;
+      try {
+        fit = this._validate === undefined || (await this._validate(resource));
+      } catch (e) {
+        this._borrowed.delete(resource);
+        this._discard(resource);
+        this._wake();
+        throw e;
       }
-      this._discard(entry.resource);
+      if (fit) return resource;
+      this._borrowed.delete(resource);
+      this._discard(resource);
     }
 
     if (this.size < this._max) {

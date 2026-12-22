@@ -1884,3 +1884,45 @@ fn a_script_runs_every_statement_and_reports_each() {
         ]
     );
 }
+
+/// An idle resource being validated was counted neither as idle nor as
+/// borrowed, so each burst of callers opened more, past `max`.
+#[test]
+fn a_pool_never_exceeds_its_maximum() {
+    let out = run(
+        "pool-max",
+        r#"
+        import { Pool, connect, sqlite } from "runtime:db";
+        let open = 0, most = 0, made = 0;
+        const verdicts = [];
+        const pool = new Pool({
+          create: async () => { most = Math.max(most, ++open); return { id: ++made }; },
+          destroy: () => { open--; },
+          validate: async () => { await null; const v = verdicts.shift() ?? true; if (v === "throw") throw new Error("broken"); return v; },
+          max: 3,
+        });
+        const use = async () => { const r = await pool.acquire(); await null; pool.release(r, { clean: true }); };
+        for (let round = 0; round < 5; round++) await Promise.all(Array.from({ length: 10 }, use));
+        console.log(most, pool.size, pool.idle, pool.pending);
+
+        // Ones found unfit, and a check that throws, give their place back.
+        verdicts.push(false, "throw", false);
+        const settled = await Promise.allSettled(Array.from({ length: 10 }, use));
+        console.log(settled.filter((r) => r.status === "rejected").map((r) => r.reason.message).join());
+        await Promise.all(Array.from({ length: 10 }, use));
+        console.log(most, pool.size === open, pool.pending);
+        await pool.close();
+        console.log(open);
+
+        const db = await connect("sqlite:./app.db", { driver: sqlite, pool: { max: 2 } });
+        for (let round = 0; round < 3; round++) {
+          await Promise.all(Array.from({ length: 6 }, () => db.query("SELECT 1")));
+        }
+        console.log(db.size <= 2);
+        await db.close();
+        "#,
+        &[],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(stdout(&out), "3 3 3 0\nbroken\n3 true 0\n0\ntrue\n");
+}
