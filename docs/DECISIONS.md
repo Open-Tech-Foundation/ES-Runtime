@@ -5541,6 +5541,8 @@ The site's WASI reference keeps its promises — preopens isolated from each oth
 
 **Consequences:** a deployment under `cnsa2` can move its private authority to ML-DSA-87 without changing a flag. Nothing changes for a P-384 or RSA deployment.
 
+**Correction (2026-12-22):** narrowing by signature scheme alone was not enough. rustls lists P-256 and P-521 with SHA-384 under `ECDSA_NISTP384_SHA384`, and certificate chains are checked against that whole list, so such authorities were accepted. The profile now narrows by key as well.
+
 ### D279 — `crypto.subtle.getPublicKey` and `SubtleCrypto.supports` · *Accepted (2026-12-09)* · *completes D270*
 
 **Context:** D270 shipped ML-KEM and ML-DSA from the WICG "Modern Algorithms in WebCrypto" draft and deferred its two other additions. Node has had both since v24.7.0. A program migrating to post-quantum algorithms needs `supports` to pick an algorithm without trying it, and `getPublicKey` to publish the public half of a key it holds as non-extractable.

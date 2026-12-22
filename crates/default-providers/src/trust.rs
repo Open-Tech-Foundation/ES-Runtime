@@ -1058,8 +1058,12 @@ pub(crate) mod test_pki {
     }
 
     impl Ca {
+        /// A CA whose key, and every leaf's, is ECDSA P-256.
         pub(crate) fn new(name: &str) -> Ca {
-            Ca::with_key(name, KeyPair::generate().unwrap())
+            Ca::with_key(
+                name,
+                KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap(),
+            )
         }
 
         /// A CA whose key, and every leaf's, is ECDSA P-384 (CNSA, D271).

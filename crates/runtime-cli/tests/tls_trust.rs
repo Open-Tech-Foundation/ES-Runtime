@@ -25,12 +25,14 @@ struct Ca {
 }
 
 impl Ca {
+    /// A CA whose key, and every certificate it issues, is ECDSA P-256.
     fn new(name: &str) -> Ca {
         Self::valid(name, 2020, 2090)
     }
 
     fn valid(name: &str, from: i32, to: i32) -> Ca {
-        Self::with_key(name, from, to, KeyPair::generate().unwrap())
+        let key = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
+        Self::with_key(name, from, to, key)
     }
 
     /// A CA whose key, and every certificate it issues, is ECDSA P-384.
@@ -824,6 +826,26 @@ fn the_cnsa_profile_trusts_a_p384_authority_and_refuses_p256() {
         &all_clients(&p256.localhost(), &[profile, tls_ca(&pem)]),
         REFUSED,
     );
+}
+
+/// The digest does not excuse the key: a P-256 authority that signs with
+/// SHA-384, which `cnsa2` allows for P-384, is refused by every client there and
+/// trusted by default. The PKI is OpenSSL's, committed with its script.
+#[test]
+fn the_cnsa_profile_refuses_a_p256_authority_that_signs_with_sha384() {
+    let dir = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../default-providers/testdata/p256sha384/"
+    );
+    let read = |name: &str| std::fs::read_to_string(format!("{dir}{name}")).unwrap();
+    let server = (read("localhost.pem"), read("localhost.key"));
+    let pem = file("p256sha384-ca.pem", &read("ca.pem"));
+    for (profile, expected) in [("default", TRUSTED), ("cnsa2", REFUSED)] {
+        assert_clients(
+            &all_clients(&server, &[format!("--tls-profile={profile}"), tls_ca(&pem)]),
+            expected,
+        );
+    }
 }
 
 /// An ML-DSA-87 authority (D278) is trusted by `fetch`, `runtime:net` and

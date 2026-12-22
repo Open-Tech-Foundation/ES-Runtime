@@ -102,6 +102,9 @@ namespace) is unstable and may change between minor releases until the API freez
 - **V8 is updated from 152.2 to 158.1,** which brings in its fixes since
   August. `Math.exp` is several times faster. Starting a program takes about
   2 ms longer: V8 now waits for its own measurement of the processor's clock.
+- **`--tls-profile=cnsa2` accepted some keys it should refuse.** A certificate
+  signed by a P-256 or P-521 key with SHA-384 was trusted if its authority was;
+  now P-384 is the only elliptic curve accepted, as documented.
 
 - **Deep data or SQL no longer ends the process on `sqlite` (D292).** Deleting
   the root of a tree about 500 levels deep with `ON DELETE CASCADE` overflowed

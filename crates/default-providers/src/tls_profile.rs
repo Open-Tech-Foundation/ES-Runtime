@@ -17,6 +17,7 @@ use std::sync::{Arc, OnceLock};
 
 use es_runtime_providers::ProviderError;
 use tokio_rustls::rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms, aws_lc_rs};
+use tokio_rustls::rustls::pki_types::{SignatureVerificationAlgorithm, alg_id};
 use tokio_rustls::rustls::{SignatureScheme, SupportedProtocolVersion, version};
 
 /// Which algorithms TLS offers, process-wide.
@@ -105,9 +106,18 @@ const CNSA_SCHEMES: [SignatureScheme; 6] = [
     SignatureScheme::RSA_PKCS1_SHA512,
 ];
 
-/// aws-lc-rs's verification algorithms, narrowed to [`CNSA_SCHEMES`]. Built
-/// once: rustls wants `'static` slices, so the two filtered lists are leaked a
-/// single time for the life of the process.
+/// Whether CNSA allows `algorithm`'s key. A scheme does not settle it: rustls
+/// lists every curve that can sign with SHA-384 under `ECDSA_NISTP384_SHA384`,
+/// because TLS 1.2 names only the digest there, and certificates are checked
+/// against that whole list. P-384 is the only curve CNSA allows.
+fn cnsa_key(algorithm: &dyn SignatureVerificationAlgorithm) -> bool {
+    let key = algorithm.public_key_alg_id();
+    key != alg_id::ECDSA_P256 && key != alg_id::ECDSA_P521
+}
+
+/// aws-lc-rs's verification algorithms, narrowed to [`CNSA_SCHEMES`] and
+/// [`cnsa_key`]. Built once: rustls wants `'static` slices, so the filtered
+/// lists are leaked a single time for the life of the process.
 fn cnsa_signatures() -> WebPkiSupportedAlgorithms {
     static NARROWED: OnceLock<WebPkiSupportedAlgorithms> = OnceLock::new();
     *NARROWED.get_or_init(|| {
@@ -116,7 +126,14 @@ fn cnsa_signatures() -> WebPkiSupportedAlgorithms {
             .mapping
             .iter()
             .filter(|(scheme, _)| CNSA_SCHEMES.contains(scheme))
-            .copied()
+            .map(|(scheme, algorithms)| {
+                let allowed: Vec<_> = algorithms
+                    .iter()
+                    .copied()
+                    .filter(|algorithm| cnsa_key(*algorithm))
+                    .collect();
+                (*scheme, &*Vec::leak(allowed))
+            })
             .collect();
         let mut all = Vec::new();
         for (_, algorithms) in &mapping {
@@ -157,6 +174,27 @@ mod tests {
         assert!(schemes.contains(&SignatureScheme::ML_DSA_87));
         assert!(!schemes.contains(&SignatureScheme::ML_DSA_65));
         assert_eq!(client_versions(TlsProfile::Cnsa2).len(), 1);
+    }
+
+    /// Certificates are checked against `all`, whatever scheme each algorithm
+    /// came from, so every key in it has to be one CNSA allows.
+    #[test]
+    fn the_cnsa_profile_verifies_no_curve_but_p384() {
+        let algorithms = cnsa_signatures();
+        let allowed = [
+            alg_id::ML_DSA_87,
+            alg_id::ECDSA_P384,
+            alg_id::RSA_ENCRYPTION,
+        ];
+        for algorithm in algorithms.all {
+            assert!(
+                allowed.contains(&algorithm.public_key_alg_id()),
+                "{algorithm:?}"
+            );
+        }
+        for (scheme, algorithms) in algorithms.mapping {
+            assert!(!algorithms.is_empty(), "{scheme:?} has no algorithm left");
+        }
     }
 
     #[test]

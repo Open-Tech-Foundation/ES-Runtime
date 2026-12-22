@@ -299,6 +299,34 @@ mod tests {
             handshake_with(&p256, TlsProfile::Cnsa2, TlsProfile::Cnsa2, None).await,
             None
         );
+        // Nor one a P-256 authority signed with SHA-384, a digest CNSA allows.
+        let cert = include_str!("../testdata/p256sha384/localhost.pem");
+        let key = include_str!("../testdata/p256sha384/localhost.key");
+        let ca = rustls_pemfile_cert(include_str!("../testdata/p256sha384/ca.pem"));
+        assert_eq!(
+            handshake_over(
+                cert,
+                key,
+                ca.clone(),
+                TlsProfile::Cnsa2,
+                TlsProfile::Cnsa2,
+                None
+            )
+            .await,
+            None
+        );
+        assert!(
+            handshake_over(
+                cert,
+                key,
+                ca,
+                TlsProfile::Default,
+                TlsProfile::Default,
+                None
+            )
+            .await
+            .is_some()
+        );
         // The default profile still prefers the hybrid.
         assert_eq!(
             handshake_with(&p256, TlsProfile::Default, TlsProfile::Default, None).await,
