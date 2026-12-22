@@ -4277,7 +4277,9 @@ Deno replaced reqwest in `fetch` with a hyper-util client of its own (deno#24237
 - **aws-lc-rs for RSA**: constant-time, but RSA randomness would leave the Entropy provider; and the `runtime` crate, which has no C today, would gain it.
 - **graviola**: no RSA encryption, so no RSA-OAEP. **ring**: no key generation, no OAEP.
 
-**Consequences:** `rsa` no longer pulls the `digest` 0.10 generation, and the `sha1_rsa` alias is gone. `deny.toml` and `.cargo/audit.toml` keep their exception, because the advisory still lists every version as affected; their reason now records the fix. Revisit at 0.10.0, and when RustSec publishes a patched range.
+**Consequences:** `rsa` no longer pulls the `digest` 0.10 generation, and the `sha1_rsa` alias is gone. `deny.toml` and `.cargo/audit.toml` keep their exception, because the advisory still lists every version as affected; their reason now records the fix. Revisit when RustSec publishes a patched range.
+
+**Update (2026-12-22):** moved to the stable `rsa` 0.10.0; the exact pin is gone. PKCS#1 v1.5 is now behind the crate's `pkcs1v15` feature, which is enabled for RSASSA-PKCS1-v1_5 signatures.
 
 ### D204 — `upgrade` leaves `esrun`; `esdev upgrade` updates both · *Accepted (2026-11-04)* · *supersedes D59's "upgrade stays in esrun" and D77's esrun half*
 

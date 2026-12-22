@@ -60,14 +60,13 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 # V8 bindings (DECISIONS.md D2). Confined to the `engine` crate.
 v8 = "158.1.0"
 # Async runtime + OS CSPRNG, used only by `default-providers` (DECISIONS.md D5).
-tokio = "1.54.1"
+tokio = "1.54.2"
 getrandom = "0.4.3"
 # The WHATWG Encoding Standard: the label table and every decoder `TextDecoder`
 # accepts. The same implementation Firefox ships, so the legacy encodings are
 # the spec's tables rather than a hand-written subset.
 encoding_rs = "0.8.35"
-# Unpredictable temp file/directory names for `runtime:fs`. Confined to
-# `default-providers`.
+# Test-only: scratch directories. A dev-dependency of `default-providers`.
 tempfile = "3.27.0"
 # The embedded SQL engine behind `runtime:db`'s `sqlite:` scheme (DECISIONS.md
 # D56). `turso_core` rather than the `turso` wrapper: the wrapper pulls mimalloc
@@ -152,11 +151,11 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-
 # in the tree through tokio-rustls.
 rustls = { version = "0.23.46", default-features = false, features = ["aws-lc-rs", "tls12", "prefer-post-quantum"] }
 webpki-roots = "1.0.12"
-# RFC 6455 WebSocket framing for the `WebSocket` global (DECISIONS D29). TLS is
-# done by us (tokio-rustls, above) and the established stream handed to
-# `client_async`, so no TLS feature is pulled here. Confined to default-providers.
+# Never shipped: the WebSocket framing is our own. Kept, like hyper, as an
+# independent implementation for the tests of `default-providers` and `dev-cli`
+# to drive ours with. No TLS feature is needed for that.
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
-# Dev-only: self-signed certs for the hermetic net-TLS test.
+# Test-only: self-signed certs for the TLS tests.
 rcgen = "0.14"
 bytes = "1.12.2"
 # WebCrypto backend: the RustCrypto suite (DECISIONS.md D9). Used by `runtime`.
@@ -197,13 +196,12 @@ pbkdf2 = { version = "0.13.0", default-features = false, features = ["hmac"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "ecdh", "pkcs8", "std"] }
 p384 = { version = "0.14.0", default-features = false, features = ["ecdsa", "ecdh", "pkcs8", "std"] }
 p521 = { version = "0.14.1", default-features = false, features = ["ecdsa", "ecdh", "pkcs8", "std"] }
-# RSA (RSASSA-PKCS1-v1_5, RSA-PSS, RSA-OAEP), DECISIONS.md D9 and D203. Pinned
-# to a release candidate on purpose: 0.10 is the line with constant-time
-# arithmetic, default blinding and implicit rejection — the fixes for
-# RUSTSEC-2023-0071 — and it shares the `digest` 0.11 / `rand_core` 0.10
-# generation with the rest of the stack. Moved to 0.10.0 the day it is stable.
+# RSA (RSASSA-PKCS1-v1_5, RSA-PSS, RSA-OAEP), DECISIONS.md D9 and D203. 0.10
+# is the line with constant-time arithmetic, default blinding and implicit
+# rejection — the fixes for RUSTSEC-2023-0071 — and it shares the `digest` 0.11
+# / `rand_core` 0.10 generation with the rest of the stack.
 # No `getrandom`: every private-key call passes the injected Entropy provider.
-rsa = { version = "=0.10.0-rc.20", default-features = false, features = ["std", "encoding"] }
+rsa = { version = "0.10.0", default-features = false, features = ["std", "encoding", "pkcs1v15"] }
 # `runtime:hashing` (DECISIONS.md D57). The digests `crypto.subtle` does not
 # carry, plus the non-cryptographic hashes a server reaches for (cache keys,
 # ETags, shard selection) and the password hashes `subtle` has no answer to.
@@ -251,8 +249,10 @@ subtle = "2.6.1"
 # globset gives `**`/`{a,b}` semantics, walkdir the traversal we confine to the
 # root jail. Both permissive (MIT / Unlicense). Used only by default-providers.
 globset = "0.4.22"
-ignore = "0.4.35"
 walkdir = "2.5.1"
+# Directory walking that honours `.gitignore`. Confined to `dev-cli`, never in
+# `esrun`.
+ignore = "0.4.35"
 # Archive reading and writing for `runtime:archive` (DECISIONS D174), and for
 # reading a release archive in `upgrade` (D198). `tar` needs no default features (xattr is for extraction to a
 # real filesystem, which the provider does), and `zip` only deflate — the

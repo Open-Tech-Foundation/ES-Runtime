@@ -26,6 +26,11 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ## [Unreleased]
 
+### Security
+
+- **V8 is updated to 158.1, and other dependencies with it.** The same updates
+  as `esrun`'s.
+
 ### Added
 
 - **A failing test now shows the source line that failed**, with `>` on the

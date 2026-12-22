@@ -29,7 +29,7 @@ use es_runtime_providers::{Entropy, TaskSpawner};
 
 use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey, EncodePrivateKey, EncodePublicKey};
 use rsa::traits::{PrivateKeyParts, PublicKeyParts};
-use rsa::{BoxedUint, Oaep, Pkcs1v15Sign, Pss, RsaPrivateKey, RsaPublicKey};
+use rsa::{BoxedUint, Oaep, Pkcs1v15Sign, PrivateKey, Pss, PublicKey};
 
 use crate::Result;
 use crate::blocking::blocking_op;
@@ -211,11 +211,11 @@ fn generate(
     bits: usize,
     exp: &[u8],
 ) -> std::result::Result<Vec<u8>, OpError> {
-    if !(RsaPublicKey::MIN_SIZE..=RsaPublicKey::MAX_SIZE).contains(&bits) {
+    if !(PublicKey::MIN_SIZE..=PublicKey::MAX_SIZE).contains(&bits) {
         return Err(operation_error(format!(
             "RSA modulusLength must be between {} and {} bits",
-            RsaPublicKey::MIN_SIZE,
-            RsaPublicKey::MAX_SIZE
+            PublicKey::MIN_SIZE,
+            PublicKey::MAX_SIZE
         )));
     }
     let e = BoxedUint::from_be_slice_vartime(exp);
@@ -223,7 +223,7 @@ fn generate(
         entropy,
         failed: false,
     };
-    let key = RsaPrivateKey::new_with_exp(&mut rng, bits, e)
+    let key = PrivateKey::new_with_exp(&mut rng, bits, e)
         .map_err(|_| operation_error("RSA key generation failed"))?;
     if rng.failed {
         return Err(operation_error(
@@ -235,7 +235,7 @@ fn generate(
 
 fn public_spki(pkcs8: &[u8]) -> std::result::Result<Vec<u8>, OpError> {
     let key =
-        RsaPrivateKey::from_pkcs8_der(pkcs8).map_err(|_| data_error("invalid RSA private key"))?;
+        PrivateKey::from_pkcs8_der(pkcs8).map_err(|_| data_error("invalid RSA private key"))?;
     encode_spki(&key.to_public_key())
 }
 
@@ -243,32 +243,31 @@ fn public_spki(pkcs8: &[u8]) -> std::result::Result<Vec<u8>, OpError> {
 /// factored, so a signature or ciphertext made with one proves nothing.
 /// Generation already refuses them; this holds every import to the same floor.
 fn check_size(key: &impl PublicKeyParts) -> std::result::Result<(), OpError> {
-    if (key.n().bits() as usize) < RsaPublicKey::MIN_SIZE {
+    if (key.n().bit_width() as usize) < PublicKey::MIN_SIZE {
         return Err(data_error(format!(
             "RSA keys under {} bits can be broken and are refused",
-            RsaPublicKey::MIN_SIZE
+            PublicKey::MIN_SIZE
         )));
     }
     Ok(())
 }
 
 fn import_pkcs8(der: &[u8]) -> std::result::Result<Vec<u8>, OpError> {
-    let key =
-        RsaPrivateKey::from_pkcs8_der(der).map_err(|_| data_error("invalid RSA private key"))?;
+    let key = PrivateKey::from_pkcs8_der(der).map_err(|_| data_error("invalid RSA private key"))?;
     check_size(&key)?;
     encode_pkcs8(&key)
 }
 
 fn import_spki(der: &[u8]) -> std::result::Result<Vec<u8>, OpError> {
     let key =
-        RsaPublicKey::from_public_key_der(der).map_err(|_| data_error("invalid RSA public key"))?;
+        PublicKey::from_public_key_der(der).map_err(|_| data_error("invalid RSA public key"))?;
     check_size(&key)?;
     encode_spki(&key)
 }
 
 fn jwk_public_params(spki: &[u8]) -> std::result::Result<Vec<u8>, OpError> {
-    let key = RsaPublicKey::from_public_key_der(spki)
-        .map_err(|_| data_error("invalid RSA public key"))?;
+    let key =
+        PublicKey::from_public_key_der(spki).map_err(|_| data_error("invalid RSA public key"))?;
     Ok(frame(&[&trimmed(key.n()), &trimmed(key.e())]))
 }
 
@@ -281,7 +280,7 @@ fn trimmed(value: &BoxedUint) -> Vec<u8> {
 
 fn jwk_private_params(pkcs8: &[u8]) -> std::result::Result<Vec<u8>, OpError> {
     let mut key =
-        RsaPrivateKey::from_pkcs8_der(pkcs8).map_err(|_| data_error("invalid RSA private key"))?;
+        PrivateKey::from_pkcs8_der(pkcs8).map_err(|_| data_error("invalid RSA private key"))?;
     // Ensure the CRT params (dp/dq/qi) are available.
     key.precompute()
         .map_err(|_| operation_error("failed to precompute RSA CRT values"))?;
@@ -308,7 +307,7 @@ fn jwk_private_params(pkcs8: &[u8]) -> std::result::Result<Vec<u8>, OpError> {
 }
 
 fn spki_from_jwk(n: &[u8], e: &[u8]) -> std::result::Result<Vec<u8>, OpError> {
-    let key = RsaPublicKey::new(
+    let key = PublicKey::new(
         BoxedUint::from_be_slice_vartime(n),
         BoxedUint::from_be_slice_vartime(e),
     )
@@ -330,7 +329,7 @@ fn pkcs8_from_jwk(
     let n = BoxedUint::from_be_slice_vartime(n);
     let width = n.bits_precision();
     let secret = |bytes: &[u8]| BoxedUint::from_be_slice(bytes, width).map_err(|_| invalid());
-    let key = RsaPrivateKey::from_components(
+    let key = PrivateKey::from_components(
         n,
         BoxedUint::from_be_slice_vartime(e),
         secret(d)?,
@@ -348,7 +347,7 @@ fn pkcs1v15_sign(
     data: &[u8],
 ) -> std::result::Result<Vec<u8>, OpError> {
     let key =
-        RsaPrivateKey::from_pkcs8_der(pkcs8).map_err(|_| data_error("invalid RSA private key"))?;
+        PrivateKey::from_pkcs8_der(pkcs8).map_err(|_| data_error("invalid RSA private key"))?;
     let hashed = prehash(hash, data)?;
     let mut rng = EntropyRng {
         entropy,
@@ -369,8 +368,8 @@ fn pkcs1v15_verify(
     signature: &[u8],
     data: &[u8],
 ) -> std::result::Result<bool, OpError> {
-    let key = RsaPublicKey::from_public_key_der(spki)
-        .map_err(|_| data_error("invalid RSA public key"))?;
+    let key =
+        PublicKey::from_public_key_der(spki).map_err(|_| data_error("invalid RSA public key"))?;
     let hashed = prehash(hash, data)?;
     Ok(
         with_oid_digest!(hash, D => key.verify(Pkcs1v15Sign::new::<D>(), &hashed, signature))
@@ -386,7 +385,7 @@ fn pss_sign(
     data: &[u8],
 ) -> std::result::Result<Vec<u8>, OpError> {
     let key =
-        RsaPrivateKey::from_pkcs8_der(pkcs8).map_err(|_| data_error("invalid RSA private key"))?;
+        PrivateKey::from_pkcs8_der(pkcs8).map_err(|_| data_error("invalid RSA private key"))?;
     let hashed = prehash(hash, data)?;
     let mut rng = EntropyRng {
         entropy,
@@ -407,8 +406,8 @@ fn pss_verify(
     signature: &[u8],
     data: &[u8],
 ) -> std::result::Result<bool, OpError> {
-    let key = RsaPublicKey::from_public_key_der(spki)
-        .map_err(|_| data_error("invalid RSA public key"))?;
+    let key =
+        PublicKey::from_public_key_der(spki).map_err(|_| data_error("invalid RSA public key"))?;
     let hashed = prehash(hash, data)?;
     Ok(
         with_oid_digest!(hash, D => key.verify(Pss::<D>::new_with_salt(salt_len), &hashed, signature))
@@ -423,8 +422,8 @@ pub(crate) fn oaep_encrypt(
     spki: &[u8],
     data: &[u8],
 ) -> std::result::Result<Vec<u8>, OpError> {
-    let key = RsaPublicKey::from_public_key_der(spki)
-        .map_err(|_| data_error("invalid RSA public key"))?;
+    let key =
+        PublicKey::from_public_key_der(spki).map_err(|_| data_error("invalid RSA public key"))?;
     let mut rng = EntropyRng {
         entropy,
         failed: false,
@@ -445,7 +444,7 @@ fn oaep_decrypt(
     data: &[u8],
 ) -> std::result::Result<Vec<u8>, OpError> {
     let key =
-        RsaPrivateKey::from_pkcs8_der(pkcs8).map_err(|_| data_error("invalid RSA private key"))?;
+        PrivateKey::from_pkcs8_der(pkcs8).map_err(|_| data_error("invalid RSA private key"))?;
     let mut rng = EntropyRng {
         entropy,
         failed: false,
@@ -473,7 +472,7 @@ where
     }
 }
 
-fn encode_pkcs8(key: &RsaPrivateKey) -> std::result::Result<Vec<u8>, OpError> {
+fn encode_pkcs8(key: &PrivateKey) -> std::result::Result<Vec<u8>, OpError> {
     Ok(key
         .to_pkcs8_der()
         .map_err(|_| operation_error("failed to encode PKCS#8"))?
@@ -481,7 +480,7 @@ fn encode_pkcs8(key: &RsaPrivateKey) -> std::result::Result<Vec<u8>, OpError> {
         .to_vec())
 }
 
-fn encode_spki(key: &RsaPublicKey) -> std::result::Result<Vec<u8>, OpError> {
+fn encode_spki(key: &PublicKey) -> std::result::Result<Vec<u8>, OpError> {
     Ok(key
         .to_public_key_der()
         .map_err(|_| operation_error("failed to encode SPKI"))?

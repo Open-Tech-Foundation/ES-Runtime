@@ -106,10 +106,9 @@ execution. Structured `tracing` spans surround ops and the loop; there is no
    source with `-fsanitize=address` (SPEC §5) and is outstanding, as is an
    external review. **This is the single biggest reason not to run untrusted
    code in production yet.**
-2. **`rsa` on a release candidate** — the Marvin fixes (RUSTSEC-2023-0071) ship
-   only in `rsa` 0.10, pinned at a release candidate until it is final, and the
-   advisory exception stays until RustSec records the patched range
-   (SECURITY.md / DECISIONS D203).
+2. **The `rsa` advisory exception** — the Marvin fixes (RUSTSEC-2023-0071) are in
+   the `rsa` 0.10.0 we use, but the exception stays until RustSec records the
+   patched range (SECURITY.md / DECISIONS D203).
 3. **SES-style primordial hardening deferred.** A guest can pollute `Object`/
    `Array.prototype` and break the *prelude's own* JS behaviour for itself; it
    **cannot** escalate privilege past the Rust boundary. Full primordial
