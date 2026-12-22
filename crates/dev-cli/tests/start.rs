@@ -801,3 +801,50 @@ fn a_page_esdev_serves_updates_over_its_own_origin_and_old_chunks_go() {
     assert_eq!(chunks().len(), 9, "{:?}", chunks());
     assert!(assets.join("data-zvt2tSFS.js").exists());
 }
+
+/// `public/` is served by the dev loop with nothing naming it (D296), and a
+/// save in it reaches the page, whatever the file is called.
+#[test]
+fn the_loop_serves_public_and_follows_a_save_in_it() {
+    let dir = project(
+        "public",
+        r#"{ "build": { "targets": { "web": { "entry": "index.html", "outDir": "dist" } } }, "dev": { "servers": { "web": {} } } }"#,
+    );
+    std::fs::write(
+        dir.join("index.html"),
+        "<!doctype html><title>t</title><script type=\"module\" src=\"./src/main.js\"></script>\n",
+    )
+    .expect("write the page");
+    std::fs::write(dir.join("src/main.js"), "console.log(1);\n").expect("write the script");
+    std::fs::create_dir_all(dir.join("public")).expect("create public");
+    std::fs::write(dir.join("public/data.custom"), "first").expect("write a file");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_esdev"))
+        .args(["start", "--port=0"])
+        .current_dir(&dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn esdev start");
+    let stderr = child.stderr.take().expect("stderr");
+    let _dev = Loop {
+        child,
+        dir: dir.clone(),
+    };
+    let lines = lines_of(stderr);
+    let port = port_in(&read_until(&lines, "http://localhost:"));
+    let served = |want: &str| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let answer = get_path(port, "/data.custom");
+            if answer.ends_with(want) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "never served {want:?}: {answer}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    served("\r\n\r\nfirst");
+    // The same length, so only its time says it changed.
+    std::fs::write(dir.join("public/data.custom"), "again").expect("save it");
+    served("\r\n\r\nagain");
+}

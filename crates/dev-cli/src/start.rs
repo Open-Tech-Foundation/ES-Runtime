@@ -1432,6 +1432,8 @@ fn is_source(path: &Path, root: &Path, outputs: &[PathBuf], gitignore: Option<&G
     }
     crate::watch::is_interesting(path, root)
         || crate::watch::is_asset(path, root)
+        // Copied whole whatever its files are called (D296).
+        || path.starts_with(root.join(crate::build::PUBLIC_DIR))
         || is_read_by_a_build(path)
 }
 

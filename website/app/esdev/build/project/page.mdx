@@ -90,6 +90,17 @@ commands; it is not a target option. See [Aliases](#aliases).
 `define` values keep the JSON type you wrote: `"MODE": "dev"` replaces with a
 string, `"PORT": 8080` with a number.
 
+### The public directory
+
+An HTML target copies the project's `public/` to the root of its output, so
+`public/favicon.png` is `/favicon.png` in development and in the build. Nothing
+names it. When the build writes a file of the same name, such as `index.html`,
+the built one ships.
+
+Two things turn the copy off: `assets` naming `public` or something in it, which
+then says what ships, and a target that writes into `public/`. A server target
+copies nothing by itself; list `public` in its `assets`.
+
 ### Flags on a project build
 
 A flag applies to every target built, and beats the file:

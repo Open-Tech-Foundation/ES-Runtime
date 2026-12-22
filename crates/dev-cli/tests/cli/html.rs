@@ -765,3 +765,57 @@ fn two_module_scripts_that_would_collide_are_refused() {
         stderr(&out)
     );
 }
+
+/// `public/` ships at the root of a page's output with nothing in the config
+/// naming it (D296), and a file the build writes itself is the built one.
+#[test]
+fn a_page_ships_its_public_directory() {
+    let dir = build_dir("h_public");
+    for sub in ["src", "public/img"] {
+        std::fs::create_dir_all(dir.join(sub)).expect("create");
+    }
+    write_in(
+        &dir,
+        "index.html",
+        "<!doctype html><title>built</title><link rel=\"icon\" href=\"/favicon.png\">\
+         <script type=\"module\" src=\"./src/main.js\"></script>",
+    );
+    write_in(&dir, "src/main.js", "console.log(1);");
+    write_in(&dir, "public/favicon.png", "icon");
+    write_in(&dir, "public/img/a.svg", "<svg/>");
+    write_in(&dir, "public/index.html", "not the page");
+    let config = |assets: &str, out: &str| {
+        write_in(
+            &dir,
+            "esdev.json",
+            &format!(
+                r#"{{"build": {{"targets": {{"web": {{"entry": "index.html", "outDir": "{out}"{assets}}}}}}}}}"#
+            ),
+        )
+    };
+    let build = || {
+        let out = esdev_in(&dir).arg("build").output().expect("spawn esdev");
+        assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    };
+
+    config("", "dist");
+    build();
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+    assert_eq!(read("dist/favicon.png").as_deref(), Some("icon"));
+    assert_eq!(read("dist/img/a.svg").as_deref(), Some("<svg/>"));
+    let page = read("dist/index.html").expect("the page");
+    assert!(page.contains("<title>built</title>"), "{page}");
+
+    // The target's own list says what of it ships.
+    config(r#", "assets": ["public/favicon.png"]"#, "dist");
+    build();
+    assert!(dir.join("dist/favicon.png").exists());
+    assert!(!dir.join("dist/img").exists());
+
+    // An output directory of that name is a result, not an input.
+    config("", "public/site");
+    build();
+    assert!(dir.join("public/site/index.html").exists());
+    assert!(!dir.join("public/site/favicon.png").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

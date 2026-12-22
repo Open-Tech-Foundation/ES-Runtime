@@ -686,3 +686,91 @@ fn an_outdir_that_holds_the_project_is_refused_rather_than_emptied() {
     assert!(dir.join("src/app.ts").exists());
     assert!(dir.join("esdev.json").exists());
 }
+
+/// A package that `require`s Node's modules is named in one line, not in a code
+/// frame for each call, and the bundle is written: the call may never be
+/// reached, as here (D295). The alias the warning offers silences it.
+#[test]
+fn a_require_of_nodes_modules_is_one_warning_and_still_builds() {
+    let dir = build_dir("c_node_only");
+    for sub in ["src", "node_modules/nodeish"] {
+        std::fs::create_dir_all(dir.join(sub)).expect("create");
+    }
+    write_in(
+        &dir,
+        "node_modules/nodeish/package.json",
+        r#"{"name": "nodeish", "version": "1.0.0", "main": "index.js"}"#,
+    );
+    // What `debug` does: a file for each host, chosen when it runs.
+    write_in(
+        &dir,
+        "node_modules/nodeish/index.js",
+        "module.exports = typeof process === 'undefined' ? 'here' : require('./node.js');\n",
+    );
+    write_in(
+        &dir,
+        "node_modules/nodeish/node.js",
+        "const fs = require('fs'); const tty = require('node:tty');\n\
+         module.exports = [fs, tty];\n",
+    );
+    write_in(
+        &dir,
+        "src/app.js",
+        "import n from 'nodeish'; console.log(n);\n",
+    );
+    write_in(&dir, "src/stub.js", "export default {};\n");
+    let build = |alias: &str| {
+        write_in(
+            &dir,
+            "esdev.json",
+            &format!(
+                r#"{{"build": {{"targets": {{"app": {{"entry": "src/app.js", "out": "dist/app.js"}}}}}}{alias}}}"#
+            ),
+        );
+        let out = esdev_in(&dir).arg("build").output().expect("spawn esdev");
+        assert!(out.status.success(), "{}", stderr(&out));
+        stderr(&out)
+    };
+    let text = build("");
+    assert_eq!(text.matches("warning:").count(), 1, "{text}");
+    assert!(
+        text.contains("nodeish: fs, node:tty (built into Node)"),
+        "{text}"
+    );
+    assert!(!text.contains("neutral"), "the bundler's own words: {text}");
+    let ran = esdev_in(&dir).arg("dist/app.js").output().expect("run it");
+    assert_eq!(stdout(&ran).trim(), "here", "{}", stderr(&ran));
+
+    let text =
+        build(r#", "resolve": {"alias": {"fs": "./src/stub.js", "node:tty": "./src/stub.js"}}"#);
+    assert!(!text.contains("warning:"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `require` inside `try` is how a package asks for something optional.
+#[test]
+fn an_optional_dependency_that_is_absent_is_not_mentioned() {
+    let dir = build_dir("c_optional");
+    std::fs::create_dir_all(dir.join("node_modules/opt")).expect("create");
+    write_in(
+        &dir,
+        "node_modules/opt/package.json",
+        r#"{"name": "opt", "version": "1.0.0", "main": "index.js"}"#,
+    );
+    write_in(
+        &dir,
+        "node_modules/opt/index.js",
+        "let fast = null; try { fast = require('native-fast'); } catch {}\n\
+         module.exports = fast === null ? 'slow' : 'fast';\n",
+    );
+    write_in(&dir, "app.js", "import o from 'opt'; console.log(o);\n");
+    let out = esdev_in(&dir)
+        .args(["build", "app.js", "--out=out.js"])
+        .output()
+        .expect("spawn esdev");
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("warning:"), "{}", stderr(&out));
+    let ran = esdev_in(&dir).arg("out.js").output().expect("run it");
+    assert_eq!(stdout(&ran).trim(), "slow", "{}", stderr(&ran));
+    let _ = std::fs::remove_dir_all(&dir);
+}

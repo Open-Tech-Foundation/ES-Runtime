@@ -380,6 +380,23 @@ fn every_dependency_free_template_passes_its_own_tests() {
             stderr(&tested)
         );
 
+        // Its one package, which a test does not install: a build refuses an
+        // import nothing has.
+        if template == "micro-ui" {
+            let package = dir.join("node_modules/@opentf/micro-ui");
+            std::fs::create_dir_all(&package).expect("create the stand-in");
+            write_in(
+                &package,
+                "package.json",
+                r#"{"name": "@opentf/micro-ui", "type": "module", "exports": "./index.js"}"#,
+            );
+            write_in(
+                &package,
+                "index.js",
+                "export const define = () => {}, html = () => {}, mount = () => {};\n",
+            );
+        }
+
         // …and it builds. A template that tests clean and does not build is
         // still a broken starting point.
         let mut build = esdev_in(&dir);

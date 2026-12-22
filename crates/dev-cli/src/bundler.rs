@@ -56,9 +56,7 @@ pub type LogSink = Arc<dyn Fn(String) + Send + Sync>;
 /// once per run — a dev loop's held bundler reports the same warning every
 /// rebuild, and a warning repeated forty times a minute is one nobody reads.
 ///
-/// An unresolved import is the warning this exists for: the bundler leaves it
-/// as an import and reports success, and the bundle then fails where it is
-/// deployed. Said here, it is found where it was written.
+/// Not an unresolved import, which fails the build ([`crate::unresolved`]).
 pub fn printed() -> LogSink {
     Arc::new(warn)
 }
@@ -104,18 +102,6 @@ pub fn plugin_log(level: &str, plugin: Option<&str>, message: &str) {
         ),
         _ => warn(line),
     }
-}
-
-/// Prints the warnings a finished build carries — the bundler's own, which it
-/// hands back with the output rather than through its log. A macro for the
-/// reason [`failures!`] is one: the diagnostic type is rolldown's.
-#[macro_export]
-macro_rules! print_warnings {
-    ($output:expr) => {{
-        for diagnostic in &$output.warnings {
-            $crate::bundler::warn(diagnostic.to_diagnostic().convert_to_string(false));
-        }
-    }};
 }
 
 /// One thing that went wrong in a build, **with where it went wrong**.

@@ -408,6 +408,18 @@ fn a_created_tailwind_project_builds() {
             continue;
         }
         install_tailwind(&dir, "4.3.3");
+        if template == "micro-ui" {
+            write(
+                &dir,
+                "node_modules/@opentf/micro-ui/package.json",
+                r#"{"name": "@opentf/micro-ui", "type": "module", "exports": "./index.js"}"#,
+            );
+            write(
+                &dir,
+                "node_modules/@opentf/micro-ui/index.js",
+                "export const define = () => {}, html = () => {}, mount = () => {};\n",
+            );
+        }
         let out = esdev(&dir)
             .arg("build")
             .output()

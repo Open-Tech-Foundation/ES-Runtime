@@ -13,15 +13,15 @@ bundle runs: `esdev start` in development, `esrun dist/server.js` in production.
 
 ## Build them into the bundle
 
-Add a `web` target whose output sits beside the server's, and name `public` as
-its assets. The page itself is `index.html` at the project root.
+Add a `web` target whose output sits beside the server's. It takes the project's
+`public/` with it. The page itself is `index.html` at the project root.
 
 ```json title="esdev.json"
 {
   "build": {
     "targets": {
       "server": { "entry": "src/server.js", "out": "dist/server.js" },
-      "web": { "entry": "index.html", "outDir": "dist/public", "assets": ["public"] }
+      "web": { "entry": "index.html", "outDir": "dist/public" }
     }
   },
   "dev": { "servers": { "server": { "port": 3000 } } }

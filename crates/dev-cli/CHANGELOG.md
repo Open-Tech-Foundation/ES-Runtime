@@ -37,6 +37,20 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   tests that finished. `exit(0)` used to pass, and any other code failed the
   file with no reason.
 
+- **A bundle that imports a module nothing has is a failed build (D295).** It
+  could not load, and the build exited 0 with a warning. **A build that relied
+  on that now fails;** install the package, or point the import at a module of
+  yours with `resolve.alias`.
+
+- **Packages that `require` Node's modules are one short warning,** a line for
+  each package with what it asked for, instead of a code frame for each call.
+
+- **`public/` ships with a page without being named (D296).** An HTML target
+  copies it to its output root, in `esdev start` and `esdev build`, as Vite
+  does. A target whose `assets` name `public` or something in it is unchanged.
+  **If your `public/` holds files you do not deploy, list the ones you do in
+  `assets`.**
+
 - **The headers of `Response.redirect()` are read-only.** The same change as
   `esrun`'s.
 

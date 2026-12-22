@@ -885,25 +885,39 @@ fn a_module_run_unbundled_imports_a_commonjs_package() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The bundler's own warnings reach the terminal. It leaves an import it
-/// cannot resolve as an import and reports success, and the bundle then fails
-/// where it is deployed — so the build says so, where it was written.
+/// A bundle that imports a module nothing has cannot load, so the build fails
+/// and what was built before stays (D295). One the output does not import is
+/// not in the way.
 #[test]
-fn build_prints_what_the_bundler_warns_about() {
-    let dir = build_dir("b_warnings");
+fn a_bundle_that_imports_a_missing_module_is_refused() {
+    let dir = build_dir("b_missing");
     write_in(&dir, "package.json", r#"{"name":"w"}"#);
-    write_in(
-        &dir,
-        "app.js",
-        "import x from 'not-installed';\nconsole.log(x);\n",
-    );
-    let out = esdev_in(&dir)
-        .args(["build", "app.js", "--out=dist/app.js"])
-        .output()
-        .expect("spawn esdev build");
-    let err = stderr(&out);
-    assert!(err.contains("warning:"), "{err}");
-    assert!(err.contains("not-installed"), "{err}");
+    std::fs::create_dir_all(dir.join("dist")).expect("create dist");
+    write_in(&dir, "dist/app.js", "the last build that worked");
+    for platform in ["server", "browser"] {
+        for name in ["not-installed", "fs"] {
+            write_in(
+                &dir,
+                "app.js",
+                &format!("import x from '{name}';\nconsole.log(x);\n"),
+            );
+            write_in(
+                &dir,
+                "esdev.json",
+                &format!(
+                    r#"{{"build": {{"targets": {{"app": {{"entry": "app.js", "outDir": "dist", "platform": "{platform}"}}}}}}}}"#
+                ),
+            );
+            let out = esdev_in(&dir).arg("build").output().expect("spawn esdev");
+            let err = stderr(&out);
+            assert!(!out.status.success(), "{platform} {name}: {err}");
+            assert!(err.contains(&format!("app.js: {name} (")), "{err}");
+            assert_eq!(
+                std::fs::read_to_string(dir.join("dist/app.js")).expect("dist"),
+                "the last build that worked"
+            );
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

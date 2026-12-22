@@ -739,6 +739,8 @@ fn stylesheet(
 )]
 pub async fn build(
     target: &Target,
+    // Everything copied to the output root: the target's list, and `public/`.
+    copied_assets: &[String],
     root: &Path,
     out_dir: &Path,
     dev: Option<&crate::build::Dev>,
@@ -791,7 +793,7 @@ pub async fn build(
 
     for reference in &references {
         if reference.at == Where::Rooted {
-            if let Some(named) = misrooted(&reference.url, root, &target.assets) {
+            if let Some(named) = misrooted(&reference.url, root, copied_assets) {
                 return Err(format!(
                     "{} references {}, and {named} is a file in this project.\n\n\
                      A rooted path is a URL the deployment already serves, so this build \

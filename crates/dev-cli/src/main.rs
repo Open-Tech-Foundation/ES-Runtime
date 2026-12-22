@@ -101,6 +101,7 @@ mod trace;
 mod transform;
 mod types;
 mod unbundled;
+mod unresolved;
 mod upgrade;
 mod watch;
 mod watch_keys;

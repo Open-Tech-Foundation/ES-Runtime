@@ -1405,8 +1405,8 @@ pub async fn build(config: BuildConfig) -> Result<Built, String> {
                 )
             })
             .and_then(|output| {
-                crate::print_warnings!(output);
                 let files = crate::adapter::produced(&output.assets);
+                crate::settle_warnings!(output, &files, &cwd, config.platform.name())?;
                 for warning in
                     crate::policy::judge_bundle(config.import_policy.as_deref(), &graph, &cwd)?
                 {
@@ -1735,7 +1735,7 @@ pub async fn bundle_browser_entries(
         record_inputs(&bundler);
         let output = written.map_err(reported!())?;
         let produced = crate::adapter::produced(&output.assets);
-        crate::print_warnings!(output);
+        crate::settle_warnings!(output, &produced, root, "browser")?;
         (styles.take(), assets, produced, graph)
     };
     for warning in crate::policy::judge_bundle(import_policy, &graph, root)? {
@@ -2250,16 +2250,12 @@ async fn build_warm(
     record_inputs(&warm.bundler);
     let output = written.map_err(reported!())?;
     let produced = crate::adapter::produced(&output.assets);
-    crate::print_warnings!(output);
     // Drained, not read: the same collector serves every rebuild, and sheets
     // left in it would be emitted again next time. The assets collector is the
     // other way round — see [`Warm::assets`].
-    Ok((
-        warm.styles.take(),
-        warm.assets.clone(),
-        produced,
-        warm.modules.clone(),
-    ))
+    let styles = warm.styles.take();
+    crate::settle_warnings!(output, &produced, root, "browser")?;
+    Ok((styles, warm.assets.clone(), produced, warm.modules.clone()))
 }
 
 /// Copies a target's `assets` into its output directory, and reports how many.
@@ -2289,7 +2285,7 @@ fn copy_assets(assets: &[String], root: &Path, into: &Path) -> Result<String, St
             ));
         }
         if from.is_dir() {
-            copied += copy_tree(&from, into)?;
+            copied += copy_tree(&from, into, false)?;
         } else {
             let name = from
                 .file_name()
@@ -2307,9 +2303,47 @@ fn copy_assets(assets: &[String], root: &Path, into: &Path) -> Result<String, St
     ))
 }
 
+/// The directory a page's build copies to its output root without being asked.
+pub const PUBLIC_DIR: &str = "public";
+
+/// The project's `public/`, when an HTML target copies it by convention (D296).
+///
+/// Not when the target's own `assets` name it or something in it: the list then
+/// says what of it ships. And not when a target writes there, since an output
+/// directory of that name is a build's result rather than its input.
+fn public_dir(
+    settings: &crate::settings::Settings,
+    target: &crate::config::Target,
+) -> Option<PathBuf> {
+    let inside = |path: &str| {
+        Path::new(path)
+            .components()
+            .find(|part| !matches!(part, std::path::Component::CurDir))
+            .is_some_and(|part| part.as_os_str() == PUBLIC_DIR)
+    };
+    let written = settings.targets.iter().any(|target| match &target.output {
+        crate::config::Output::File(path) | crate::config::Output::Dir(path) => inside(path),
+    });
+    if written || target.assets.iter().any(|asset| inside(asset)) {
+        return None;
+    }
+    let dir = settings.source.root.join(PUBLIC_DIR);
+    dir.is_dir().then_some(dir)
+}
+
+/// Whether `target` already holds this version of `source`, by size and time:
+/// what spares a dev loop from copying every image on every save.
+fn is_current(source: &Path, target: &Path) -> bool {
+    let (Ok(source), Ok(target)) = (std::fs::metadata(source), std::fs::metadata(target)) else {
+        return false;
+    };
+    source.len() == target.len()
+        && matches!((source.modified(), target.modified()), (Ok(from), Ok(to)) if to >= from)
+}
+
 /// Copies the contents of `from` into `into`, recursively; reports the file
-/// count.
-fn copy_tree(from: &Path, into: &Path) -> Result<usize, String> {
+/// count. `only_changed` leaves a file that is already there as it is.
+fn copy_tree(from: &Path, into: &Path, only_changed: bool) -> Result<usize, String> {
     std::fs::create_dir_all(into).map_err(|e| format!("cannot create {}: {e}", into.display()))?;
     let mut copied = 0usize;
     let entries =
@@ -2318,10 +2352,12 @@ fn copy_tree(from: &Path, into: &Path) -> Result<usize, String> {
         let path = entry.path();
         let target = into.join(entry.file_name());
         if path.is_dir() {
-            copied += copy_tree(&path, &target)?;
+            copied += copy_tree(&path, &target, only_changed)?;
         } else {
-            std::fs::copy(&path, &target)
-                .map_err(|e| format!("cannot copy {}: {e}", path.display()))?;
+            if !(only_changed && is_current(&path, &target)) {
+                std::fs::copy(&path, &target)
+                    .map_err(|e| format!("cannot copy {}: {e}", path.display()))?;
+            }
             copied += 1;
         }
     }
@@ -2612,8 +2648,17 @@ async fn build_targets(
                 ));
             };
             let out_dir = staging.path(place(Path::new(dir)));
+            // Before the build, so that a file the build also writes — the
+            // document itself — is the built one.
+            let mut assets = target.assets.clone();
+            if let Some(public) = &public_dir(settings, target) {
+                assets.push(PUBLIC_DIR.to_string());
+                copy_tree(public, &out_dir, project.dev.is_some())
+                    .map_err(|e| format!("target \"{}\": {e}", target.name))?;
+            }
             let (written, files) = crate::html::build(
                 target,
+                &assets,
                 &settings.source.root,
                 &out_dir,
                 project.dev.as_ref(),

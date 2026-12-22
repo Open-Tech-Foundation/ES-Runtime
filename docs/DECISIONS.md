@@ -5849,3 +5849,34 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Compared:** Vite serves development modules from memory and has no such directory; webpack's `output.clean` empties the output directory, which would take a server's data with it.
 
 **Rejected:** emptying `.dev` at startup, for that reason. Deleting by name alone, since a name with eight characters after a dash is not proof of who wrote it. Dropping the hash in development: a shared chunk that changes under one name is a browser running halves of two builds.
+
+### D295 — A bundle that imports a module nothing has is a failed build; a `require` of one is a warning · *Accepted (2026-12-23)*
+
+**Context:** the bundler leaves a module it cannot find in the output and warns. A bundle importing one cannot load, and the build exited 0. A CommonJS `require` of one printed a code frame for each call: about 35 for `express`, in the bundler's words.
+
+**Decision:**
+
+- **A missing module that a finished chunk still imports fails `esdev build` and `esdev start`,** for server and browser targets alike. The chunk's own import list decides, so an import that was shaken out is not counted. A release build stages its output, so the last build that worked stays.
+- **A `require` of one is a warning, one line for each package,** with what it asked for and whether Node has it built in. The call fails only if it is reached.
+- **`resolve.alias` is the way out of both,** pointing the module at a file of the project's own.
+- **`runtime:build` still returns warnings.** Its caller is a program that reads them and decides.
+
+**Compared:** esbuild fails on an unresolved `require` outside `try`. Vite replaces Node's modules with an empty stub in a browser build and warns.
+
+**Rejected:** failing on an unresolved `require` as well, which was built first. Elysia depends on `debug`, which holds a file for Node and one for browsers and chooses when it runs; its bundle works here, and the rule refused it. So `express` still builds, with a warning, and fails when it runs. Telling the two apart needs a proof that the call is reached.
+
+### D296 — `public/` ships with a page by convention · *Accepted (2026-12-23)* · *extends D119*
+
+**Context:** `esdev test --browser` served the project's `public/` at the root (D119), and a build and the dev loop did so only for a target that listed it in `assets`. A project brought from Vite got a 404 for `/favicon.png`, and a build that succeeded without the file its page references.
+
+**Decision:**
+
+- **An HTML target copies `public/` to its output root,** before it builds, so a file both have is the built one.
+- **A target's `assets` win.** Naming `public`, or something in it, says exactly what ships.
+- **Not when any target writes into `public/`.** It is then an output.
+- **A server target copies nothing by itself.** It may serve the directory from elsewhere, or not mean to publish it.
+- **The dev loop copies only what changed,** by size and time.
+
+**Compared:** Vite's `publicDir` is `"public"` by default and copied to the root of `outDir`.
+
+**Rejected:** a key that names another directory: `assets` already takes any.
