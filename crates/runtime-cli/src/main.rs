@@ -369,10 +369,7 @@ fn reject_esrun_flags_after_source(args: &[String], source: &str) -> Result<(), 
 }
 
 fn main() -> ExitCode {
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    let runtime = match es_runtime_cli_common::runtime_builder().build() {
         Ok(runtime) => runtime,
         Err(err) => {
             eprintln!("error: cannot start the async runtime: {err}");

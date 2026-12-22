@@ -204,6 +204,24 @@ Three consequences fell out of that, all found by tests rather than by reading:
 Engine work is blocking — it drives its own I/O to completion — so every call
 runs off the event loop.
 
+**The engine recurses, so its stack is guarded.** It recurses over a statement's
+nesting, over the views and triggers the statement reaches, and over rows when a
+cascade walks a tree stored in one table. Running out of stack ends the process,
+so three things stand in the way:
+
+- Engine work runs on threads with 64 MB of stack. The memory is reserved and
+  not used until something reaches that deep.
+- Before a statement is compiled, its text and everything it reaches in the
+  schema are given an estimate of the stack they need, and it is refused if that
+  is too much.
+- While it runs, the engine calls back every 32 instructions, and the callback
+  looks at how much stack is in use. This is what stops a cascade, whose depth
+  is in the rows and not in the statement.
+
+The [limits](/docs/db/sqlite#nesting-limits) are what this comes to. The SQL
+stored in a database file is the exception: the engine parses it while opening,
+before there is a connection to guard.
+
 ## Capabilities
 
 `runtime:db` adds none. It reaches nowhere `runtime:fs` and `runtime:net` cannot

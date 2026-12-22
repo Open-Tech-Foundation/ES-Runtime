@@ -25,6 +25,8 @@ pub mod run;
 pub mod shutdown;
 pub mod sourcemap;
 
+/// The builder of the runtime an agent is driven on (DECISIONS D292).
+pub use es_runtime_default_providers::runtime_builder;
 pub use extension::{ExtensionContext, HostExtension, HostModule};
 pub use run::{Config, Inspector, Source, SourceResolver, run};
 

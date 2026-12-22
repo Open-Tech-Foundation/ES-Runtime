@@ -3369,10 +3369,7 @@ fn attach_debugger(config: &mut Config, inspect: Option<&InspectConfig>) -> Resu
 }
 
 fn main() -> ExitCode {
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    let runtime = match es_runtime_default_providers::runtime_builder().build() {
         Ok(runtime) => runtime,
         Err(err) => {
             eprintln!("error: cannot start the async runtime: {err}");

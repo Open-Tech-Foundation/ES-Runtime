@@ -34,6 +34,11 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   developer wrote rather than a generated one, and a failure with no frame (a
   test that never finished) keeps its old report.
 
+### Fixed
+
+- **Deep data or SQL no longer ends `esdev` on `sqlite` databases.** The same
+  fix as `esrun`'s (D292).
+
 ## [0.32.0] - 2026-12-09
 
 ### Added

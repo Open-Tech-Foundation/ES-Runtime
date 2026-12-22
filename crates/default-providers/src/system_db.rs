@@ -26,7 +26,8 @@
 //! The engine's work is CPU and disk with no reactor of its own — `step()`
 //! drives its own I/O to completion — so every call runs on
 //! `tokio::task::spawn_blocking`, the same place the rest of this crate puts
-//! work that would otherwise sit on the loop.
+//! work that would otherwise sit on the loop. It runs there with a large stack
+//! and a guard on it, because the engine recurses (D292, `db_stack`).
 
 use std::collections::HashMap;
 use std::num::NonZero;
@@ -52,6 +53,7 @@ use turso_parser::ast::{
     Cmd, CreateTableBody, Expr, Literal, Name, PragmaBody, QualifiedName, Stmt, TriggerCmd, Update,
 };
 
+use crate::db_stack::{self, Nesting};
 use crate::jail::Jail;
 #[cfg(unix)]
 use crate::jail::OpenMode;
@@ -345,15 +347,19 @@ struct ConnEntry {
     conn: Arc<Connection>,
     /// Statements this connection has already prepared, ready to run again.
     statements: Mutex<StatementCache>,
+    /// How deep the schema's views, triggers and cascades go.
+    nesting: Mutex<Nesting>,
     _db: Arc<Database>,
     _io: Arc<dyn IO>,
 }
 
 impl ConnEntry {
     fn new(conn: Arc<Connection>, db: Arc<Database>, io: Arc<dyn IO>) -> Self {
+        db_stack::guard(&conn);
         Self {
             conn,
             statements: Mutex::new(StatementCache::default()),
+            nesting: Mutex::new(Nesting::default()),
             _db: db,
             _io: io,
         }
@@ -375,9 +381,17 @@ impl ConnEntry {
     ) -> Result<(Statement, String), ProviderError> {
         let cached = self.statements.lock().unwrap().take(&sql);
         let mut stmt = match cached {
-            Some(stmt) => stmt,
+            Some(stmt) => {
+                // The engine compiles it again if the schema has changed.
+                let mut nesting = self.nesting.lock().unwrap();
+                if !nesting.is_current(&self.conn) {
+                    nesting.check(&self.conn, &sql)?;
+                }
+                stmt
+            }
             None => {
                 check_one_statement(&sql)?;
+                self.check_nesting(&sql)?;
                 if let Some(found) = self.foreign_key_check(&sql)? {
                     sql = FOREIGN_KEY_CHECK_ROWS.to_string();
                     let mut stmt = self.conn.prepare(&sql).map_err(engine_error)?;
@@ -390,6 +404,54 @@ impl ConnEntry {
         };
         bind(&mut stmt, params)?;
         Ok((stmt, sql))
+    }
+
+    /// Refuses the first statement of `sql` if it nests too deeply (D292).
+    fn check_nesting(&self, sql: &str) -> Result<(), ProviderError> {
+        let mut nesting = self.nesting.lock().unwrap();
+        if nesting.is_flat(&self.conn, sql) {
+            return Ok(());
+        }
+        // What the parser cannot read is the engine's to report.
+        let Ok((Some(Cmd::Stmt(stmt) | Cmd::Explain(stmt)), end)) = EsrunSqlite.parse(sql) else {
+            return Ok(());
+        };
+        let text = sql.get(..end).unwrap_or(sql);
+        let temporary = |flag: bool, name: &QualifiedName| {
+            flag || name
+                .db_name
+                .as_ref()
+                .is_some_and(|db| db.as_str().eq_ignore_ascii_case("temp"))
+        };
+        // Naming one to drop it does not expand it, and is the way out of a
+        // schema that is already too deep.
+        if matches!(stmt, Stmt::DropView { .. } | Stmt::DropTrigger { .. }) {
+            return Ok(());
+        }
+        nesting.check(&self.conn, text)?;
+        match &stmt {
+            Stmt::CreateView {
+                temporary: flag,
+                view_name,
+                ..
+            } if temporary(*flag, view_name) => {
+                nesting.add_temporary(view_name.name.as_str(), None, text);
+            }
+            Stmt::CreateTrigger {
+                temporary: flag,
+                trigger_name,
+                tbl_name,
+                ..
+            } if temporary(*flag, trigger_name) => {
+                nesting.add_temporary(
+                    trigger_name.name.as_str(),
+                    Some(tbl_name.name.as_str()),
+                    text,
+                );
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// What `PRAGMA foreign_key_check` finds, as the JSON
@@ -1000,9 +1062,15 @@ impl EmbeddedDb for SystemEmbeddedDb {
                 check_statements(&sql)?;
                 let mut results = Vec::new();
                 let mut rest = sql.as_str();
-                while let Some((mut stmt, end)) =
-                    entry.conn.consume_stmt(rest).map_err(engine_error)?
-                {
+                loop {
+                    // One at a time: a statement can use the views and
+                    // triggers that the ones before it created.
+                    entry.check_nesting(rest)?;
+                    let Some((mut stmt, end)) =
+                        entry.conn.consume_stmt(rest).map_err(engine_error)?
+                    else {
+                        break;
+                    };
                     if stmt.parameters_count() > 0 {
                         // Nothing can bind it, and unbound it reads as NULL.
                         return Err(other(
@@ -1140,7 +1208,9 @@ fn fill_batch(cursor: &mut CursorEntry, max_bytes: usize) -> Result<RowBatch, Pr
     let mut bytes = Vec::with_capacity(max_bytes.min(64 * 1024));
     let mut rows = 0u32;
     loop {
-        match cursor.stmt.step().map_err(engine_error)? {
+        let step = cursor.stmt.step();
+        db_stack::stopped()?;
+        match step.map_err(engine_error)? {
             StepResult::Row => {
                 let row = cursor
                     .stmt
@@ -1189,7 +1259,9 @@ fn wait_as_asked(duration: std::time::Duration) {
 /// for rows.
 fn run_to_completion(stmt: &mut Statement) -> Result<(), ProviderError> {
     loop {
-        match stmt.step().map_err(engine_error)? {
+        let step = stmt.step();
+        db_stack::stopped()?;
+        match step.map_err(engine_error)? {
             StepResult::Row | StepResult::IO | StepResult::Yield => continue,
             StepResult::Sleep { duration } => wait_as_asked(duration),
             StepResult::Done => return Ok(()),
@@ -1348,7 +1420,7 @@ where
     F: FnOnce() -> Result<T, ProviderError> + Send + 'static,
     T: Send + 'static,
 {
-    match tokio::task::spawn_blocking(work).await {
+    match tokio::task::spawn_blocking(move || db_stack::run(work)).await {
         Ok(result) => result,
         Err(e) => Err(other(&format!("the database task failed: {e}"))),
     }
@@ -1447,6 +1519,7 @@ impl Dialect for EsrunSqlite {
 /// Returns how many statements the text holds, counting one the parser cannot
 /// read.
 fn check_statements(sql: &str) -> Result<usize, ProviderError> {
+    db_stack::check_text(sql)?;
     let mut statements = 0;
     for cmd in turso_parser::parser::Parser::new(sql.as_bytes()) {
         statements += 1;
@@ -1667,6 +1740,129 @@ mod tests {
                 return (bytes, rows);
             }
         }
+    }
+
+    async fn try_exec(db: &SystemEmbeddedDb, id: u64, sql: &str) -> Result<(), String> {
+        db.execute(id, sql.to_string(), DbParams::default())
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Rows `1..=depth`, each the child of the one before.
+    fn tree(depth: usize) -> String {
+        format!(
+            "CREATE TABLE c (id INTEGER PRIMARY KEY, \
+                             up INTEGER REFERENCES c (id) ON DELETE CASCADE);
+             INSERT INTO c WITH RECURSIVE s (i) AS \
+                (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < {depth}) \
+                SELECT i, nullif(i - 1, 0) FROM s;"
+        )
+    }
+
+    /// The depth of a cascade is in the rows, so nothing about the statement
+    /// says it will not fit. It overflowed the stack, which ends the process
+    /// (D292). Stopped instead, it leaves the rows and the transaction as they
+    /// were, and at once: the engine calls it busy, and would wait and retry.
+    #[tokio::test]
+    async fn a_cascade_too_deep_for_the_stack_is_undone_and_reported() {
+        let (_root, db) = engine("cascade-stack");
+        let id = open(&db, "app.db").await;
+        exec(&db, id, "PRAGMA foreign_keys = ON").await;
+        exec(&db, id, "PRAGMA busy_timeout = 3600000").await;
+        db.execute_script(id, tree(800)).await.unwrap();
+        let started = std::time::Instant::now();
+        for _ in 0..2 {
+            let error = try_exec(&db, id, "DELETE FROM c WHERE id = 1").await;
+            assert!(error.unwrap_err().contains("too many levels"));
+        }
+        exec(&db, id, "BEGIN").await;
+        exec(&db, id, "INSERT INTO c VALUES (5000, NULL)").await;
+        assert!(
+            try_exec(&db, id, "DELETE FROM c WHERE id = 1")
+                .await
+                .is_err()
+        );
+        let returning = "DELETE FROM c WHERE id = 1 RETURNING id".to_string();
+        assert!(
+            db.query(id, returning, DbParams::default(), 1024)
+                .await
+                .is_err()
+        );
+        exec(&db, id, "COMMIT").await;
+        // Nowhere near the hour that waiting would take, on any machine.
+        assert!(started.elapsed() < std::time::Duration::from_secs(1800));
+        // The deepest rows first, as the message says.
+        let kept = exec(&db, id, "UPDATE c SET up = up").await;
+        assert_eq!(kept.changes, 801);
+        for from in [780, 760] {
+            exec(&db, id, &format!("DELETE FROM c WHERE id = {from}")).await;
+        }
+        assert_eq!(exec(&db, id, "UPDATE c SET up = up").await.changes, 760);
+        db.close(id).await.unwrap();
+    }
+
+    /// Each statement is small; what it reaches is not. Refused where it is
+    /// used, whether that is a script, a cached statement or a temporary view,
+    /// and there is a way out.
+    #[tokio::test]
+    async fn views_and_triggers_that_nest_too_deeply_are_refused() {
+        let (_root, db) = engine("view-stack");
+        let id = open(&db, "app.db").await;
+        // Forty SELECTs each, so that seventy of them are over the limit.
+        let arms = " UNION ALL SELECT 1".repeat(39);
+        let chain = |create: &str, prefix: &str| {
+            let views: String = (1..70)
+                .map(|i| {
+                    let before = i - 1;
+                    format!("{create} {prefix}{i} AS SELECT x FROM {prefix}{before}{arms};\n")
+                })
+                .collect();
+            format!("{create} {prefix}0 AS SELECT 1 AS x;\n{views}")
+        };
+        for (create, prefix) in [("CREATE VIEW", "v"), ("CREATE TEMP VIEW", "tv")] {
+            let error = db
+                .execute_script(id, chain(create, prefix))
+                .await
+                .map(|_| ())
+                .unwrap_err();
+            assert!(error.to_string().contains("nested too deeply"), "{error}");
+            exec(&db, id, &format!("SELECT * FROM {prefix}3")).await;
+        }
+        exec(&db, id, "CREATE TABLE a (x)").await;
+        exec(&db, id, "CREATE TABLE b (x)").await;
+        // Triggers that lead back to each other are one cycle, not endless.
+        exec(
+            &db,
+            id,
+            "CREATE TRIGGER ab AFTER INSERT ON a BEGIN INSERT INTO b VALUES (new.x); END",
+        )
+        .await;
+        exec(
+            &db,
+            id,
+            "CREATE TRIGGER ba AFTER INSERT ON b BEGIN INSERT INTO a VALUES (new.x); END",
+        )
+        .await;
+        exec(&db, id, "INSERT INTO a VALUES (1)").await;
+        // Run, and so cached, before the trigger that makes it too deep.
+        let arms = " UNION ALL SELECT 1".repeat(1000);
+        let insert = format!("INSERT INTO a SELECT 1{arms}");
+        exec(&db, id, &insert).await;
+        let trigger = |arms: usize| {
+            format!(
+                "CREATE TEMP TRIGGER deep AFTER INSERT ON a WHEN new.x = 2 \
+                 BEGIN INSERT INTO b SELECT 1{}; END",
+                " UNION ALL SELECT 1".repeat(arms)
+            )
+        };
+        assert!(try_exec(&db, id, &trigger(2200)).await.is_err());
+        exec(&db, id, &trigger(1200)).await;
+        let error = try_exec(&db, id, &insert).await;
+        assert!(error.unwrap_err().contains("nested too deeply"));
+        exec(&db, id, "INSERT INTO a VALUES (2)").await;
+        exec(&db, id, "DROP VIEW v3").await;
+        db.close(id).await.unwrap();
     }
 
     /// Many connections opening one new database at once. The engine shares a

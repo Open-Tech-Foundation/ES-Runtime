@@ -5800,3 +5800,17 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - **The adapters keep their ORM's answer:** Drizzle's columns are given the word, as they are on `pg`. Prisma's `DateTime` cannot hold it, so reading one is an error that names it.
 
 **Rejected:** refusing `foreign_key_check`, which would be honest and would stop every migration that ends with it. `null` for an infinite date, which says there is none.
+
+### D292 — `runtime:db`: SQLite work has a stack of its own size, and a guard on it · *Accepted (2026-12-22)* · *amends D56*
+
+**Context:** `turso_core` recurses over nested statements, over views, triggers and cascades, and over rows. It limits one expression to 100 levels and nothing else. Its work ran on tokio's blocking threads, which have 2 MB, and a stack overflow ends the process. On 0.51.0 that took a `UNION` of 1,000 parts, 200 nested `FROM (SELECT …)`, 350 chained CTEs or a chain of 200 views; and, with no SQL from outside at all, deleting the root of a 500-level tree held together by `ON DELETE CASCADE`, which is what a thread of replies is. Opening a file with a view nested 1,000 deep did it too. SQLite answers these with an error.
+
+**Decision:**
+
+- **A 64 MB stack for engine work.** `runtime_builder()` in `default-providers` makes the tokio runtime that `esrun`, `esdev` and workers use, with blocking threads of that size. On a runtime made any other way, each call starts a thread that has it: slower, never unsafe. An unoptimised build uses up to eight times the stack and gets eight times as much.
+- **An estimate before compiling.** The statement's `SELECT`s and operators are counted with the lexer, before the parser, which recurses as well. The most expensive path through the views, triggers and cascading keys it names is added. Over 48 MB, it is refused. The figures are upper bounds on what was measured per level.
+- **A measurement while running.** The engine's progress callback runs in the innermost program, so the address of a local there says how deep they are. Past three quarters of the stack it stops the statement, which the engine undoes; the transaction goes on. The engine reports this as busy and would retry until the busy timeout, so the provider asks why before it looks at the answer.
+
+**Rejected:** a limit on the length or nesting of the text alone, which neither a chain of views nor a tree of rows is subject to. The engine's `stacker` feature, which logs the stack and does not grow it. A larger stack alone, which moves the crash and does not remove it. SQLite's own limit of 1,000 levels for cascades: counting them needs the engine's help, and this allows more.
+
+**Consequences:** SQL stored in a file is parsed while the engine opens it, before any of this applies. The larger stack holds at least 10,000 levels where 1,000 was too many, but a file made for the purpose can still end the process, and the documentation says so. A temporary view or trigger cannot be read back from the engine, so each is remembered from the statement that made it. `deep_data_and_deep_statements_do_not_end_the_process` runs every shape above.

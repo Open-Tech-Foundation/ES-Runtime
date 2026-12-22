@@ -81,4 +81,25 @@ To keep all of it or none, run it in a transaction:
 await db.transaction((tx) => tx.executeScript(script));
 ```
 
+## Nesting limits
+
+Statements and data that nest too deeply are refused with an error, and the
+statement has no effect:
+
+| What nests | Limit |
+| --- | --- |
+| Operators and parentheses in one expression | 100 levels |
+| `SELECT`s in one statement: subqueries, CTEs, `UNION` arms | about 2,000 |
+| Views and triggers that use one another | counted together with the statement; hundreds of small ones fit |
+| Rows removed or changed by a cascade within one table | several thousand levels |
+
+Rows of one `VALUES` list, and items of an `IN` list, do not nest and are not
+limited. If a cascade is too deep, delete from the deepest rows upwards.
+
+<Callout type="warning" title="Database files you did not create">
+  The limits do not cover the SQL stored inside a database file, which the
+  engine reads while opening it. A file made to do harm can still end the
+  process. Open files from people you do not trust in a separate process.
+</Callout>
+
 Every `sqlite` option is listed in the [`connect()` reference](/api/db/connection#connecturl-options).

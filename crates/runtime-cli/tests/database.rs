@@ -2035,6 +2035,82 @@ fn a_trigger_finds_columns_of_a_table_with_capitals_in_its_name() {
     );
 }
 
+/// Each of these ended the process with a stack overflow (D292). A tree of
+/// replies is ordinary data; the rest are what someone who controls the SQL
+/// could send.
+#[test]
+fn deep_data_and_deep_statements_do_not_end_the_process() {
+    let out = run(
+        "deep-sql",
+        r#"
+        import { connect, sqlite } from "runtime:db";
+        const db = await connect("sqlite:./app.db", { driver: sqlite });
+        await db.execute("PRAGMA foreign_keys = ON");
+        await db.executeScript(`
+          CREATE TABLE comments (id INTEGER PRIMARY KEY,
+            parent INTEGER REFERENCES comments (id) ON DELETE CASCADE);
+          INSERT INTO comments WITH RECURSIVE s (i) AS
+            (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 1000)
+            SELECT i, nullif(i - 1, 0) FROM s;
+          CREATE TABLE t0 (id INTEGER PRIMARY KEY);
+          INSERT INTO t0 VALUES (1);
+          CREATE VIEW v0 AS SELECT 7 AS x;
+        `);
+        await db.execute("DELETE FROM comments WHERE id = 1");
+        const one = async (sql) => (await (await db.query(sql)).toArray())[0];
+        console.log("tree", (await one("SELECT count(*) AS n FROM comments")).n);
+
+        let tables = "", views = "";
+        for (let i = 1; i <= 200; i++) {
+          tables += `CREATE TABLE t${i} (id INTEGER PRIMARY KEY REFERENCES t${i - 1} (id) ON DELETE CASCADE);
+                     INSERT INTO t${i} VALUES (1);`;
+          views += `CREATE VIEW v${i} AS SELECT * FROM v${i - 1};`;
+        }
+        await db.executeScript(tables + views);
+        await db.execute("DELETE FROM t0");
+        console.log("chain", (await one("SELECT count(*) AS n FROM t200")).n);
+        console.log("views", (await one("SELECT x FROM v200")).x);
+
+        const text = {
+          union: (n) => "SELECT 1" + " UNION ALL SELECT 1".repeat(n),
+          from: (n) => "SELECT * FROM (".repeat(n) + "SELECT 1" + ")".repeat(n),
+          with: (n) => "WITH a AS (".repeat(n) + "SELECT 1" + ") SELECT * FROM a".repeat(n),
+          ctes: (n) => "WITH c0 AS (SELECT 1)" + Array.from({ length: n }, (_, i) =>
+            `, c${i + 1} AS (SELECT * FROM c${i})`).join("") + ` SELECT * FROM c${n}`,
+          plus: (n) => "SELECT 1" + "+1".repeat(n),
+        };
+        for (const [name, make] of Object.entries(text)) {
+          const said = [];
+          for (const n of [90, 400, 100_000]) {
+            try {
+              await (await db.query(make(n))).toArray();
+              said.push("ok");
+            } catch (e) {
+              said.push(/nested too deeply|too large/.test(e.message) ? "refused" : e.message);
+            }
+          }
+          console.log(name, said.join(" "));
+        }
+        await db.close();
+        "#,
+        &[],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(
+        stdout(&out).lines().collect::<Vec<_>>(),
+        [
+            "tree 0",
+            "chain 0",
+            "views 7",
+            "union ok ok refused",
+            "from ok ok refused",
+            "with ok ok refused",
+            "ctes ok ok refused",
+            "plus ok refused refused",
+        ]
+    );
+}
+
 /// The engine ignores `PRAGMA foreign_key_check`, so it found nothing in any
 /// database. The engine keeps table names in lower case, so those are the
 /// names here.

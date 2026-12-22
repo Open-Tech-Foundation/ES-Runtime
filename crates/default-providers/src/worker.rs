@@ -856,10 +856,7 @@ fn run_worker(
 ) {
     // A single-threaded tokio runtime: this agent's own reactor, so its timers
     // and sockets are driven here rather than on the parent's.
-    let tokio_runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    let tokio_runtime = match crate::runtime_builder().build() {
         Ok(rt) => rt,
         Err(err) => {
             let _ = to_parent.send(WorkerIncoming::Error {
@@ -1386,10 +1383,7 @@ fn start_pool_thread(index: usize, slot: Arc<TurnSlot>) -> Result<PoolThread, St
             PREPARED_COUNT.with(|count| {
                 let _ = count.set(counted);
             });
-            let Ok(tokio_runtime) = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            else {
+            let Ok(tokio_runtime) = crate::runtime_builder().build() else {
                 // Dropping the inbox makes every later `run` on this thread
                 // fail with a message, rather than queue work nothing runs.
                 return;

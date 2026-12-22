@@ -99,6 +99,17 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Security
 
+- **Deep data or SQL no longer ends the process on `sqlite` (D292).** Deleting
+  the root of a tree about 500 levels deep with `ON DELETE CASCADE` overflowed
+  the stack, and so did a `UNION` of 1,000 parts, 200 nested subqueries, and
+  chains of a few hundred CTEs, views or triggers. Any program that lets users
+  build such a tree, such as nested replies, was exposed. These now work, and
+  what is far deeper fails with an error and no effect. A database file whose
+  stored SQL is nested very deeply can still end the process when it is opened.
+  An embedder should build its tokio runtime with
+  `es_runtime_default_providers::runtime_builder()`; without it, each database
+  call starts a thread.
+
 - **ECDSA P-521 on `p521` 0.14.1 / `ecdsa` 0.17.1 (RUSTSEC-2026-0662).** The
   advisory is key recovery through deterministic nonces on long prehashes.
   esrun always signed with fresh per-signature randomness from the entropy
