@@ -63,6 +63,7 @@ db_close
 db_close_cursor
 db_execute
 db_execute_many
+db_execute_script
 db_fetch
 db_open_memory                    # an in-memory database: no file
 db_query

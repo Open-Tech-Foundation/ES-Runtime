@@ -362,10 +362,27 @@ declare module "runtime:db" {
    */
   export interface SqliteConnection extends Connection {
     query(q: Queryable, params?: DbParams, options?: CallOptions): Promise<Rows>;
+    transaction<T>(fn: (tx: SqliteConnection) => Promise<T>): Promise<T>;
+    withConnection<T>(fn: (connection: SqliteConnection) => Promise<T>): Promise<T>;
+    /**
+     * Runs a script — several statements in one string — reporting what each
+     * did. **No parameters.** It stops at the first statement that fails, and
+     * the ones before it stay unless a transaction undoes them.
+     */
+    executeScript(sql: string, options?: { signal?: AbortSignal }): Promise<ExecuteResult[]>;
+  }
+
+  /** A pool of {@link SqliteConnection}s, with the surface one connection has. */
+  export interface SqlitePooled extends PooledConnection {
+    query(q: Queryable, params?: DbParams, options?: CallOptions): Promise<Rows>;
+    transaction<T>(fn: (tx: SqliteConnection) => Promise<T>): Promise<T>;
+    withConnection<T>(fn: (connection: SqliteConnection) => Promise<T>): Promise<T>;
+    /** Runs a script on a borrowed connection. */
+    executeScript(sql: string, options?: { signal?: AbortSignal }): Promise<ExecuteResult[]>;
   }
 
   /** The built-in SQLite driver — an ordinary driver, passed the ordinary way. */
-  export const sqlite: Driver<SqliteConnection, SqliteOptions, PooledConnection>;
+  export const sqlite: Driver<SqliteConnection, SqliteOptions, SqlitePooled>;
 
   /**
    * Options for the built-in {@link postgres} driver. The connection string

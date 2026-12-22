@@ -13,6 +13,10 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Added
 
+- **`executeScript()` on `sqlite` connections and pools (D285).** Runs several
+  statements without parameters and reports `{ changes, lastInsertRowid }` for
+  each, as the `postgres` and `mysql` drivers already did.
+
 - **`image.draw()` in `runtime:images` (D283): shapes, text and images
   over an image.** Steps are plain objects (`{ rect }`, `{ ellipse }`,
   `{ line }`, `{ path }`, `{ image }`, `{ text }`, `{ group }`) with CSS
@@ -131,6 +135,14 @@ namespace) is unstable and may change between minor releases until the API freez
 - **`runtime:db` pool defaults documented.** The connections and pooling page
   now states the `pool` defaults (`max` 10, `idleTimeout` 30 s,
   `acquireTimeout` 10 s); they were previously only in the code.
+
+### Fixed
+
+- **SQLite no longer skips statements in silence (D285).** `query()`,
+  `execute()` and `executeMany()` ran the first statement of
+  `INSERT …; INSERT …`, dropped the rest and reported success. Text with more
+  than one statement is now refused with `ERR_DB_SYNTAX`, as PostgreSQL and
+  MySQL refuse it. Run it with `executeScript()`.
 
 ## [0.51.0] - 2026-12-09
 

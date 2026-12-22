@@ -365,7 +365,7 @@ impl ConnEntry {
         let mut stmt = match cached {
             Some(stmt) => stmt,
             None => {
-                refuse_unjailed(sql)?;
+                check_one_statement(sql)?;
                 self.conn.prepare(sql).map_err(engine_error)?
             }
         };
@@ -769,6 +769,52 @@ impl EmbeddedDb for SystemEmbeddedDb {
         })
     }
 
+    fn execute_script(
+        &self,
+        db: u64,
+        sql: String,
+    ) -> BoxFuture<Result<Vec<ExecuteResult>, ProviderError>> {
+        let entry = self.conn(db);
+        Box::pin(async move {
+            let entry = entry?;
+            blocking(move || {
+                // The whole script before any of it runs.
+                check_statements(&sql)?;
+                let mut results = Vec::new();
+                let mut rest = sql.as_str();
+                while let Some((mut stmt, end)) =
+                    entry.conn.consume_stmt(rest).map_err(engine_error)?
+                {
+                    if stmt.parameters_count() > 0 {
+                        // Nothing can bind it, and unbound it reads as NULL.
+                        return Err(other(
+                            "a script takes no parameters: run this statement with execute()",
+                        ));
+                    }
+                    let before = entry.conn.total_changes();
+                    run_to_completion(&mut stmt)?;
+                    // The engine's count is the last write's, and a statement
+                    // that writes no rows leaves it standing.
+                    let wrote = entry.conn.total_changes() != before;
+                    results.push(ExecuteResult {
+                        changes: if wrote {
+                            entry.conn.changes().max(0) as u64
+                        } else {
+                            0
+                        },
+                        last_insert_rowid: match entry.conn.last_insert_rowid() {
+                            0 => None,
+                            id => Some(id),
+                        },
+                    });
+                    rest = &rest[end..];
+                }
+                Ok(results)
+            })
+            .await
+        })
+    }
+
     fn cancel(&self, db: u64) -> BoxFuture<Result<(), ProviderError>> {
         let entry = self.conn(db);
         Box::pin(async move {
@@ -1099,10 +1145,15 @@ where
 /// the host. Parsed rather than matched as text, so a comment or a schema name
 /// between the words changes nothing. A statement the parser cannot read is
 /// left to the engine, which reports it.
-fn refuse_unjailed(sql: &str) -> Result<(), ProviderError> {
+///
+/// Returns how many statements the text holds, counting one the parser cannot
+/// read.
+fn check_statements(sql: &str) -> Result<usize, ProviderError> {
     use turso_parser::ast::{Cmd, Stmt};
+    let mut statements = 0;
     for cmd in turso_parser::parser::Parser::new(sql.as_bytes()) {
-        let Ok(cmd) = cmd else { return Ok(()) };
+        statements += 1;
+        let Ok(cmd) = cmd else { break };
         let stmt = match &cmd {
             Cmd::Stmt(stmt) | Cmd::Explain(stmt) | Cmd::ExplainQueryPlan { stmt, .. } => stmt,
         };
@@ -1114,8 +1165,24 @@ fn refuse_unjailed(sql: &str) -> Result<(), ProviderError> {
             ));
         }
     }
+    Ok(statements)
+}
+
+/// [`check_statements`], and refuses more than one.
+///
+/// The engine prepares the first statement of a text and drops the rest without
+/// a word, so `INSERT …; INSERT …` reported success for half of its work.
+fn check_one_statement(sql: &str) -> Result<(), ProviderError> {
+    if check_statements(sql)? > 1 {
+        return Err(other(MULTIPLE_STATEMENTS));
+    }
     Ok(())
 }
+
+/// The JS driver maps this to `ERR_DB_SYNTAX`, which is what PostgreSQL and
+/// MySQL answer to the same text.
+const MULTIPLE_STATEMENTS: &str =
+    "multiple statements in one query: run a script with executeScript()";
 
 fn engine_error(e: LimboError) -> ProviderError {
     // Carried as prose rather than classified here. The engine's error type is
@@ -1214,7 +1281,7 @@ mod tests {
             "EXPLAIN VACUUM INTO 'x.db'",
             "SELECT 1; VACUUM INTO 'x.db'",
         ] {
-            let err = refuse_unjailed(sql).expect_err(sql);
+            let err = check_statements(sql).expect_err(sql);
             assert!(
                 err.to_string().starts_with("VACUUM INTO is not supported"),
                 "{err}"
@@ -1226,7 +1293,30 @@ mod tests {
             "SELECT 1 /* VACUUM INTO 'x' */",
             "not sql at all",
         ] {
-            assert!(refuse_unjailed(sql).is_ok(), "{sql}");
+            assert!(check_statements(sql).is_ok(), "{sql}");
+        }
+    }
+
+    /// Text after the first statement is a second statement, whether or not it
+    /// parses; empty statements, comments and a trigger's body are not.
+    #[test]
+    fn more_than_one_statement_is_refused() {
+        for sql in [
+            "SELECT 1; SELECT 2",
+            "SELECT 1; not sql",
+            "SELECT ';'; SELECT 2;",
+        ] {
+            let err = check_one_statement(sql).expect_err(sql);
+            assert_eq!(err.to_string(), MULTIPLE_STATEMENTS, "{sql}");
+        }
+        for sql in [
+            "SELECT 1;",
+            ";; SELECT 1 ;; -- done; really",
+            "SELECT ';' /* ; */",
+            "CREATE TRIGGER r AFTER INSERT ON t BEGIN DELETE FROM u; DELETE FROM v; END;",
+            "not sql; at all",
+        ] {
+            assert!(check_one_statement(sql).is_ok(), "{sql}");
         }
     }
     use super::*;

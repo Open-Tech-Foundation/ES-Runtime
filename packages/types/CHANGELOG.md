@@ -13,6 +13,11 @@ itself.
 
 ## [Unreleased]
 
+### Added
+
+- `executeScript()` on `SqliteConnection`, and `SqlitePooled`, the type of a
+  pooled SQLite connection.
+
 ## [0.26.0] - 2026-12-09
 
 ### Added

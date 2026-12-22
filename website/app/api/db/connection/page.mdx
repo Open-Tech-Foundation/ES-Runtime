@@ -43,6 +43,9 @@ and `readOnly` for `sqlite`, a host and TLS settings for a networked one.
 | `cipher` | `string` | Cipher name; defaults to the backend's. |
 | `readOnly` | `boolean` | Open without the ability to write. |
 
+A `sqlite` connection also has `executeScript(sql)`: several statements, no
+parameters, a `{ changes, lastInsertRowid }` per statement.
+
 `postgres` takes `postgres:` and `postgresql:` URLs. Options win over the URL,
 and the URL over the `PG*` environment variables, which are read only with the
 `env` permission. Connecting needs `net` for the server's host and port.
@@ -136,7 +139,8 @@ switch of its own, such as `ATTACH`.
 Every one of these is on a single connection **and** on a pooled one, so code
 that holds "a connection" never has to ask which kind it has.
 
-`q` is SQL text, a `` sql`` `` template, or a `QueryAst`. `params` is an array
+`q` is SQL text, a `` sql`` `` template, or a `QueryAst`, and holds one
+statement: more than one is refused with `ERR_DB_SYNTAX`. `params` is an array
 (bound by position) or an object (bound by name).
 
 Which forms a backend takes is its own declaration — `dialect.supports.queryText`

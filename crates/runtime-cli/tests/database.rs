@@ -1792,3 +1792,95 @@ fn engine_only_features_and_file_uris_are_refused_by_name() {
         "{text}"
     );
 }
+
+/// The engine prepares the first statement of a text and drops the rest, so a
+/// second one was skipped while the call reported success.
+#[test]
+fn a_second_statement_is_refused_rather_than_skipped() {
+    let out = run(
+        "multi-statement",
+        r#"
+        import { connect, sqlite, DbErrorCode } from "runtime:db";
+        const db = await connect("sqlite:./app.db", { driver: sqlite });
+        await db.execute("CREATE TABLE t (n INTEGER);");
+        const two = "INSERT INTO t VALUES (1); INSERT INTO t VALUES (2)";
+        for (const call of [() => db.execute(two), () => db.query(two), () => db.executeMany(two, [[], []])]) {
+          await call().then(
+            () => console.log("ran"),
+            (e) => console.log(e.code === DbErrorCode.Syntax, e.message),
+          );
+        }
+        console.log((await (await db.query("SELECT count(*) AS n FROM t")).first()).n);
+        await db.close();
+        "#,
+        &[],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let refused =
+        "true multiple statements in one query: run a script with executeScript()\n".repeat(3);
+    assert_eq!(stdout(&out), format!("{refused}0\n"));
+}
+
+#[test]
+fn a_script_runs_every_statement_and_reports_each() {
+    let out = run(
+        "script",
+        r#"
+        import { connect, sqlite } from "runtime:db";
+        const db = await connect("sqlite:./app.db", { driver: sqlite });
+        const show = (v) => console.log(JSON.stringify(v));
+        const count = async (c = db) => (await (await c.query("SELECT count(*) AS n FROM t")).first()).n;
+
+        show((await db.executeScript(`
+          CREATE TABLE t (id INTEGER PRIMARY KEY, s TEXT); -- a comment; with a semicolon
+          INSERT INTO t (s) VALUES ('a;b'), ('c');
+          CREATE TABLE log (n INTEGER);
+          CREATE TRIGGER tr AFTER DELETE ON t BEGIN
+            INSERT INTO log VALUES (1); INSERT INTO log VALUES (2);
+          END;
+          SELECT * FROM t;
+          DELETE FROM t WHERE id = 1;
+        `)).map((r) => r.changes));
+        show([await db.executeScript(""), await db.executeScript(" ; -- nothing\n")]);
+
+        // Stops at the failure; what ran before it stays, unless rolled back.
+        await db.executeScript("INSERT INTO t (s) VALUES ('d'); INSERT INTO nope VALUES (1); INSERT INTO t (s) VALUES ('e')")
+          .catch((e) => console.log(e.code));
+        show(await count());
+        await db.transaction((tx) => tx.executeScript("DELETE FROM t; SELECT * FROM nope")).catch((e) => console.log(e.code));
+        show(await count());
+
+        await db.executeScript("DELETE FROM t WHERE id = ?").catch((e) => console.log(e.message));
+        await db.executeScript("DELETE FROM t; VACUUM INTO 'out.db'").catch((e) => console.log(e.code));
+        await db.executeScript("SELECT 1", { signal: AbortSignal.abort(new Error("stop")) }).catch((e) => console.log(e.message));
+        show(await count());
+        await db.close();
+
+        const pool = await connect("sqlite:./app.db", { driver: sqlite, pool: true });
+        show((await pool.executeScript("INSERT INTO t (s) VALUES ('p'); INSERT INTO t (s) VALUES ('q')")).length);
+        show([await count(pool), pool.idle]);
+        await pool.close();
+        await db.executeScript("SELECT 1").catch((e) => console.log(e.code));
+        "#,
+        &[],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    assert_eq!(
+        stdout(&out).lines().collect::<Vec<_>>(),
+        [
+            "[0,2,0,0,0,1]",
+            "[[],[]]",
+            "ERR_DB_UNDEFINED_TABLE",
+            "2",
+            "ERR_DB_UNDEFINED_TABLE",
+            "2",
+            "a script takes no parameters: run this statement with execute()",
+            "ERR_DB_UNSUPPORTED",
+            "stop",
+            "2",
+            "2",
+            "[4,1]",
+            "ERR_DB_CLOSED",
+        ]
+    );
+}

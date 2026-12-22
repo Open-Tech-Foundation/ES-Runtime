@@ -217,6 +217,26 @@ pub(crate) fn install(
         })
     }))?;
 
+    // Several statements, no parameters, a result for each.
+    let d = db.clone();
+    let owned = conns.clone();
+    engine.register_op(OpDecl::r#async("db_execute_script", move |args| {
+        let d = d.clone();
+        let owned = owned.clone();
+        let id = arg_u64(&args, 0);
+        let sql = arg_str(&args, 1);
+        Box::pin(async move {
+            let id = owned.check(id)?;
+            let results = require(&d)?
+                .execute_script(id, sql)
+                .await
+                .map_err(map_err)?;
+            Ok(Value::Array(
+                results.into_iter().map(execute_value).collect(),
+            ))
+        })
+    }))?;
+
     let d = db.clone();
     let owned = cursors;
     engine.register_op(OpDecl::r#async("db_close_cursor", move |args| {

@@ -3085,6 +3085,18 @@ pub trait EmbeddedDb: Send + Sync {
         params: Vec<DbParams>,
     ) -> BoxFuture<Result<ExecuteResult, ProviderError>>;
 
+    /// Runs every statement in `sql`, in order, and reports what each did.
+    ///
+    /// The other three take exactly one statement and refuse more, because
+    /// they have one set of parameters and one answer. A script has no
+    /// parameters, and stops at the first statement that fails; what ran
+    /// before it stays, unless a transaction the caller opened undoes it.
+    fn execute_script(
+        &self,
+        db: u64,
+        sql: String,
+    ) -> BoxFuture<Result<Vec<ExecuteResult>, ProviderError>>;
+
     /// Asks the engine to abandon whatever `db` is running.
     ///
     /// Returns as soon as the request is made, not once anything has stopped:
@@ -3233,6 +3245,13 @@ mod tests {
                     last_insert_rowid: None,
                 })
             })
+        }
+        fn execute_script(
+            &self,
+            _db: u64,
+            _sql: String,
+        ) -> BoxFuture<Result<Vec<ExecuteResult>, ProviderError>> {
+            Box::pin(async { Ok(Vec::new()) })
         }
         fn execute_many(
             &self,

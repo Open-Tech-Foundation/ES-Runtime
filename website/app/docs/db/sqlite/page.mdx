@@ -60,4 +60,25 @@ const db = await connect("sqlite:./secret.db", { driver: sqlite, key });
   so `connect("sqlite:./app.db?key=…", { driver: sqlite })` is refused rather than honoured quietly.
 </Callout>
 
+## Scripts
+
+`query()`, `execute()` and `executeMany()` take one statement. Text with more
+than one is refused with `ERR_DB_SYNTAX`. `executeScript(sql)` runs several
+without parameters, which is the shape of a migration, and returns a
+`{ changes, lastInsertRowid }` per statement:
+
+```js
+await db.executeScript(`
+  CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+  CREATE INDEX users_name ON users (name);
+`);
+```
+
+A script stops at the first statement that fails, and what ran before it stays.
+To keep all of it or none, run it in a transaction:
+
+```js
+await db.transaction((tx) => tx.executeScript(script));
+```
+
 Every `sqlite` option is listed in the [`connect()` reference](/api/db/connection#connecturl-options).

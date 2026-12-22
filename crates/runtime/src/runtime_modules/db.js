@@ -1399,6 +1399,7 @@ const SQLITE_ERRORS = [
   [/no such table/i, DbErrorCode.UndefinedTable],
   [/no such column/i, DbErrorCode.UndefinedColumn],
   [/syntax error/i, DbErrorCode.Syntax],
+  [/^multiple statements in one query/, DbErrorCode.Syntax],
   [/^VACUUM INTO is not supported/, DbErrorCode.Unsupported],
 ];
 
@@ -1512,6 +1513,21 @@ class SqliteConnection extends BaseConnection {
     } catch (e) {
       throw sqliteError(e);
     }
+  }
+
+  /// A script — several statements, no parameters — reporting what each did.
+  /// It stops at the first that fails, and what ran before that stays unless a
+  /// transaction undoes it, which is what SQLite does with one. Rows are
+  /// discarded.
+  async executeScript(sql, options = {}) {
+    this._open();
+    return this._withSignal(options.signal, async () => {
+      try {
+        return await ops.db_execute_script(this._id, String(sql));
+      } catch (e) {
+        throw sqliteError(e);
+      }
+    });
   }
 
   /**
@@ -1735,7 +1751,7 @@ const sqlite = defineDriver({
         DbErrorCode.Unsupported,
       );
     }
-    return new PooledConnection(sqlite, url, options, poolOptions);
+    return new SqlitePooled(sqlite, url, options, poolOptions);
   },
 });
 
@@ -2140,6 +2156,14 @@ class PooledConnection {
 
   async [Symbol.asyncDispose]() {
     await this.close();
+  }
+}
+
+/// A pool of SQLite connections: the surface one connection has, plus
+/// `executeScript` on a borrowed one.
+class SqlitePooled extends PooledConnection {
+  executeScript(sql, options = {}) {
+    return this.withConnection((connection) => connection.executeScript(sql, options));
   }
 }
 

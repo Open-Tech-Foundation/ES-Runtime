@@ -5709,3 +5709,15 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - **Drizzle's `pg-proxy` driver as it is.** It refuses transactions.
 
 **Consequences:** `packages/drizzle` with `v0/postgres` and `v0/sqlite`. Drizzle 1.0 (`v1`) and Prisma 8 wait for their stable releases: both were release candidates, and Prisma 8 replaces `@prisma/client` with packages of another design, so the Prisma 7 adapter will not carry over. MySQL follows.
+
+### D285 — SQLite takes one statement per call, and `executeScript` for several · *Accepted (2026-12-22)* · *amends D56*
+
+**Context:** `turso_core`'s `prepare` compiles the first statement of a text and drops the rest without saying so, and `query`, `execute` and `executeMany` go through it. `INSERT …; INSERT …` therefore reported success for half its work; found writing the Drizzle migrator (D284). PostgreSQL and MySQL refuse such a text, and both drivers have `executeScript` for it.
+
+**Decision (maintainer, 2026-12-22):**
+
+- **More than one statement is refused before anything runs,** with `ERR_DB_SYNTAX`, the code the other two backends give. Text after the first statement counts whether or not it parses. Empty statements and comments do not count. The check is on the parse D263's `VACUUM INTO` refusal already makes when a text is first prepared, so a cached statement pays nothing.
+- **`executeScript(sql)` on a `sqlite` connection and pool,** one result per statement. It takes no parameters, and a placeholder in it is an error, because an unbound one reads as `NULL`.
+- **A script is not wrapped in a transaction.** It is what SQLite does with one, and a script may hold its own `BEGIN`.
+
+**Rejected:** running every statement from `execute`. One set of parameters and one `changes` cannot describe several statements, a query that lets a second statement through is what SQL injection needs, and it would make SQLite the one backend that takes such a text.
