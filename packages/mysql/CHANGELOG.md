@@ -11,6 +11,8 @@ pace of the MySQL protocol rather than the runtime's. See the root
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
 ### Added
 
 - The `MySqlColumn` and `MySqlRows` types, for `rows.outcome` and the columns'

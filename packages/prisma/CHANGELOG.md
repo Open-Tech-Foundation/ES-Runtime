@@ -10,6 +10,8 @@ Prisma version it adapts is in the import path. See the root
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-22
+
 ### Added
 
 - The `@opentf/esrun-prisma` package (DECISIONS D284, D287, D288, D289): `prismaAdapter()`

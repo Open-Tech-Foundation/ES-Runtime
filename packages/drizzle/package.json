@@ -1,6 +1,6 @@
 {
   "name": "@opentf/esrun-drizzle",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Drizzle ORM on esrun: PostgreSQL, MySQL, MariaDB and SQLite through runtime:db, with migrations.",
   "type": "module",
   "sideEffects": ["./dist/v0/version.js"],

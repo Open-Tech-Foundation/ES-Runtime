@@ -26,6 +26,8 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-22
+
 ### Security
 
 - **`postgres` queries behind a connection pooler no longer run another client's
