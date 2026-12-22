@@ -124,6 +124,30 @@ es-runtime-bson = []
     "**/test/**",
     "**/tests/**",
 ]
+"@opentf/esrun-drizzle" = [
+    "**/*.md",
+    "**/__tests__/**",
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/test/**",
+    "**/tests/**",
+]
+"@opentf/esrun-prisma" = [
+    "**/*.md",
+    "**/__tests__/**",
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/test/**",
+    "**/tests/**",
+]
+"@opentf/esrun-kysely" = [
+    "**/*.md",
+    "**/__tests__/**",
+    "**/*.test.*",
+    "**/*.spec.*",
+    "**/test/**",
+    "**/tests/**",
+]
 "@opentf/esdev-templates" = [
     "**/*.md",
     "**/__tests__/**",
@@ -223,6 +247,33 @@ matrix = false
 command = "npm run build"
 artifacts = ""
 manifest = "packages/s3/package.json"
+
+[[package]]
+name = "@opentf/esrun-drizzle"
+adapter = "npm"
+mode = "publish"
+matrix = false
+command = "npm run build"
+artifacts = ""
+manifest = "packages/drizzle/package.json"
+
+[[package]]
+name = "@opentf/esrun-prisma"
+adapter = "npm"
+mode = "publish"
+matrix = false
+command = "npm run build"
+artifacts = ""
+manifest = "packages/prisma/package.json"
+
+[[package]]
+name = "@opentf/esrun-kysely"
+adapter = "npm"
+mode = "publish"
+matrix = false
+command = "npm run build"
+artifacts = ""
+manifest = "packages/kysely/package.json"
 
 [[package]]
 name = "@opentf/esrun-smtp"
