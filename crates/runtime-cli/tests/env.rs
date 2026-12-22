@@ -540,8 +540,8 @@ console.log(await run({ ESRUNCASEVAR: "w" }));
 /// later at a child's spawn with a message about neither.
 #[test]
 fn a_nul_byte_in_an_env_file_is_refused_at_its_line() {
-    let envf = write("nul.env", "OK=1\nNUL=se\0cret\n");
-    let app = write("nul.mjs", PRINT_APP);
+    let envf = write("nul-byte.env", "OK=1\nNUL=se\0cret\n");
+    let app = write("nul-byte.mjs", PRINT_APP);
     let out = esrun()
         .arg(format!("--env-file={}", envf.display()))
         .arg(&app)
@@ -550,7 +550,7 @@ fn a_nul_byte_in_an_env_file_is_refused_at_its_line() {
     assert!(!out.status.success(), "stdout: {}", stdout(&out));
     let message = stderr(&out);
     assert!(
-        message.contains("nul.env:2") && message.contains("NUL byte"),
+        message.contains("nul-byte.env:2") && message.contains("NUL byte"),
         "{message}"
     );
     assert!(
