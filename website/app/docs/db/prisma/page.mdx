@@ -1,6 +1,6 @@
 ---
 title: Prisma ORM
-description: Use Prisma ORM 7 on esrun with PostgreSQL or SQLite through runtime:db — setup, transactions, migrations and deployment.
+description: Use Prisma ORM 7 on esrun with PostgreSQL, MySQL, MariaDB or SQLite through runtime:db — setup, transactions, migrations and deployment.
 ---
 
 import { Callout } from "@opentf/afw-docs";
@@ -9,8 +9,8 @@ import { Callout } from "@opentf/afw-docs";
 
 [`@opentf/esrun-prisma`](https://www.npmjs.com/package/@opentf/esrun-prisma)
 runs [Prisma ORM](https://www.prisma.io/docs/orm) on
-[`runtime:db`](/api/db)'s PostgreSQL and SQLite drivers. The schema, the
-generated client and its queries are Prisma's own.
+[`runtime:db`](/api/db)'s PostgreSQL, MySQL and SQLite drivers. The schema,
+the generated client and its queries are Prisma's own.
 
 ```sh
 npm install @opentf/esrun-prisma @prisma/client@7
@@ -59,6 +59,19 @@ const users = await prisma.user.findMany({ include: { posts: true } });
 
 `prismaAdapter(pool, { schema })` names another PostgreSQL schema than `public`.
 
+### MySQL and MariaDB
+
+```ts
+import { connect, mysql } from "runtime:db";
+import { prismaAdapter } from "@opentf/esrun-prisma/v7/mysql";
+import { PrismaClient } from "./generated/prisma/client.ts";
+
+const pool = await connect("mysql://user@host/app", { driver: mysql, pool: true });
+const prisma = new PrismaClient({ adapter: prismaAdapter(pool) });
+```
+
+The same import serves both servers.
+
 ### SQLite
 
 ```ts
@@ -97,7 +110,7 @@ esrun --allow-net dist/main.js
 ```
 
 Permissions are the driver's: `--allow-net` for
-[PostgreSQL](/docs/db/postgres), `--allow-read` and `--allow-write` for
+[PostgreSQL](/docs/db/postgres) and [MySQL](/docs/db/mysql), `--allow-read` and `--allow-write` for
 [SQLite](/docs/db/sqlite).
 
 Most of the bundle is the query compiler. `compilerBuild = "small"` in the
@@ -120,7 +133,8 @@ transaction times out.
 
 PostgreSQL abandons a transaction at its first failed statement, even if you
 catch the error. `$transaction()` then throws, instead of reporting success for
-work that was rolled back.
+work that was rolled back. MySQL and MariaDB do so only after a deadlock, and
+other failures leave the transaction open.
 
 ## Migrations
 
@@ -157,5 +171,7 @@ try {
   is right whatever the session's time zone is.
 - **`$queryRaw`** returns a PostgreSQL type Prisma does not know, such as an
   `interval`, as text instead of failing.
+- **A MySQL date or time a `DateTime` cannot hold**, such as `0000-00-00` or a
+  `TIME` of 24 hours or more, is an error when read.
 - **An `infinity` timestamp or date** cannot be read, because `Temporal` has no
   such value.

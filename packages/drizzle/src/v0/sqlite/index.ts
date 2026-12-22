@@ -115,7 +115,7 @@ class SqliteSession<
     // Only a database's own session is asked; a transaction nests by itself.
     const lane = this.#lane as ClientLane;
     const begin = config?.behavior ? `BEGIN ${config.behavior}` : "BEGIN";
-    return lane.transaction({ begin, abortsOnError: false }, (held) => {
+    return lane.transaction({ begin: [begin] }, (held) => {
       const session = new SqliteSession<TFullSchema, TSchema>(
         held,
         this.#dialect,

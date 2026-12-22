@@ -1,0 +1,401 @@
+{
+  "nested create": {
+    "id": 1,
+    "email": "ann@x",
+    "name": "Ann",
+    "role": "ADMIN",
+    "visits": 0,
+    "created": "2026-03-04T05:06:07.089Z",
+    "posts": [
+      {
+        "id": 1,
+        "title": "one",
+        "authorId": 1,
+        "tags": [
+          {
+            "id": 1,
+            "name": "js"
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "title": "two",
+        "authorId": 1,
+        "tags": []
+      }
+    ]
+  },
+  "createMany": {
+    "count": 2
+  },
+  "createMany skipDuplicates": {
+    "count": 0
+  },
+  "a key Prisma generates": [36, "generated"],
+  "find": [
+    {
+      "email": "bob@x",
+      "role": "USER",
+      "visits": 0
+    }
+  ],
+  "find in": [
+    {
+      "email": "ann@x",
+      "role": "ADMIN",
+      "visits": 0
+    },
+    {
+      "email": "cat@x",
+      "role": "USER",
+      "visits": 5
+    }
+  ],
+  "enum filter": [
+    {
+      "email": "ann@x",
+      "role": "ADMIN",
+      "visits": 0
+    }
+  ],
+  "page": [
+    {
+      "email": "bob@x",
+      "role": "USER",
+      "visits": 0
+    }
+  ],
+  "cursor": [
+    {
+      "email": "bob@x",
+      "role": "USER",
+      "visits": 0
+    },
+    {
+      "email": "cat@x",
+      "role": "USER",
+      "visits": 5
+    }
+  ],
+  "relations": [
+    {
+      "id": 2,
+      "title": "two",
+      "authorId": 1,
+      "tags": [],
+      "author": {
+        "email": "ann@x",
+        "_count": {
+          "posts": 2
+        }
+      }
+    },
+    {
+      "id": 1,
+      "title": "one",
+      "authorId": 1,
+      "tags": [
+        {
+          "id": 1,
+          "name": "js"
+        }
+      ],
+      "author": {
+        "email": "ann@x",
+        "_count": {
+          "posts": 2
+        }
+      }
+    }
+  ],
+  "increment": {
+    "email": "bob@x",
+    "role": "USER",
+    "visits": 3
+  },
+  "updateMany": {
+    "count": 2
+  },
+  "upsert": {
+    "email": "bob@x",
+    "role": "USER",
+    "visits": 9
+  },
+  "aggregate": {
+    "_sum": {
+      "visits": 0
+    },
+    "_avg": {
+      "visits": 0
+    },
+    "_max": {
+      "created": "2026-03-04T05:06:07.089Z"
+    },
+    "_count": 1
+  },
+  "groupBy": [
+    {
+      "_count": 2,
+      "role": "USER"
+    },
+    {
+      "_count": 1,
+      "role": "ADMIN"
+    }
+  ],
+  "value id": 1,
+  "value bool": true,
+  "value bit": true,
+  "value tiny": -7,
+  "value small": -300,
+  "value medium": 8000000,
+  "value uint": 4000000,
+  "value big": "9007199254740993n",
+  "value ubig": "18446744073709551615n",
+  "value year": 2026,
+  "value float": 1.100000023841858,
+  "value double": 0.1,
+  "value dec": "12345678901234567890.123456789",
+  "value char": "ab",
+  "value text": "ü \"quoted\" \\ \n",
+  "value json": {
+    "a": [1, "x", null],
+    "b": {
+      "c": true
+    }
+  },
+  "value jsons": "just a string",
+  "value bytes": "bytes:0,1,255",
+  "value binary": "bytes:1,2,0,0",
+  "value datetime": "2026-03-04T05:06:07.089Z",
+  "value micros": "2026-03-04T05:06:07.089Z",
+  "value seconds": "2026-03-04T05:06:07.000Z",
+  "value timestamp": "2026-03-04T05:06:07.089Z",
+  "value date": "2026-03-04T00:00:00.000Z",
+  "value time": "1970-01-01T05:06:07.089Z",
+  "value role": "ADMIN",
+  "nulls": {
+    "id": 2,
+    "bool": null,
+    "bit": null,
+    "tiny": null,
+    "small": null,
+    "medium": null,
+    "uint": null,
+    "big": null,
+    "ubig": null,
+    "year": null,
+    "float": null,
+    "double": null,
+    "dec": null,
+    "char": null,
+    "text": null,
+    "json": null,
+    "jsons": null,
+    "bytes": null,
+    "binary": null,
+    "datetime": null,
+    "micros": null,
+    "seconds": null,
+    "timestamp": null,
+    "date": null,
+    "time": null,
+    "role": null
+  },
+  "filter by big": 1,
+  "filter by ubig": 1,
+  "filter by dec": 1,
+  "filter by bit": 1,
+  "filter by datetime": 1,
+  "filter by timestamp": 1,
+  "filter by date": 1,
+  "filter by bytes": 1,
+  "filter by time": 1,
+  "json path": 1,
+  "json null": [
+    {
+      "jsons": null
+    },
+    1,
+    0
+  ],
+  "queryRaw": [
+    {
+      "n": "3n",
+      "s": "a",
+      "i": "6n",
+      "d": "1.5",
+      "z": null,
+      "b": "bytes:1,2",
+      "t": "1970-01-01T01:02:03.000Z",
+      "day": "2026-01-02T00:00:00.000Z",
+      "f": 1.5,
+      "yes": "1n"
+    }
+  ],
+  "raw columns": {
+    "id": 1,
+    "bool": 1,
+    "bit": "bytes:1",
+    "tiny": -7,
+    "small": -300,
+    "medium": 8000000,
+    "uint": "4000000n",
+    "big": "9007199254740993n",
+    "ubig": "18446744073709551615n",
+    "year": 2026,
+    "float": 1.100000023841858,
+    "double": 0.1,
+    "dec": "12345678901234567890.123456789",
+    "char": "ab",
+    "text": "ü \"quoted\" \\ \n",
+    "json": {
+      "a": [1, "x", null],
+      "b": {
+        "c": true
+      }
+    },
+    "jsons": "just a string",
+    "bytes": "bytes:0,1,255",
+    "binary": "bytes:1,2,0,0",
+    "datetime": "2026-03-04T05:06:07.089Z",
+    "micros": "2026-03-04T05:06:07.089Z",
+    "seconds": "2026-03-04T05:06:07.000Z",
+    "timestamp": "2026-03-04T05:06:07.089Z",
+    "date": "2026-03-04T00:00:00.000Z",
+    "time": "1970-01-01T05:06:07.089Z",
+    "role": "ADMIN"
+  },
+  "queryRaw without rows": [],
+  "executeRaw": 2,
+  "unique": {
+    "code": "P2002",
+    "cause": {
+      "originalCode": "1062",
+      "originalMessage": "Duplicate entry 'ann@x' for key 'User.User_email_key'",
+      "kind": "UniqueConstraintViolation",
+      "constraint": {
+        "index": "User_email_key"
+      },
+      "table": "User"
+    },
+    "message": "Unique constraint failed on the constraint: `User_email_key`"
+  },
+  "compound unique": {
+    "code": "P2002",
+    "cause": {
+      "originalCode": "1062",
+      "originalMessage": "Duplicate entry '1-one' for key 'Post.Post_authorId_title_key'",
+      "kind": "UniqueConstraintViolation",
+      "constraint": {
+        "index": "Post_authorId_title_key"
+      },
+      "table": "Post"
+    },
+    "message": "Unique constraint failed on the constraint: `Post_authorId_title_key`"
+  },
+  "foreign key": {
+    "code": "P2003",
+    "cause": {
+      "originalCode": "1452",
+      "originalMessage": "Cannot add or update a child row: a foreign key constraint fails (`oracle`.`Post`, CONSTRAINT `Post_authorId_fkey` FOREIGN KEY (`authorId`) REFERENCES `User` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE)",
+      "kind": "ForeignKeyConstraintViolation",
+      "constraint": {
+        "fields": ["authorId"]
+      }
+    },
+    "message": "Foreign key constraint violated on the fields: (`authorId`)"
+  },
+  "restrict": {
+    "code": "P2003",
+    "cause": {
+      "originalCode": "1451",
+      "originalMessage": "Cannot delete or update a parent row: a foreign key constraint fails (`oracle`.`Post`, CONSTRAINT `Post_authorId_fkey` FOREIGN KEY (`authorId`) REFERENCES `User` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE)",
+      "kind": "ForeignKeyConstraintViolation",
+      "constraint": {
+        "fields": ["authorId"]
+      }
+    },
+    "message": "Foreign key constraint violated on the fields: (`authorId`)"
+  },
+  "not found": {
+    "code": "P2025",
+    "cause": null,
+    "message": "An operation failed because it depends on one or more records that were required but not found. No record was found for an update."
+  },
+  "too long": {
+    "code": "P2000",
+    "cause": {
+      "originalCode": "1406",
+      "originalMessage": "Data too long for column 'name' at row 1",
+      "kind": "LengthMismatch",
+      "column": "name"
+    },
+    "message": "The provided value for the column is too long for the column's type. Column: name"
+  },
+  "out of range": {
+    "code": "P2010",
+    "cause": {
+      "originalCode": "1264",
+      "originalMessage": "Out of range value for column 'visits' at row 1",
+      "kind": "ValueOutOfRange",
+      "cause": "Out of range value for column 'visits' at row 1"
+    },
+    "message": "Raw query failed. Code: `1264`. Message: `Out of range value for column 'visits' at row 1`"
+  },
+  "null": {
+    "code": "P2010",
+    "cause": {
+      "originalCode": "1048",
+      "originalMessage": "Column 'name' cannot be null",
+      "kind": "NullConstraintViolation",
+      "constraint": {
+        "fields": ["name"]
+      }
+    },
+    "message": "Raw query failed. Code: `1048`. Message: `Column 'name' cannot be null`"
+  },
+  "no table": {
+    "code": "P2010",
+    "cause": {
+      "originalCode": "1146",
+      "originalMessage": "Table 'oracle.nope' doesn't exist",
+      "kind": "TableDoesNotExist",
+      "table": "nope"
+    },
+    "message": "Raw query failed. Code: `1146`. Message: `Table 'oracle.nope' doesn't exist`"
+  },
+  "no column": {
+    "code": "P2010",
+    "cause": {
+      "originalCode": "1054",
+      "originalMessage": "Unknown column 'nope' in 'field list'",
+      "kind": "ColumnNotFound",
+      "column": "nope"
+    },
+    "message": "Raw query failed. Code: `1054`. Message: `Unknown column 'nope' in 'field list'`"
+  },
+  "syntax": {
+    "code": "P2010",
+    "cause": {
+      "originalCode": "1064",
+      "originalMessage": "You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'SELEC 1' at line 1",
+      "kind": "mysql",
+      "code": 1064,
+      "message": "You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'SELEC 1' at line 1",
+      "state": "42000"
+    },
+    "message": "Raw query failed. Code: `1064`. Message: `You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'SELEC 1' at line 1`"
+  },
+  "interactive commit": [6, 6],
+  "interactive rollback": [
+    {
+      "cause": null,
+      "message": "no"
+    },
+    6
+  ],
+  "batch rollback": ["P2002", 6],
+  "batch commit": [4]
+}

@@ -5708,7 +5708,7 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - **The package's major version following the ORM's** (`esrun-prisma@7`, `@8`). Two majors of one package need two release branches, and each shared fix twice.
 - **Drizzle's `pg-proxy` driver as it is.** It refuses transactions.
 
-**Consequences:** `packages/drizzle` with `v0/postgres` and `v0/sqlite`. Drizzle 1.0 (`v1`) and Prisma 8 wait for their stable releases: both were release candidates, and Prisma 8 replaces `@prisma/client` with packages of another design, so the Prisma 7 adapter will not carry over. MySQL follows.
+**Consequences:** `packages/drizzle` with `v0/postgres` and `v0/sqlite`. Drizzle 1.0 (`v1`) and Prisma 8 wait for their stable releases: both were release candidates, and Prisma 8 replaces `@prisma/client` with packages of another design, so the Prisma 7 adapter will not carry over. MySQL and MariaDB: D288.
 
 ### D285 — SQLite takes one statement per call, and `executeScript` for several · *Accepted (2026-12-22)* · *amends D56*
 
@@ -5746,3 +5746,18 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - **The reference is Prisma's own adapter.** `packages/prisma/test/postgres/expected.json` is what `@prisma/adapter-pg` answered on Node to the scenarios the suite runs on esrun.
 
 **Rejected:** a migrator of our own, as Drizzle has. `prisma migrate deploy` applies migrations before a release, and its bookkeeping is Prisma's to change. A dependency on `@prisma/driver-adapter-utils`, for one error class and a table of numbers.
+
+### D288 — MySQL and MariaDB in both ORM adapters · *Accepted (2026-12-22)* · *applies D284, D287*
+
+**Context:** the MySQL driver of `runtime:db` serves both servers, and both ORMs treat them as one dialect. They differ in ways an adapter meets: MariaDB has no `LATERAL`, stores JSON as text, and words its errors differently. Both differ from PostgreSQL in two ways that matter more. A failed statement leaves the transaction open, but a deadlock rolls all of it back, and the next statement then runs, and is saved, outside any transaction. And a change to a table commits at once.
+
+**Decision:**
+
+- **One path, `/mysql`, for both servers,** tested against MySQL 8.4 and MariaDB 11.8. For Prisma the adapter reads which one it is from the connection. Drizzle's `mode` stays the caller's: it is chosen before a pool has connected.
+- **After a statement the server refused, the adapter asks whether the transaction is still open,** from the status flag of a `DO 0`. If it is not, later statements in it are refused and its commit throws. Asking costs one round trip per failed statement and holds for every cause, where a list of error codes would have to know about `innodb_rollback_on_timeout` and MariaDB's snapshot conflicts.
+- **`rows.outcome` in the driver.** Prisma reads a new row's key from a statement sent as a query, and `query()` discarded it.
+- **Migrations are recorded one by one, under a `GET_LOCK`.** One transaction around all of them would promise an undo MySQL does not have.
+- **A date or time Prisma's `DateTime` cannot hold is an error.** Prisma's own adapter gives an `Invalid Date` for a long `TIME`.
+- **The reference is `@prisma/adapter-mariadb`** on Node, recorded per server in `packages/prisma/test/mysql/expected.*.json`.
+
+**Rejected:** choosing Drizzle's `mode` ourselves, as `"planetscale"` for everyone. It works on both, but Drizzle's documentation asks for the option, and lateral joins are what it recommends for MySQL.

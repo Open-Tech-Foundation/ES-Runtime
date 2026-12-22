@@ -159,7 +159,8 @@ class PostgresSession<
   ): Promise<T> {
     // Only a database's own session is asked; a transaction nests by itself.
     const lane = this.#lane as ClientLane;
-    return lane.transaction({ begin: beginStatement(config), abortsOnError: true }, (held) => {
+    const plan = { begin: [beginStatement(config)], afterFailure: async () => "aborted" as const };
+    return lane.transaction(plan, (held) => {
       const session = new PostgresSession<TFullSchema, TSchema>(
         held,
         this.dialect,

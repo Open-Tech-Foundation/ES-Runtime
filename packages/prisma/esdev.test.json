@@ -3,6 +3,7 @@
   "build": {
     "targets": {
       "postgres": { "entry": "test/postgres/postgres.ts", "out": "test/.generated/postgres.js" },
+      "mysql": { "entry": "test/mysql/mysql.ts", "out": "test/.generated/mysql.js" },
       "sqlite": { "entry": "test/sqlite/sqlite.ts", "out": "test/.generated/sqlite.js" }
     }
   }

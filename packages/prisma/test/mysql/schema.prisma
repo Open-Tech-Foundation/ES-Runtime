@@ -1,0 +1,74 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../.generated/mysql"
+  runtime  = "workerd"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+model User {
+  id      Int      @id @default(autoincrement())
+  email   String   @unique
+  name    String?
+  role    Role     @default(USER)
+  visits  Int      @default(0)
+  created DateTime @default(now())
+  posts   Post[]
+}
+
+model Post {
+  id       Int    @id @default(autoincrement())
+  title    String
+  authorId Int
+  author   User   @relation(fields: [authorId], references: [id])
+  tags     Tag[]
+
+  @@unique([authorId, title])
+}
+
+model Tag {
+  id    Int    @id @default(autoincrement())
+  name  String @unique @db.VarChar(8)
+  posts Post[]
+}
+
+model Key {
+  id   String @id @default(uuid())
+  name String
+}
+
+model Everything {
+  id        Int       @id
+  bool      Boolean?
+  bit       Boolean?  @db.Bit(1)
+  tiny      Int?      @db.TinyInt
+  small     Int?      @db.SmallInt
+  medium    Int?      @db.MediumInt
+  uint      Int?      @db.UnsignedInt
+  big       BigInt?
+  ubig      BigInt?   @db.UnsignedBigInt
+  year      Int?      @db.Year
+  float     Float?    @db.Float
+  double    Float?
+  dec       Decimal?  @db.Decimal(40, 10)
+  char      String?   @db.Char(4)
+  text      String?   @db.LongText
+  json      Json?
+  jsons     Json?
+  bytes     Bytes?
+  binary    Bytes?    @db.Binary(4)
+  datetime  DateTime?
+  micros    DateTime? @db.DateTime(6)
+  seconds   DateTime? @db.DateTime(0)
+  timestamp DateTime? @db.Timestamp(3)
+  date      DateTime? @db.Date
+  time      DateTime? @db.Time(3)
+  role      Role?
+}

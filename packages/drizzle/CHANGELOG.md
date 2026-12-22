@@ -12,9 +12,10 @@ Drizzle version it adapts is in the import path. See the root
 
 ### Added
 
-- The `@opentf/esrun-drizzle` package (DECISIONS D284): Drizzle ORM 0.45 over
-  `runtime:db`, for PostgreSQL (`/v0/postgres`) and SQLite (`/v0/sqlite`).
+- The `@opentf/esrun-drizzle` package (DECISIONS D284, D288): Drizzle ORM 0.45 over
+  `runtime:db`, for PostgreSQL (`/v0/postgres`), MySQL and MariaDB (`/v0/mysql`), and
+  SQLite (`/v0/sqlite`).
   Queries, relational queries, prepared queries, and transactions with
   isolation levels and nesting.
-- `migrate()` for both (`/v0/postgres/migrator`, `/v0/sqlite/migrator`), which
-  applies the folder `drizzle-kit generate` writes and returns what it applied.
+- `migrate()` for each (`/v0/postgres/migrator`, `/v0/mysql/migrator`,
+  `/v0/sqlite/migrator`), which applies the folder `drizzle-kit generate` writes and returns what it applied.

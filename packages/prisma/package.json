@@ -1,13 +1,17 @@
 {
   "name": "@opentf/esrun-prisma",
   "version": "0.0.0",
-  "description": "Prisma ORM on esrun: PostgreSQL and SQLite through runtime:db.",
+  "description": "Prisma ORM on esrun: PostgreSQL, MySQL, MariaDB and SQLite through runtime:db.",
   "type": "module",
   "sideEffects": false,
   "exports": {
     "./v7/postgres": {
       "types": "./dist/v7/postgres/index.d.ts",
       "default": "./dist/v7/postgres/index.js"
+    },
+    "./v7/mysql": {
+      "types": "./dist/v7/mysql/index.d.ts",
+      "default": "./dist/v7/mysql/index.js"
     },
     "./v7/sqlite": {
       "types": "./dist/v7/sqlite/index.d.ts",
@@ -44,6 +48,8 @@
     "prisma",
     "orm",
     "postgres",
+    "mysql",
+    "mariadb",
     "sqlite",
     "database"
   ],

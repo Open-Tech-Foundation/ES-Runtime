@@ -22,9 +22,14 @@ export interface Lane {
 
 /** The statements around a transaction. */
 export interface TransactionPlan {
-  begin: string;
-  /** The backend abandons the whole transaction when a statement in it fails. */
-  abortsOnError: boolean;
+  begin: string[];
+  /**
+   * What a statement the server refused did to its transaction. `"open"`: it
+   * goes on, which is what leaving this out means. `"aborted"`: it can only be
+   * rolled back, whole or to a savepoint. `"ended"`: it is rolled back already,
+   * and another statement would run outside it.
+   */
+  afterFailure?(connection: Connection): Promise<"open" | "aborted" | "ended">;
 }
 
 interface Hold {
@@ -111,17 +116,27 @@ async function transact<T>(
   const queue = new Queue();
   let open = true;
   let failure: unknown;
+  let ended = false;
   const lane: Lane = {
     async run(task) {
       // The connection may already be serving someone else.
       if (!open) throw new Error("this transaction has already finished");
       return queue.run(async () => {
+        if (ended) {
+          throw new Error("the database has already ended this transaction", {
+            cause: failure,
+          });
+        }
         try {
           return await task(connection);
         } catch (error) {
           // Only what the server refused; a value that could not be sent never
           // reached it.
-          if ((error as { backendCode?: string }).backendCode !== undefined) failure ??= error;
+          if ((error as { backendCode?: string }).backendCode !== undefined) {
+            const state = await plan.afterFailure?.(connection).catch(() => "ended" as const);
+            if (state === "aborted" || state === "ended") failure ??= error;
+            ended ||= state === "ended";
+          }
           throw error;
         }
       });
@@ -130,17 +145,20 @@ async function transact<T>(
       failure = undefined;
     },
   };
-  await connection.execute(plan.begin);
+  for (const statement of plan.begin) await connection.execute(statement);
   try {
     const result = await body(lane);
     open = false;
     // Queued, so statements nobody awaited still finish inside the transaction.
     await queue.run(async () => {
       // Asked to COMMIT, the backend would roll back and report success.
-      if (plan.abortsOnError && failure !== undefined) {
+      if (failure !== undefined) {
+        const advice = ended
+          ? "Run the whole transaction again."
+          : "Run a statement that may fail in a nested tx.transaction().";
         throw new Error(
           "the transaction was rolled back: a statement in it failed, and the error was caught. " +
-            "Run a statement that may fail in a nested tx.transaction().",
+            advice,
           { cause: failure },
         );
       }

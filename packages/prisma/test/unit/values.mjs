@@ -1,10 +1,16 @@
+import { describeError } from "../../dist/v7/mysql/errors.js";
+import {
+  fromDriver as fromMysql,
+  columnType as mysqlType,
+  toParam as toMysql,
+} from "../../dist/v7/mysql/values.js";
 import { columnType, fromDriver, parseArray, toParam } from "../../dist/v7/postgres/values.js";
 import {
   columnTypes,
   fromDriver as fromSqlite,
   toParam as toSqlite,
 } from "../../dist/v7/sqlite/values.js";
-import { is, report } from "../assert.mjs";
+import { is, report, throws } from "../assert.mjs";
 
 // -- PostgreSQL ----------------------------------------------------------------
 
@@ -78,5 +84,64 @@ is(toSqlite("1.5", scalar("decimal"), "iso8601"), 1.5, "a decimal argument");
 is(toSqlite(at, scalar("datetime"), "iso8601"), "2026-01-02T03:04:05.678+00:00", "a date as text");
 is(toSqlite(at, scalar("datetime"), "unixepoch-ms"), Date.parse(at), "a date as milliseconds");
 is(toSqlite("x", scalar("string"), "iso8601"), "x", "text");
+
+// -- MySQL ---------------------------------------------------------------------
+
+is(mysqlType({ type: 3, unsigned: false }, []), 0, "int");
+is(mysqlType({ type: 3, unsigned: true }, []), 1, "int unsigned does not fit an Int32");
+is(mysqlType({ type: 252, unsigned: false }, [null, "x"]), 7, "a text column");
+is(mysqlType({ type: 252, unsigned: false }, [null, new Uint8Array(1)]), 13, "a blob column");
+is(mysqlType({ type: 252, unsigned: false }, [null]), 7, "neither, when every value is null");
+is(fromMysql(null, 10), null, "null");
+is(
+  fromMysql(Temporal.PlainDateTime.from("2026-01-02T03:04:05.123456"), 10),
+  "2026-01-02T03:04:05.123456+00:00",
+  "datetime",
+);
+is(
+  fromMysql(Temporal.Instant.from("2026-01-02T03:04:05Z"), 10),
+  "2026-01-02T03:04:05+00:00",
+  "timestamp",
+);
+is(fromMysql(Temporal.Duration.from({ hours: 3, minutes: 4 }), 9), "03:04:00", "time");
+is(
+  fromMysql(Temporal.Duration.from({ hours: 23, milliseconds: 1, microseconds: 5 }), 9),
+  "23:00:00.001005",
+  "a time's fraction",
+);
+for (const long of [Temporal.Duration.from({ hours: 24 }), "-01:00:00"]) {
+  await throws(() => fromMysql(long, 9), /not one a DateTime can hold/, "not a time of day");
+}
+is(toMysql(at, scalar("datetime", "DATE")), "2026-01-02", "a date argument");
+is(toMysql(at, scalar("datetime", "TIME")), "03:04:05.678", "a time argument");
+is(toMysql(at, scalar("datetime")), "2026-01-02 03:04:05.678", "a datetime argument");
+is(toMysql("AQI=", scalar("bytes")), new Uint8Array([1, 2]), "a bytes argument");
+
+const failed = (code, message) => {
+  const { kind, constraint, table, column } = describeError(
+    Object.assign(new Error(message), { server: { code, sqlstate: "HY000", message } }),
+  );
+  return [kind, constraint ?? table ?? column];
+};
+is(
+  failed(1062, "Duplicate entry 'x' for key 'y' for key 'User.User_email_key'"),
+  ["UniqueConstraintViolation", { index: "User_email_key" }],
+  "a duplicate value that looks like the message",
+);
+is(
+  failed(
+    1452,
+    "fails (`a`.`b`, CONSTRAINT `c d` FOREIGN KEY (`x`, `y`) REFERENCES `t` (`x`, `y`))",
+  ),
+  ["ForeignKeyConstraintViolation", { fields: ["x", "y"] }],
+  "a foreign key of two columns",
+);
+is(failed(1146, "Table 'app.user' doesn't exist"), ["TableDoesNotExist", "user"], "no table");
+is(
+  failed(1406, "Data too long for column `app`.`Tag`.`name` at row 1"),
+  ["LengthMismatch", "name"],
+  "MariaDB's qualified column",
+);
+is(describeError(new TypeError("no")), undefined, "not a database error");
 
 if (report("values") > 0) throw new Error("failed");

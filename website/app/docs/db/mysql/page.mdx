@@ -76,7 +76,8 @@ const { lastInsertRowid } = await db.execute(
 ## Types
 
 `DATETIME` arrives as a `Temporal.PlainDateTime`. Pass `temporal: false` to get
-`Date` and strings instead.
+`Date` and strings instead. A date no calendar has, such as `0000-00-00` or
+`2026-05-00`, arrives as text either way.
 
 ## Scripts
 

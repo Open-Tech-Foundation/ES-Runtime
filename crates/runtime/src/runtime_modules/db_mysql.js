@@ -94,7 +94,7 @@ function myDateParts(view, start, length) {
 
 const myPad = (n, width = 2) => String(n).padStart(width, "0");
 
-/// The text MySQL itself prints, for the zero date no calendar has.
+/// The text MySQL itself prints, for the dates no calendar has.
 function myDateTimeText(view, start, length, withTime) {
   const d = myDateParts(view, start, length);
   const date = `${myPad(d.year, 4)}-${myPad(d.month)}-${myPad(d.day)}`;
@@ -110,8 +110,9 @@ function myUtcMillis(d) {
   return date.getTime();
 }
 
+/// A date no calendar has: `0000-00-00`, or one with a zero month or day.
 function myIsZeroDate(view, start, length) {
-  return length === 0 || (view.getUint16(start, true) === 0 && view.getUint8(start + 2) === 0);
+  return length === 0 || view.getUint8(start + 2) === 0 || view.getUint8(start + 3) === 0;
 }
 
 const MY_TEMPORAL = {
@@ -623,7 +624,12 @@ function myRowShape(columns, binary, temporal) {
   let shape = MY_SHAPES.get(key);
   if (shape === undefined) {
     shape = defineRowShape(
-      columns.map((c) => ({ name: c.name, declType: null, type: c.type })),
+      columns.map((c) => ({
+        name: c.name,
+        declType: null,
+        type: c.type,
+        unsigned: (c.flags & MY_UNSIGNED_FLAG) !== 0,
+      })),
       { decoders: columns.map((c) => (binary ? myBinaryDecoder(c, temporal) : myTextDecoder(c))) },
     );
     if (MY_SHAPES.size >= SHAPE_LIMIT) MY_SHAPES.delete(MY_SHAPES.keys().next().value);
@@ -635,6 +641,11 @@ function myRowShape(columns, binary, temporal) {
 }
 
 // -- the connection ------------------------------------------------------------
+
+/// What a statement without a result set did.
+function myOutcome({ affectedRows, lastInsertId }) {
+  return { changes: affectedRows, lastInsertRowid: lastInsertId === 0 ? null : lastInsertId };
+}
 
 /// Names a connect in flight, so a timeout can abort it.
 let myNextTicket = 1;
@@ -808,7 +819,7 @@ class MySqlConnection extends BaseConnection {
     if (result.affectedRows !== undefined) {
       // A statement with no result set, run through `query()`.
       release();
-      return new Rows(PG_EMPTY_SOURCE, PG_NO_ROWS_SHAPE);
+      return Object.assign(new Rows(PG_EMPTY_SOURCE, PG_NO_ROWS_SHAPE), { outcome: myOutcome(result) });
     }
     let shape = result.statement === 0 ? undefined : this._shapes.get(result.statement);
     if (result.columns !== undefined) {
@@ -867,10 +878,7 @@ class MySqlConnection extends BaseConnection {
       this._absorb(result);
       if (result.error !== undefined) throw myError(result.error);
       if (result.affectedRows === undefined) return { changes: 0, lastInsertRowid: null };
-      return {
-        changes: result.affectedRows,
-        lastInsertRowid: result.lastInsertId === 0 ? null : result.lastInsertId,
-      };
+      return myOutcome(result);
     } finally {
       this._unlock();
     }

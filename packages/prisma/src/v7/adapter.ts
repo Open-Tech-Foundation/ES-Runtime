@@ -15,14 +15,20 @@ const NAME = "@opentf/esrun-prisma";
 
 /** What differs between databases. */
 export interface Backend {
-  provider: "postgres" | "sqlite";
+  provider: "postgres" | "sqlite" | "mysql";
   query(connection: Connection, query: SqlQuery): Promise<SqlResultSet>;
   params(query: SqlQuery): unknown[];
   /** Prisma's description of a database error, or nothing if it is not one. */
   describe(error: unknown): ErrorPayload | undefined;
-  begin(isolationLevel: IsolationLevel | undefined): string;
-  /** The backend abandons the whole transaction when a statement in it fails. */
-  abortsOnError: boolean;
+  /** The statements that start a transaction. */
+  begin(isolationLevel: IsolationLevel | undefined): string[];
+  /**
+   * What a statement the server refused did to its transaction. `"open"`: it
+   * goes on, which is what leaving this out means. `"aborted"`: it can only be
+   * rolled back, whole or to a savepoint. `"ended"`: it is rolled back already,
+   * and another statement would run outside it.
+   */
+  afterFailure?(connection: Connection): Promise<"open" | "aborted" | "ended">;
   connectionInfo: ReturnType<NonNullable<SqlDriverAdapter["getConnectionInfo"]>>;
   /** Runs once per connected client, before its first statement. */
   prepare?(source: Source): Promise<void>;
@@ -83,7 +89,7 @@ class Adapter extends Queryable implements SqlDriverAdapter {
     let hold: Hold | undefined;
     try {
       hold = await this.#source.hold();
-      await hold.connection.execute(begin);
+      for (const statement of begin) await hold.connection.execute(statement);
       return new Transaction(this.backend, hold, this.#source.pooled);
     } catch (error) {
       await hold?.release().catch(() => {});
@@ -108,6 +114,7 @@ class Transaction extends Queryable implements SqlTransaction {
   readonly #pooled: boolean;
   readonly #queue: Queue;
   #failure: unknown;
+  #ended = false;
 
   constructor(backend: Backend, hold: Hold, pooled: boolean) {
     const queue = new Queue();
@@ -119,10 +126,9 @@ class Transaction extends Queryable implements SqlTransaction {
 
   async commit(): Promise<void> {
     await this.#finish(async () => {
-      if (this.backend.abortsOnError && this.#failure !== undefined) {
+      if (this.#failure !== undefined) {
         throw new Error(
-          "the transaction was rolled back: a statement in it failed, and the error was caught. " +
-            "PostgreSQL abandons a transaction at its first failed statement.",
+          "the transaction was rolled back: a statement in it failed, and the error was caught",
           { cause: this.#failure },
         );
       }
@@ -179,12 +185,23 @@ class Transaction extends Queryable implements SqlTransaction {
     }
   }
 
-  /** Remembers what the server refused; a value never sent did no harm. */
+  /** Remembers a failure that undid the work; a value never sent did no harm. */
   async #track<T>(task: () => Promise<T>): Promise<T> {
+    if (this.#ended) {
+      throw new Error("the database has already ended this transaction", {
+        cause: this.#failure,
+      });
+    }
     try {
       return await task();
     } catch (error) {
-      if ((error as { backendCode?: string }).backendCode !== undefined) this.#failure ??= error;
+      if ((error as { backendCode?: string }).backendCode !== undefined) {
+        const state = await this.backend
+          .afterFailure?.(this.#hold.connection)
+          .catch(() => "ended" as const);
+        if (state === "aborted" || state === "ended") this.#failure ??= error;
+        this.#ended ||= state === "ended";
+      }
       throw error;
     }
   }
@@ -209,7 +226,11 @@ export function createAdapter(backend: Backend, client: Connection): SqlDriverAd
     adapterName: NAME,
     async connect() {
       const source = new Source(client);
-      await backend.prepare?.(source);
+      try {
+        await backend.prepare?.(source);
+      } catch (error) {
+        throw adapterError(backend, error);
+      }
       return new Adapter(backend, source);
     },
   };

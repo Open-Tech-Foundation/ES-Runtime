@@ -12,8 +12,8 @@ Prisma version it adapts is in the import path. See the root
 
 ### Added
 
-- The `@opentf/esrun-prisma` package (DECISIONS D284, D287): `prismaAdapter()`
-  for Prisma ORM 7 over `runtime:db`, for PostgreSQL (`/v7/postgres`) and SQLite
-  (`/v7/sqlite`).
+- The `@opentf/esrun-prisma` package (DECISIONS D284, D287, D288): `prismaAdapter()`
+  for Prisma ORM 7 over `runtime:db`, for PostgreSQL (`/v7/postgres`), MySQL and
+  MariaDB (`/v7/mysql`), and SQLite (`/v7/sqlite`).
 - An esdev plugin (`/v7/plugin`) that loads the generated client's query
   compiler, and keeps the bundle one file.

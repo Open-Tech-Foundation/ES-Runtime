@@ -114,6 +114,23 @@ ok(
 is(old.tm, "-01:02:03", "legacy time is text");
 await legacy.close();
 
+// Dates no calendar has stay the text MySQL prints, whichever part is zero.
+await db.executeScript(`SET SESSION sql_mode = ''; DELETE FROM types;
+  INSERT INTO types (dt, dtt) VALUES ('2026-00-00', '2026-05-00 01:02:03'), ('0000-00-00', '0000-00-00')`);
+for (const temporal of [true, false]) {
+  const reader = await connect(url, { driver, temporal });
+  const rows = await (await reader.query("SELECT dt, dtt FROM types ORDER BY dt DESC")).toArray();
+  is(
+    rows.map((r) => r.values()),
+    [
+      ["2026-00-00", "2026-05-00 01:02:03"],
+      ["0000-00-00", "0000-00-00 00:00:00"],
+    ],
+    `partly zero dates, temporal: ${temporal}`,
+  );
+  await reader.close();
+}
+
 await db.execute("DROP TABLE types");
 await db.close();
 if (report("types") > 0) throw new Error("types failed");

@@ -1,6 +1,6 @@
 ---
 title: Drizzle ORM
-description: Use Drizzle ORM on esrun with PostgreSQL or SQLite through runtime:db — queries, transactions and migrations.
+description: Use Drizzle ORM on esrun with PostgreSQL, MySQL, MariaDB or SQLite through runtime:db — queries, transactions and migrations.
 ---
 
 import { Callout } from "@opentf/afw-docs";
@@ -9,8 +9,8 @@ import { Callout } from "@opentf/afw-docs";
 
 [`@opentf/esrun-drizzle`](https://www.npmjs.com/package/@opentf/esrun-drizzle)
 runs [Drizzle ORM](https://orm.drizzle.team) on
-[`runtime:db`](/api/db)'s PostgreSQL and SQLite drivers. Schemas and queries are
-Drizzle's own; only the connection differs.
+[`runtime:db`](/api/db)'s PostgreSQL, MySQL and SQLite drivers. Schemas and
+queries are Drizzle's own; only the connection differs.
 
 ```sh
 npm install @opentf/esrun-drizzle drizzle-orm@0.45
@@ -35,6 +35,21 @@ const db = drizzle(pool, { schema });
 const users = await db.select().from(schema.users);
 ```
 
+### MySQL and MariaDB
+
+```js
+import { connect, mysql } from "runtime:db";
+import { drizzle } from "@opentf/esrun-drizzle/v0/mysql";
+import * as schema from "./schema.js";
+
+const pool = await connect("mysql://user@host/app", { driver: mysql, pool: true });
+const db = drizzle(pool, { schema, mode: "default" });
+```
+
+With a `schema`, Drizzle needs a `mode`: `"default"` for MySQL, and
+`"planetscale"` for MariaDB and PlanetScale, which lack the lateral joins the
+default one uses.
+
 ### SQLite
 
 ```js
@@ -49,14 +64,14 @@ const db = drizzle(await connect("sqlite:./app.db", { driver: sqlite }), { schem
 The connection is on `db.$client`; close it with `await db.$client.close()`.
 
 Permissions are the driver's: `--allow-net` for
-[PostgreSQL](/docs/db/postgres), `--allow-read` and `--allow-write` for
+[PostgreSQL](/docs/db/postgres) and [MySQL](/docs/db/mysql), `--allow-read` and `--allow-write` for
 [SQLite](/docs/db/sqlite).
 
 ## Pool or single connection
 
 | | Use | Why |
 | --- | --- | --- |
-| PostgreSQL | `pool: true` | Requests run side by side, each transaction on its own connection. |
+| PostgreSQL, MySQL | `pool: true` | Requests run side by side, each transaction on its own connection. |
 | SQLite | a single connection | SQLite has one writer at a time. Transactions on one connection wait for each other; in a pool, a second writer fails with `ERR_DB_BUSY`. |
 
 On a single connection, everything else waits while a transaction is open.
@@ -73,7 +88,8 @@ await db.transaction(async (tx) => {
 Use `tx`, not `db`, inside the callback. On a single connection, `db` there is
 an error, because it would wait for the transaction it is in.
 
-PostgreSQL takes Drizzle's `isolationLevel`, `accessMode` and `deferrable`, and
+PostgreSQL takes Drizzle's `isolationLevel`, `accessMode` and `deferrable`,
+MySQL its `isolationLevel`, `accessMode` and `withConsistentSnapshot`, and
 SQLite its `behavior`.
 
 ### A statement that may fail
@@ -94,6 +110,10 @@ await db.transaction(async (tx) => {
 Without the nested transaction, `db.transaction()` throws instead of reporting
 success for work PostgreSQL rolled back.
 
+MySQL and MariaDB keep the transaction open after most failures. A deadlock
+rolls all of it back, so `db.transaction()` throws even if you caught it. Run
+the whole transaction again.
+
 ## Migrations
 
 Generate them with `drizzle-kit`, which runs on Node during development:
@@ -112,10 +132,20 @@ const { applied } = await migrate(db, {
 });
 ```
 
-For SQLite, import from `v0/sqlite/migrator`. `migrate()` needs `--allow-read`
-for the folder. Pending migrations run in one transaction, so a failure leaves
-the database as it was. On PostgreSQL, several instances may start at once: they
-take turns, and each migration runs once.
+For the others, import from `v0/mysql/migrator` or `v0/sqlite/migrator`.
+`migrate()` needs `--allow-read` for the folder. On PostgreSQL and MySQL,
+several instances may start at once: they take turns, and each migration runs
+once.
+
+On PostgreSQL and SQLite, pending migrations run in one transaction, so a
+failure leaves the database as it was.
+
+<Callout type="warning" title="A failed MySQL migration can be half applied">
+  MySQL and MariaDB save a change to a table at once, and cannot undo it. The
+  migrations before the failed one stay applied and recorded. Undo what the
+  failed one did, or take those statements out of its file, before running
+  `migrate()` again.
+</Callout>
 
 | Option | Default | |
 | --- | --- | --- |
@@ -148,8 +178,13 @@ try {
 
 - **`db.execute()` on PostgreSQL** resolves to `{ rows, rowCount }`. `rowCount`
   is `null` for raw SQL that returns no columns.
+- **A write on MySQL** resolves to `[{ affectedRows, insertId }]`, and
+  `db.execute()` to `[rows]`.
+- **`iterator()` on a MySQL query** is not supported. Read a large result in
+  pages, with `limit()`.
+- **A MariaDB `json()` column** is parsed, as it is on MySQL.
 - **A `timestamp` in `string` mode** is always in UTC
-  (`2026-01-02 03:04:05.678+00`), whatever the session's time zone.
+  (`2026-01-02 03:04:05.678+00`, and on MySQL without the `+00`), whatever the session's time zone.
 - **An `interval`** is an ISO 8601 string (`P1DT2H`).
 - **An `infinity` timestamp or date** cannot be read, because `Temporal` has no
   such value.

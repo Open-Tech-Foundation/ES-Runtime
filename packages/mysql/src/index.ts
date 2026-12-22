@@ -13,11 +13,13 @@
  * ```
  */
 export type {
+  MySqlColumn,
   MySqlConnection,
   MySqlOptions,
   MySqlPooled,
   MySqlPoolOptions,
   MySqlRow,
+  MySqlRows,
   MySqlValue,
 } from "runtime:db";
 export { mysql as driver } from "runtime:db";

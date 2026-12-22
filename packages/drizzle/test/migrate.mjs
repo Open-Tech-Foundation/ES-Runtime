@@ -1,6 +1,8 @@
-import { connect, postgres, sqlite } from "runtime:db";
+import { connect, mysql, postgres, sqlite } from "runtime:db";
 import { makeTempDir, mkdir, remove, write } from "runtime:fs";
 import { env, exit } from "runtime:process";
+import * as my from "../dist/v0/mysql/index.js";
+import { migrate as migrateMy } from "../dist/v0/mysql/migrator.js";
 import * as pg from "../dist/v0/postgres/index.js";
 import { migrate as migratePg } from "../dist/v0/postgres/migrator.js";
 import * as lite from "../dist/v0/sqlite/index.js";
@@ -176,6 +178,61 @@ try {
     is(await count("mig_s.ran"), 1, "pg: a schema and table of other names");
     await reset();
     await client.close();
+  }
+
+  // -- mysql -------------------------------------------------------------------
+  if (env.MYSQL_URL === undefined) {
+    console.log("  skipped the mysql half: MYSQL_URL is not set");
+  } else {
+    const url = new URL(env.MYSQL_URL);
+    const admin = await connect(url.href, { driver: mysql });
+    await admin.executeScript("DROP DATABASE IF EXISTS esrun_mig; CREATE DATABASE esrun_mig");
+    url.pathname = "/esrun_mig";
+    const client = await connect(url.href, { driver: mysql, pool: { max: 4 } });
+    const db = my.drizzle(client);
+    const count = async (table) =>
+      (await (await client.query(`SELECT count(*) n FROM ${table}`)).first()).n;
+
+    is(
+      await migrateMy(db, { migrationsFolder: await folder(first) }),
+      { applied: ["0000_first"] },
+      "mysql: first run",
+    );
+    const both = await folder(second);
+    const runs = await Promise.all([1, 2, 3].map(() => migrateMy(db, { migrationsFolder: both })));
+    is(
+      runs.flatMap((r) => r.applied),
+      ["0001_rows"],
+      "mysql: three at once apply it once",
+    );
+    is(await count("mig_a"), 2, "mysql: every statement of a file runs");
+    is(await count("__drizzle_migrations"), 2, "mysql: each is recorded once");
+
+    const broken = await folder({
+      ...second,
+      "0002_ok": "CREATE TABLE mig_c (id INTEGER)",
+      "0003_bad": `INSERT INTO mig_c VALUES (1);${BREAK}NOT SQL`,
+    });
+    await throws(
+      () => migrateMy(db, { migrationsFolder: broken }),
+      /migration 0003_bad failed/,
+      "mysql: the failure is named",
+    );
+    is(await count("mig_c"), 0, "mysql: its rows are undone, and the one before it is kept");
+    is(await count("__drizzle_migrations"), 3, "mysql: and recorded");
+    const mended = await folder({
+      ...second,
+      "0002_ok": "",
+      "0003_bad": "INSERT INTO mig_c VALUES (1)",
+    });
+    is(
+      await migrateMy(db, { migrationsFolder: mended, migrationsTable: "__drizzle_migrations" }),
+      { applied: ["0003_bad"] },
+      "mysql: the next run starts at the one that failed",
+    );
+    await client.close();
+    await admin.execute("DROP DATABASE esrun_mig");
+    await admin.close();
   }
 } finally {
   await remove(root, { recursive: true });

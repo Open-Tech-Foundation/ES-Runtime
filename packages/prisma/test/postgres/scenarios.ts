@@ -11,7 +11,7 @@ export const json = (value: unknown): string =>
     return v;
   });
 
-const failure = async (work: Promise<unknown>): Promise<unknown> => {
+export const failure = async (work: Promise<unknown>): Promise<unknown> => {
   try {
     return { resolved: await work };
   } catch (error) {

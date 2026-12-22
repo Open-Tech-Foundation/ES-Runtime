@@ -567,9 +567,27 @@ declare module "runtime:db" {
   /** A row from the {@link mysql} driver. */
   export type MySqlRow = Row<MySqlValue>;
 
+  /** A column of a {@link mysql} result. */
+  export interface MySqlColumn extends Column {
+    /** The protocol's number for the column's type. */
+    readonly type: number;
+    /** Whether an integer column is `UNSIGNED`. */
+    readonly unsigned: boolean;
+  }
+
+  /** A result from the {@link mysql} driver. */
+  export interface MySqlRows extends Rows<MySqlRow> {
+    readonly columns: readonly MySqlColumn[];
+    /**
+     * What `execute()` would have answered, when the statement returns no
+     * result set, such as an `INSERT`. Absent when it returns one.
+     */
+    readonly outcome?: ExecuteResult;
+  }
+
   /** A connection opened with the built-in {@link mysql} driver. */
   export interface MySqlConnection extends Connection {
-    query(q: Queryable, params?: DbParams, options?: CallOptions): Promise<Rows<MySqlRow>>;
+    query(q: Queryable, params?: DbParams, options?: CallOptions): Promise<MySqlRows>;
     transaction<T>(fn: (tx: MySqlConnection) => Promise<T>): Promise<T>;
     withConnection<T>(fn: (connection: MySqlConnection) => Promise<T>): Promise<T>;
     /** The server's version string, from its greeting. */
@@ -598,7 +616,7 @@ declare module "runtime:db" {
 
   /** A pool of {@link MySqlConnection}s, with the surface one connection has. */
   export interface MySqlPooled extends PooledConnection {
-    query(q: Queryable, params?: DbParams, options?: CallOptions): Promise<Rows<MySqlRow>>;
+    query(q: Queryable, params?: DbParams, options?: CallOptions): Promise<MySqlRows>;
     transaction<T>(fn: (tx: MySqlConnection) => Promise<T>): Promise<T>;
     withConnection<T>(fn: (connection: MySqlConnection) => Promise<T>): Promise<T>;
     /** Runs a script on a borrowed connection. */

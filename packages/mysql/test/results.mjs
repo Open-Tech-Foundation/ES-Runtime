@@ -23,6 +23,19 @@ is(
   "each statement of a script is reported",
 );
 is(script[2].lastInsertRowid, 1, "an insert reports its first id");
+
+// `query()` says what `execute()` would have, when there are no rows to read.
+const insert = await db.query("INSERT INTO script_t (v) VALUES (?), (?)", [4, 5]);
+is(insert.outcome, { changes: 2, lastInsertRowid: 4 }, "an insert run as a query");
+is(await insert.toArray(), [], "has no rows");
+is((await db.query("DO 0")).outcome, { changes: 0, lastInsertRowid: null }, "nothing done");
+const select = await db.query("SELECT CAST(1 AS UNSIGNED) AS u, -1 AS i FROM script_t WHERE v = 0");
+is([select.outcome ?? null, await select.toArray()], [null, []], "an empty result has no outcome");
+is(
+  select.columns.map((c) => c.unsigned),
+  [true, false],
+  "unsigned columns say so",
+);
 let failed = null;
 try {
   await db.executeScript(

@@ -227,6 +227,17 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 30
+      # The ORM adapters write different SQL for MariaDB, so they run on both.
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: esrun
+        ports: ["3307:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
@@ -252,6 +263,22 @@ jobs:
         env:
           ESRUN: ${{ github.workspace }}/target/debug/esrun
           MYSQL_URL: mysql://root:esrun@127.0.0.1:3306/esrun_test?ssl-mode=DISABLED&allowPublicKeyRetrieval=true
+      - run: tsr test:drizzle
+        env:
+          ESRUN: ${{ github.workspace }}/target/debug/esrun
+          MYSQL_URL: mysql://root:esrun@127.0.0.1:3306/?ssl-mode=DISABLED&allowPublicKeyRetrieval=true
+      - run: tsr test:prisma
+        env:
+          ESRUN: ${{ github.workspace }}/target/debug/esrun
+          MYSQL_URL: mysql://root:esrun@127.0.0.1:3306/?ssl-mode=DISABLED&allowPublicKeyRetrieval=true
+      - run: tsr test:drizzle
+        env:
+          ESRUN: ${{ github.workspace }}/target/debug/esrun
+          MYSQL_URL: mysql://root:esrun@127.0.0.1:3307/?ssl-mode=DISABLED&allowPublicKeyRetrieval=true
+      - run: tsr test:prisma
+        env:
+          ESRUN: ${{ github.workspace }}/target/debug/esrun
+          MYSQL_URL: mysql://root:esrun@127.0.0.1:3307/?ssl-mode=DISABLED&allowPublicKeyRetrieval=true
 
   # The MongoDB driver (packages/mongodb, the runtime's built-in driver), against
   # both server versions it supports. The servers are started by hand rather than

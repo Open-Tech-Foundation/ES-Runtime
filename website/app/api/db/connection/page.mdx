@@ -79,7 +79,10 @@ TLS is verified, so a stock MySQL server's self-signed certificate needs
 `sslRootCert`, or `sslmode: "disable"`. A `mysql` connection also has
 `executeScript(sql)` (a `{ changes, lastInsertRowid }` per statement),
 `cancel()` (a `KILL QUERY` from a second connection), `ping()`,
-`serverVersion`, `connectionId` and `mariadb`.
+`serverVersion`, `connectionId` and `mariadb`. Its results say more too:
+`rows.outcome` is what `execute()` would have returned, when the statement
+returned no rows, and each of `rows.columns` has a protocol `type` and
+`unsigned`.
 
 `mongodb` takes `mongodb:` URLs and returns a client that pools its own
 connections, so `pool: { max }` sets that pool's size. Its options, and the

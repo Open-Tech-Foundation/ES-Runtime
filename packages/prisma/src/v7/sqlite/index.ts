@@ -46,7 +46,6 @@ export function prismaAdapter(
   return createAdapter(
     {
       provider: "sqlite",
-      abortsOnError: false,
       connectionInfo: { supportsRelationJoins: false },
       params: ({ args, argTypes }) =>
         args.map((arg, i) => toParam(arg, argTypes[i]!, timestampFormat)),
@@ -55,7 +54,7 @@ export function prismaAdapter(
         if (level !== undefined && level !== "SERIALIZABLE") {
           throw new DriverAdapterError({ kind: "InvalidIsolationLevel", level });
         }
-        return "BEGIN";
+        return ["BEGIN"];
       },
       async prepare(source) {
         // SQLite checks foreign keys only when asked, and Prisma's relations

@@ -1,8 +1,8 @@
 # @opentf/esrun-prisma
 
 [Prisma ORM](https://www.prisma.io/docs/orm) on
-[esrun](https://esrun.opentechf.org): PostgreSQL and SQLite through
-`runtime:db`.
+[esrun](https://esrun.opentechf.org): PostgreSQL, MySQL, MariaDB and
+SQLite through `runtime:db`.
 
 ```sh
 npm install @opentf/esrun-prisma @prisma/client@7
@@ -30,6 +30,7 @@ The Prisma version is in the path: `v7` is Prisma 7.
 | Import | |
 | --- | --- |
 | `@opentf/esrun-prisma/v7/postgres` | `prismaAdapter(client, { schema }?)` |
+| `@opentf/esrun-prisma/v7/mysql` | `prismaAdapter(client)` |
 | `@opentf/esrun-prisma/v7/sqlite` | `prismaAdapter(connection, { timestampFormat }?)` |
 | `@opentf/esrun-prisma/v7/plugin` | The esdev plugin |
 

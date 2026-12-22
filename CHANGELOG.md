@@ -13,6 +13,10 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Added
 
+- **`rows.outcome` on `mysql` results (D288).** A statement that returns no
+  rows, run with `query()`, reports its `{ changes, lastInsertRowid }`. Columns
+  also carry their protocol `type` and `unsigned`.
+
 - **`executeScript()` on `sqlite` connections and pools (D285).** Runs several
   statements without parameters and reports `{ changes, lastInsertRowid }` for
   each, as the `postgres` and `mysql` drivers already did.
@@ -137,6 +141,10 @@ namespace) is unstable and may change between minor releases until the API freez
   `acquireTimeout` 10 s); they were previously only in the code.
 
 ### Fixed
+
+- **MySQL dates with a zero month or day are readable.** One such as
+  `2026-00-00` threw; with `temporal: false` it became another date. It is now
+  text, as `0000-00-00` was.
 
 - **SQLite `UPDATE` and `DELETE` find columns written as `User.id` when the table
   has a capital in its name (D286).** They failed with "no such table: user".

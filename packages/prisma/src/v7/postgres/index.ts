@@ -40,14 +40,14 @@ export function prismaAdapter(
   return createAdapter(
     {
       provider: "postgres",
-      abortsOnError: true,
       connectionInfo: {
         ...(options.schema === undefined ? {} : { schemaName: options.schema }),
         supportsRelationJoins: true,
       },
       params: params as never,
       describe: describeError,
-      begin: (level) => (level === undefined ? "BEGIN" : `BEGIN ISOLATION LEVEL ${level}`),
+      begin: (level) => [level === undefined ? "BEGIN" : `BEGIN ISOLATION LEVEL ${level}`],
+      afterFailure: async () => "aborted",
       async query(connection, query) {
         const result = await connection.query(query.sql, params(query as never) as never);
         const columns = result.columns as unknown as readonly { name: string; oid: number }[];

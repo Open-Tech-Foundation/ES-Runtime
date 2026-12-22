@@ -11,6 +11,11 @@ pace of the MySQL protocol rather than the runtime's. See the root
 
 ## [Unreleased]
 
+### Added
+
+- The `MySqlColumn` and `MySqlRows` types, for `rows.outcome` and the columns'
+  `type` and `unsigned` that the runtime's driver now reports.
+
 ## [0.3.0] - 2026-12-09
 
 ### Changed
