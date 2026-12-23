@@ -13,6 +13,17 @@ description: Common problems with the dev loop, tests and builds, and what to do
 which. With `--port=<n>` it stops instead, because you asked for that one. Find
 what holds a port with `lsof -i :5173`, or `netstat -ano` on Windows.
 
+A script that picks a port should pick one below 32768. The system uses the ones
+above for outgoing connections, so any of them can be busy with nothing
+listening there.
+
+### "resolves outside the project root"
+
+`esdev` loads modules from the project and from packages it links with `link:`,
+`file:`, `portal:` or `workspace:`. A linked package's own dependencies load too,
+from a pnpm store or as siblings in its workspace, when its `package.json` lists
+them in `dependencies`, `optionalDependencies` or `peerDependencies`.
+
 ### "esdev does not answer to the name…"
 
 esdev answers to `localhost`, names under `.localhost` and IP addresses. Add any

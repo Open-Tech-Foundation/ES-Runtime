@@ -51,11 +51,7 @@ pub fn linked_packages(root: &Path) -> Vec<PathBuf> {
             continue;
         };
         for (name, spec) in deps {
-            let Some(spec) = spec.as_str() else { continue };
-            if !LOCAL_PROTOCOLS
-                .iter()
-                .any(|protocol| spec.starts_with(protocol))
-            {
+            if !spec.as_str().is_some_and(is_local) {
                 continue;
             }
             // `@scope/name` is two components; joined one at a time so neither
@@ -74,6 +70,23 @@ pub fn linked_packages(root: &Path) -> Vec<PathBuf> {
     linked
 }
 
+/// Whether a dependency's spec names a package by its place on disk.
+fn is_local(spec: &str) -> bool {
+    LOCAL_PROTOCOLS
+        .iter()
+        .any(|protocol| spec.starts_with(protocol))
+}
+
+/// The packages outside the project whose source a developer edits: the ones it
+/// links, and the workspace members those link in turn. What a dev loop
+/// watches; a store's packages change by being reinstalled.
+pub fn linked_sources(root: &Path) -> Vec<PathBuf> {
+    linked_roots(root)
+        .into_iter()
+        .filter(|root| !is_store_entry(root))
+        .collect()
+}
+
 /// The sections of a linked package's `package.json` its *runtime* needs: what
 /// the app's code reaches when it imports the package. Its `devDependencies`
 /// are for working on the package itself.
@@ -86,7 +99,9 @@ const MAX_BEHIND: usize = 10_000;
 /// The roots a project's modules may load from outside it: each linked
 /// package (D234), and what those packages depend on where a pnpm workspace
 /// keeps it — `<repo>/node_modules/.pnpm/<id>/node_modules/<name>`, outside
-/// both the project and the linked package (D266).
+/// both the project and the linked package (D266). A package the linked one
+/// declares by its place on disk — a sibling, `"workspace:*"` — is a root as
+/// the linked one is (D302).
 ///
 /// A store package's root is its `.pnpm/<id>` directory: it holds the package
 /// and links to the packages it depends on, so a bare import from inside it is
@@ -106,17 +121,28 @@ pub fn linked_roots(root: &Path) -> Vec<PathBuf> {
         if !seen.insert(package.clone()) || seen.len() > MAX_BEHIND {
             continue;
         }
-        for name in runtime_dependencies(&package) {
+        let is_source = !is_store_entry(&bound);
+        for (name, local) in runtime_dependencies(&package) {
             let Some(found) = installed(&name, &package, &bound) else {
                 continue;
             };
             if found.starts_with(&real_root) {
                 continue;
             }
-            let Some(store) = store_root(&found) else {
-                // Not in a store: either inside a root already, or nothing
-                // this rule admits.
-                continue;
+            let store = match store_root(&found) {
+                Some(store) => store,
+                // A sibling in the same workspace, which only source declares:
+                // a published manifest names versions. Never a directory the
+                // project itself is in, which would be the whole workspace.
+                None if local
+                    && is_source
+                    && !real_root.starts_with(&found)
+                    && !found.starts_with(&bound) =>
+                {
+                    found.clone()
+                }
+                // Either inside a root already, or nothing this rule admits.
+                None => continue,
             };
             if !roots.contains(&store) {
                 roots.push(store.clone());
@@ -127,8 +153,9 @@ pub fn linked_roots(root: &Path) -> Vec<PathBuf> {
     roots
 }
 
-/// The names `package`'s manifest lists in its runtime sections.
-fn runtime_dependencies(package: &Path) -> Vec<String> {
+/// The names `package`'s manifest lists in its runtime sections, and whether
+/// each is named by its place on disk.
+fn runtime_dependencies(package: &Path) -> Vec<(String, bool)> {
     let Ok(text) = std::fs::read_to_string(package.join("package.json")) else {
         return Vec::new();
     };
@@ -141,7 +168,10 @@ fn runtime_dependencies(package: &Path) -> Vec<String> {
             .get(*section)
             .and_then(serde_json::Value::as_object)
         {
-            names.extend(deps.keys().cloned());
+            names.extend(
+                deps.iter()
+                    .map(|(name, spec)| (name.clone(), spec.as_str().is_some_and(is_local))),
+            );
         }
     }
     names
@@ -182,6 +212,13 @@ fn store_root(package: &Path) -> Option<PathBuf> {
         dir = here.parent();
     }
     None
+}
+
+/// Whether a root is a store's `.pnpm/<id>` directory.
+fn is_store_entry(root: &Path) -> bool {
+    root.parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == ".pnpm")
 }
 
 #[cfg(test)]

@@ -5969,3 +5969,15 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Rejected:** recording what each test file loaded. It knows nothing before the first run, which is when CI asks, and a file added since is in no record.
 
 **Consequences:** `--related` and `--changed` start the plugins in a project that has some, and compile what the tests import. A plugin that calls `ctx.emit()` in `start` without checking `ctx.command` now fails its tests, and is told why.
+
+---
+
+### D302 — A linked package's workspace siblings are roots too · *Accepted (2026-12-23)* · *extends D234, D266*
+
+**Context:** reported by AFW. D266 admitted what a linked package depends on in a pnpm store. A dependency on a sibling (`"@opentf/afw-compiler": "workspace:*"`) is a link to another directory of the workspace, in no store, and was still refused.
+
+**Decision:** a runtime dependency that a linked package declares with `link:`, `file:`, `workspace:` or `portal:` is a root, as the linked package is, and its own dependencies are followed the same way. Only source declares one so: a package in a store does not add siblings. A directory the project itself is in is never admitted. The dev loop watches siblings, since they are edited like the package that uses them.
+
+**Rejected:** admitting the workspace, for D266's reasons. Admitting a sibling that is linked but declared by version, or only in `devDependencies`: neither says the app needs it.
+
+**Consequences:** the hoisted layout of npm and Yarn workspaces is still not covered. `esrun` still admits none of these.

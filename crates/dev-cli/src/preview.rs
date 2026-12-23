@@ -231,9 +231,9 @@ fn bind(wanted: Option<u16>) -> Result<(std::net::TcpListener, u16), String> {
         Some(port) => {
             std::net::TcpListener::bind(crate::devserver::address(port)).map_err(|e| {
                 format!(
-                    "cannot bind 127.0.0.1:{port}: {e}\n\n\
-                 Something is already listening there — the dev loop, or another \
-                 preview. Preview on a different port, or stop it."
+                    "cannot bind 127.0.0.1:{port}: {e}\n\n{} Preview on a different \
+                 port with `--port=<n>`.",
+                    crate::start::why_unbound(port, &e)
                 )
             })?
         }

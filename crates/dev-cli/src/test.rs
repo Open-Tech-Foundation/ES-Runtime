@@ -1471,7 +1471,7 @@ pub fn change_watcher(
     // What the project's `.gitignore` names is not watched at all (watch_tree).
     // And what it links from outside itself, which its tests import (D234).
     let roots: Vec<std::path::PathBuf> = std::iter::once(root.to_path_buf())
-        .chain(crate::linked::linked_packages(root))
+        .chain(crate::linked::linked_sources(root))
         .collect();
     let watch = crate::watch_tree::watch_project(&roots, root, Vec::new(), move |event, _| {
         if !crate::watch::is_change(&event.kind) {

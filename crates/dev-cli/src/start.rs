@@ -108,11 +108,10 @@ fn bind(
             std::net::TcpListener::bind(crate::devserver::listen_address(open, port)).map_err(
                 |e| {
                     format!(
-                        "cannot bind {}: {e}\n\n\
-                     Something is already listening there. Stop it, or start on \
-                     another port with `--port=<n>` — or drop the flag and let \
-                     esdev pick a free one.",
-                        crate::devserver::listen_address(open, port)
+                        "cannot bind {}: {e}\n\n{} Start on another port with \
+                     `--port=<n>`, or drop the flag and let esdev pick a free one.",
+                        crate::devserver::listen_address(open, port),
+                        why_unbound(port, &e)
                     )
                 },
             )?,
@@ -187,7 +186,10 @@ fn app_port(listen: Option<u16>, wanted: Option<u16>) -> Result<Option<AppPort>,
         Some(port) => {
             free(port).map_err(|e| {
                 format!(
-                    "cannot start the app on port {port}: {e}\n\n                     Something is already listening there. Stop it or choose another port with `--port=<n>` or change the server's `port` under `dev.servers`; remove the pin to let esdev choose."
+                    "cannot start the app on port {port}: {e}\n\n{} Choose another \
+                     port with `--port=<n>`, or drop the flag and let esdev pick a \
+                     free one.",
+                    why_unbound(port, &e)
                 )
             })?;
             port
@@ -209,6 +211,30 @@ fn app_port(listen: Option<u16>, wanted: Option<u16>) -> Result<Option<AppPort>,
         // reporting it as a fallback would misdescribe the user's choice.
         moved_from: (wanted.is_none() && port != listen).then_some(listen),
     }))
+}
+
+/// What stands in the way of listening on `port`, as a sentence.
+///
+/// A port in use is not always a server: the system gives every outgoing
+/// connection a port of its own, from a range that starts at 32768 on Linux and
+/// 49152 elsewhere, and keeps it a while after the connection closes. Nothing
+/// can listen there meanwhile, and there is nothing to stop.
+pub(crate) fn why_unbound(port: u16, error: &std::io::Error) -> &'static str {
+    if error.kind() != std::io::ErrorKind::AddrInUse {
+        return "The system does not allow listening there.";
+    }
+    let listening = std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        std::time::Duration::from_millis(500),
+    )
+    .is_ok();
+    if listening || port < 32768 {
+        "Something is already listening there."
+    } else {
+        "Nothing answers there, so an outgoing connection probably holds it: the \
+         system hands those ports from 32768 up, and keeps one for a minute after \
+         it closes. A port below 32768 does not have this problem."
+    }
 }
 
 /// Whether a port can be listened on, by listening on it and letting go.
@@ -1489,7 +1515,7 @@ fn watch_roots(project: &Settings) -> Vec<PathBuf> {
     let mut roots = vec![project.source.root.clone()];
     // What the project links from outside it builds into it, so an edit there
     // is a rebuild (D234).
-    for linked in crate::linked::linked_packages(&project.source.root) {
+    for linked in crate::linked::linked_sources(&project.source.root) {
         if !roots.contains(&linked) {
             roots.push(linked);
         }
@@ -1760,6 +1786,21 @@ mod tests {
         let taken = held.local_addr().expect("its address").port();
         let refused = app_port(Some(8080), Some(taken)).expect_err("refused");
         assert!(refused.contains("--port"), "{refused}");
+        assert!(refused.contains("already listening"), "{refused}");
+    }
+
+    /// A port an outgoing connection holds cannot be listened on either, and
+    /// there is no server to go looking for.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_port_a_connection_holds_is_not_called_a_server() {
+        let server = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("listen");
+        let client =
+            std::net::TcpStream::connect(server.local_addr().expect("address")).expect("connect");
+        let held = client.local_addr().expect("its address").port();
+        let refused = app_port(Some(8080), Some(held)).expect_err("refused");
+        assert!(refused.contains("outgoing connection"), "{refused}");
+        assert!(!refused.contains("already listening"), "{refused}");
     }
 
     /// Projects without a declared default are left alone unless the user

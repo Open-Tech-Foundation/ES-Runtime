@@ -1272,3 +1272,84 @@ fn a_linked_workspace_packages_store_dependencies_load() {
         stderr(&stray)
     );
 }
+
+/// **A linked package's siblings load too** (D302): it declares them by their
+/// place in the workspace, and theirs in turn. A sibling it only develops with
+/// does not, nor does one it reaches without declaring.
+#[cfg(unix)]
+#[test]
+fn a_linked_packages_workspace_siblings_load() {
+    use std::os::unix::fs::symlink;
+    let base = build_dir("b_linked_siblings");
+    let packages = base.join("repo/packages");
+    let app = base.join("app");
+    let package = |name: &str, sections: &str, links: &[&str], index: &str| {
+        let dir = packages.join(name);
+        std::fs::create_dir_all(dir.join("node_modules")).expect("mkdir");
+        write_in(
+            &dir,
+            "package.json",
+            &format!(
+                r#"{{"name":"{name}","version":"1.0.0","type":"module","exports":{{".":"./index.js","./dev":"./dev.js","./stray":"./stray.js"}}{sections}}}"#
+            ),
+        );
+        write_in(&dir, "index.js", index);
+        for link in links {
+            symlink(packages.join(link), dir.join("node_modules").join(link)).expect("link");
+        }
+    };
+    package("core", "", &[], "export const n = 21;\n");
+    package("tools", "", &[], "export default 'tools';\n");
+    package("other", "", &[], "export default 'other';\n");
+    package(
+        "compiler",
+        r#","dependencies":{"core":"workspace:*"}"#,
+        &["core"],
+        "import { n } from 'core';\nexport const compile = () => n * 2;\n",
+    );
+    package(
+        "docs",
+        r#","dependencies":{"compiler":"workspace:*","other":"^1.0.0"},"devDependencies":{"tools":"workspace:*"}"#,
+        &["compiler", "tools", "other"],
+        "export { compile } from 'compiler';\n",
+    );
+    write_in(
+        &packages.join("docs"),
+        "dev.js",
+        "export { default } from 'tools';\n",
+    );
+    write_in(
+        &packages.join("docs"),
+        "stray.js",
+        "export { default } from 'other';\n",
+    );
+    std::fs::create_dir_all(app.join("node_modules")).expect("mkdir");
+    symlink(packages.join("docs"), app.join("node_modules/docs")).expect("link docs");
+    write_in(
+        &app,
+        "package.json",
+        r#"{"name":"app","type":"module","dependencies":{"docs":"link:../repo/packages/docs"}}"#,
+    );
+    write_in(
+        &app,
+        "app.js",
+        "import { compile } from 'docs';\nconsole.log('GOT', compile());\n",
+    );
+    let out = esdev_in(&app).arg("app.js").output().expect("spawn esdev");
+    assert!(
+        stdout(&out).contains("GOT 42"),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    for refused in ["dev", "stray"] {
+        write_in(&app, "app.js", &format!("import 'docs/{refused}';\n"));
+        let out = esdev_in(&app).arg("app.js").output().expect("spawn esdev");
+        assert!(
+            !out.status.success() && stderr(&out).contains("outside the project root"),
+            "{refused}: {}{}",
+            stdout(&out),
+            stderr(&out)
+        );
+    }
+}

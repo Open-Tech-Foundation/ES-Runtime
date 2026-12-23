@@ -104,6 +104,13 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Fixed
 
+- **A linked package's workspace siblings load (D302).** A package linked from a
+  monorepo could not import another package of it: `"workspace:*"` was refused
+  with "resolves outside the project root". An edit to one is watched too.
+
+- **A port an outgoing connection holds is reported as that.** `esdev start
+  --port=<n>` and `esdev preview --port=<n>` said something was listening there.
+
 - **Nested popovers in the `--dom` realm open and close as in a browser.**
   Opening a `popover="auto"` inside another closed the outer one, and hiding the
   outer one left the inner one open. One counts as nested when it is inside the

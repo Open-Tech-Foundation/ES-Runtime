@@ -121,7 +121,7 @@ pub async fn supervise(config: WatchConfig) -> Result<(), String> {
     // watched at all (watch_tree).
     // And what it links from outside itself, which it runs as its own (D234).
     let roots: Vec<PathBuf> = std::iter::once(root.clone())
-        .chain(crate::linked::linked_packages(&root))
+        .chain(crate::linked::linked_sources(&root))
         .collect();
     let _watch = crate::watch_tree::watch_project(&roots, &root, Vec::new(), move |event, _| {
         if is_change(&event.kind)
