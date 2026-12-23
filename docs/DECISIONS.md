@@ -6008,4 +6008,4 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 
 **Rejected:** reading the clock when the timers are collected — closer, but the work done after the call would then be added to the wait. Requiring one shared clock — workers already had two, and a mismatch would be silent.
 
-**Consequences:** a timer can fire up to about 1 ms later than before. An embedder that makes up its time should tick once at its starting time before a program sets timers.
+**Consequences:** a timer can fire up to about 1 ms later than before. A test that makes up its time ticks once at its starting time before the program sets timers.

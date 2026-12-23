@@ -11,20 +11,7 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ## [Unreleased]
 
-### Added
-
-- **`RunOptions::on_end` for embedders (D298)** ends a run once a condition holds,
-  with a time limit for the work still pending. `Runtime::has_work_due_by` says
-  whether any of it could happen by a given time.
-
 ### Changed
-
-- **`NodeModuleLoader::with_linked_packages`, `Config::linked_packages` and
-  `SourceResolver::with_linked` take `Arc<LinkedPackages>`,** which also names the
-  workspace each package is in (D303). They took a list of directories.
-
-- **`Runtime::pending_work()` replaces the `__esdev_pending_work` global.**
-  `track_pending_work` on `Engine` and `Runtime` no longer returns a `Result`.
 
 - **The headers of `Response.redirect()` and `Response.error()` are read-only,**
   as the Fetch standard says and Node does: `append`, `set` and `delete` throw a
