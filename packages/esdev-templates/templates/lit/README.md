@@ -8,7 +8,6 @@ Start with `src/hello-world.ts`.
 {{pm}} install
 {{pm}} run dev        # http://localhost:5173
 {{pm}} run test
-{{pm}} run test:dom   # tests that need a DOM
 {{pm}} run build      # dist/
 {{pm}} run preview    # serves dist/ the way it will be served
 ```

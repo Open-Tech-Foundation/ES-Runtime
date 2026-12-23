@@ -549,11 +549,7 @@ fn a_failed_dev_build_says_its_output_may_be_partial() {
     let _port = announced_port(&log);
     let err = std::fs::read_to_string(&log).expect("read esdev log");
     assert!(
-        err.contains("The dev output directory may contain files"),
-        "{err}"
-    );
-    assert!(
-        err.contains("deployment output, which was not changed"),
+        !err.contains("The dev output directory may contain files"),
         "{err}"
     );
     assert!(!err.contains("Nothing was written"), "{err}");

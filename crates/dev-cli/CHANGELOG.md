@@ -28,10 +28,28 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Added
 
+- **A failed comparison shows what differs,** a line at a time, for objects,
+  arrays, collections and text of several lines. The stack under it no longer
+  lists the test runner's own frames.
+
+- **`esdev.json` takes comments and trailing commas,** as `tsconfig.json` does.
+
+- **`esdev start --host` prints the network address** beside the local one.
+
 - **`ctx.sourcemap` in the plugin context.** Whether a `map` returned from
   `load` or `transform` is used, so a plugin can skip generating one.
 
 ### Changed
+
+- **`esdev test --watch` runs the test files a change reaches (D299),** where it
+  ran all of them on every save. `a` still runs everything.
+
+- **A mistyped command or option is one line that names the nearest.** An unknown
+  option printed the whole of `--help`, and `esdev biuld` was reported as a file
+  that could not be read.
+
+- **`esdev create` names the package the chosen template came from,** instead of
+  every package it looked in.
 
 - **A test file that calls `exit()` fails and says so,** with the results of the
   tests that finished. `exit(0)` used to pass, and any other code failed the
@@ -76,6 +94,17 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   `esrun`'s.
 
 ### Fixed
+
+- **Quieter output.** A restart no longer announces that it is draining requests
+  when there are none, a failed build in `esdev start` no longer explains its
+  output directory, `jsx` set in both `esdev.json` and `tsconfig.json` is not a
+  warning, and `esdev typecheck` leaves out the package manager's update notice.
+
+- **A plugin that fails to load is named,** without the frames of the program
+  that loads it.
+
+- **The numbered template list no longer calls its first entry the default.** It
+  is shown where a terminal cannot draw the menu, and Enter chose it.
 
 - **`--detect-async-leaks` accepts a top-level `await` between tests.** It
   stopped what the file was waiting for, and failed it.

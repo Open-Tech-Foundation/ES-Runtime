@@ -1147,7 +1147,7 @@ fn build_rejects_a_missing_entry_and_a_second_one() {
 
     let none = esdev_in(&dir).arg("build").output().expect("spawn esdev");
     assert!(!none.status.success());
-    assert!(stderr(&none).contains("missing entry"), "{}", stderr(&none));
+    assert!(stderr(&none).contains("Name an entry"), "{}", stderr(&none));
 
     let two = esdev_in(&dir)
         .args(["build", "app.mjs", "app.mjs"])

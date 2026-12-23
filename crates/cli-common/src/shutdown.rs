@@ -32,7 +32,8 @@ pub static SHUTDOWN_CODE: AtomicI32 = AtomicI32::new(0);
 /// twice means it, and the first press has already been given its chance.
 ///
 /// `bin` names the binary in the drain notice, so the line a user sees says
-/// which program is holding the process open.
+/// which program is holding the process open. `esdev` says it only once the
+/// drain has gone on for a moment.
 pub fn spawn_shutdown_watcher(
     bin: &'static str,
     signals: Arc<SystemSignals>,
@@ -67,6 +68,9 @@ pub fn spawn_shutdown_watcher(
     }
 }
 
+/// How long a drain under `esdev` goes on before it is worth a line.
+const UNREMARKABLE: Duration = Duration::from_millis(300);
+
 /// Whether a drain has begun, so a second request to stop exits at once.
 static DRAINING: AtomicBool = AtomicBool::new(false);
 
@@ -93,10 +97,20 @@ pub fn drain(
         // Nothing in flight to protect; behave as the default action would have.
         crate::run::leave(code);
     }
-    eprintln!(
+    let notice = format!(
         "{bin}: {reason}, draining in-flight requests (up to {}ms)",
         grace.as_millis()
     );
+    if bin == "esdev" {
+        // The development loop stops its program on every save, usually with
+        // nothing in flight. Said only when there is something to wait for.
+        tokio::spawn(async move {
+            tokio::time::sleep(UNREMARKABLE).await;
+            eprintln!("{notice}");
+        });
+    } else {
+        eprintln!("{notice}");
+    }
     // Backstop: a handler that never finishes must not outlive the grace.
     // Terminating the engine unblocks the drive loop, and the exit code is the
     // same either way.

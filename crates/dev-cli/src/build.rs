@@ -2563,21 +2563,14 @@ pub async fn run(request: BuildRequest) -> Result<Vec<ServerOutput>, String> {
         // Everything worked, so everything moves. Until this line the output on
         // disk is the last build that worked.
         Ok(servers) => staging.commit().map(|()| servers),
-        // A staged build drops its temporary output here; a dev build writes
-        // to its separate dev directory as it goes. Say which happened so a
-        // developer knows whether that output can contain partial results.
-        Err(err) => {
-            let note = if project.dev.is_some() {
-                "The dev output directory may contain files written before this \
-                 failure. It is separate from the deployment output, which was \
-                 not changed."
-            } else {
-                "Nothing was written: a build stages its output and moves it into \
-                 place only once every target and every step has succeeded, so what \
-                 is deployed is still the last build that worked."
-            };
-            Err(format!("{err}\n\n{note}"))
-        }
+        // A dev build writes to a directory of its own as it goes, and the
+        // error is followed by the next save rather than by a deployment.
+        Err(err) if project.dev.is_some() => Err(err),
+        Err(err) => Err(format!(
+            "{err}\n\nNothing was written: a build stages its output and moves it into \
+             place only once every target and every step has succeeded, so what \
+             is deployed is still the last build that worked."
+        )),
     }
 }
 

@@ -218,12 +218,33 @@ async fn start(
     let host = launch(project.resolution(), source, "the project's plugins")
         .await
         .map_err(|reason| match reason {
-            Some(reason) => format!("the project's plugins could not be loaded: {reason}"),
+            Some(reason) => format!(
+                "the project's plugins could not be loaded.\n\n{}",
+                plugin_failure(&reason)
+            ),
             None => "the project's plugins could not be loaded — the run that loads them \
                      ended before it declared any"
                 .to_string(),
         })?;
     Ok(host)
+}
+
+/// Why the plugins did not load, without what is esdev's own: the program that
+/// loads them is generated, and its name and frames point at nothing a project
+/// has.
+fn plugin_failure(reason: &str) -> String {
+    let reason = reason
+        .strip_prefix("uncaught exception in <eval>\n")
+        .unwrap_or(reason);
+    reason
+        .lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            !(line.starts_with("at ")
+                && (line.contains("[eval]:") || line.contains("runtime:build:")))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Runs `source` in an isolate of its own and waits for it to hand its
@@ -401,8 +422,24 @@ import {{ host }} from "runtime:build";
 const specs = {specs};
 const plugins = [];
 
+// Says which plugin an error came from, ahead of what it says.
+const during = async (spec, step) => {{
+  try {{
+    return await step();
+  }} catch (error) {{
+    if (error instanceof Error) {{
+      const stack = `${{error.stack ?? error}}`;
+      error.message = `${{spec.wrote}}: ${{error.message}}`;
+      const said = `${{error.name}}: ${{error.message}}`;
+      const frames = stack.indexOf("\n    at ");
+      error.stack = frames === -1 ? said : said + stack.slice(frames);
+    }}
+    throw error;
+  }}
+}};
+
 for (const spec of specs) {{
-  const module = await import(spec.module);
+  const module = await during(spec, () => import(spec.module));
   const name = spec.named ?? "default";
   if (!(name in module)) {{
     throw new Error(
@@ -415,7 +452,8 @@ for (const spec of specs) {{
   if (typeof plugin === "function") {{
     // A plugin that takes options is a factory, and this is the call a JSON
     // config cannot make for itself.
-    plugin = await plugin(spec.options ?? undefined);
+    const factory = plugin;
+    plugin = await during(spec, () => factory(spec.options ?? undefined));
   }} else if (spec.options != null) {{
     throw new TypeError(
       `${{spec.wrote}}: options were given, but its ${{name}} export is a plugin already, ` +

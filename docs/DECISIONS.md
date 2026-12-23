@@ -5913,3 +5913,20 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - **The vendored `oxc_resolver` stays (D196).** 11.25 uses the nearest `tsconfig.json` for a file no config lists, but a parent folder's still wins when it lists a file the nearest does not.
 
 **Rejected:** serving patches from an HTTP path of esdev's, as Rolldown's own dev server does. An application's server answers the page's origin, and would have to forward it.
+
+---
+
+### D299 — A watched change runs the tests that import it · *Accepted (2026-12-23)*
+
+**Context:** `esdev test --watch` ran every selected file on every save. `--changed` and `--related` already answered which files a change reaches.
+
+**Decision:**
+
+- **The same question, asked of the same graph.** The watcher passes on which files changed, and the filters in force still apply.
+- **All of them when imports cannot answer:** what `--changed` treats that way (manifests, lockfiles, `tsconfig.json`, setup and plugin modules), and a data file that no module imports, since a test may read it.
+- **Nothing runs when nothing imports it,** and the watch says so.
+- **What was left out keeps its result.** The line after a run counts the files still failing, so a passing part is not read as a passing suite.
+
+**Compared:** Vitest's watch mode also searches the module graph and reruns only the related tests.
+
+**Rejected:** rerunning failed files with every change, which makes one unrelated failure part of every save; `f` runs them.

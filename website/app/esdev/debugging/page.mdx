@@ -29,6 +29,24 @@ their real `file:` URLs, so a breakpoint set by URL lands in the file you are
 looking at; a paused program is genuinely stopped, and locals read through the
 debugger.
 
+In VS Code, add this to `.vscode/launch.json`, start the program with
+`--inspect` or `--inspect-brk`, and run **Attach to esdev**:
+
+```json
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Attach to esdev",
+      "type": "node",
+      "request": "attach",
+      "address": "127.0.0.1",
+      "port": 9229
+    }
+  ]
+}
+```
+
 Use `--inspect-brk` for a program that ends quickly — otherwise it can be over
 before a client finishes connecting.
 

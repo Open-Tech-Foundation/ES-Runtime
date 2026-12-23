@@ -30,8 +30,10 @@ details in [Hot module replacement](/esdev/start/hmr).
 
 ## What it prints
 
-A banner once it is listening *and* built, then one line per save that
-changed the output — nothing else. Build reports and errors go to stderr, so stdout stays the program's:
+A banner once it is listening *and* built, then a line for each save that
+changed the output. What the build wrote (`built →`, `bundled →`) and its
+warnings come above that line. All of it goes to stderr, so stdout stays the
+program's:
 
 ```text
 esdev <version> — ready in <duration>
@@ -138,7 +140,13 @@ One entry serves a project's pages.
 ## Build failures
 
 ```text
-esdev: src/App.tsx: Unexpected token
+[PARSE_ERROR] Unexpected token
+   ╭─[ src/App.tsx:3:17 ]
+   │
+ 3 │ const answer = ;
+   │                ┬
+   │                ╰──
+───╯
 ```
 
 The running server keeps serving when a rebuild fails. The rebuild happens

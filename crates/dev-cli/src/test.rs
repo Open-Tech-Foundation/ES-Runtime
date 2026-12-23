@@ -981,10 +981,24 @@ pub async fn watch(root: &Path, config: &TestConfig, exe: &Path) -> Result<Watch
 
     loop {
         let (files, pass) = next.prepare(root, config, &filters, &name_pattern, &failing);
+        let reached = matches!(next, Pass::Reached(_));
+        if let Pass::Reached(changed) = &next {
+            eprintln!(
+                "{}",
+                paint.dim(changed_line(
+                    root,
+                    changed,
+                    files.len(),
+                    &discover(root, &filters)
+                ))
+            );
+        }
         // A key that starts a run, pressed while one is running: that run is
         // cancelled and this one takes its place.
         let mut interrupted = None;
-        if files.is_empty() {
+        if files.is_empty() && reached {
+            // Said above: nothing imports what changed.
+        } else if files.is_empty() {
             eprintln!("no test files found (looked for {})", sought_description());
         } else {
             // A run in this process cannot be cut short; one in children can.
@@ -1007,7 +1021,14 @@ pub async fn watch(root: &Path, config: &TestConfig, exe: &Path) -> Result<Watch
                 }
             };
             match outcome {
-                Some(outcome) => failing = outcome,
+                Some(outcome) => {
+                    // What this run did not take still fails as it did.
+                    failing.retain(|file| !files.contains(file) && file.exists());
+                    if reached && !failing.is_empty() {
+                        eprintln!("{}", still_failing(failing.len(), keys.is_some()));
+                    }
+                    failing.extend(outcome);
+                }
                 None => eprintln!("\n{}", paint.dim("cancelled")),
             }
         }
@@ -1030,7 +1051,7 @@ pub async fn watch(root: &Path, config: &TestConfig, exe: &Path) -> Result<Watch
                         if burst.contains(&Change::Project) {
                             return Ok(WatchEnd::Restart(keys.map(crate::watch_keys::Keys::handover)));
                         }
-                        break 'idle Pass::Filtered;
+                        break 'idle Pass::Reached(sources(burst));
                     }
                     () = &mut stop => return Ok(WatchEnd::Stopped),
                     () = next_resume(&mut resumed) => {
@@ -1088,9 +1109,85 @@ pub async fn watch(root: &Path, config: &TestConfig, exe: &Path) -> Result<Watch
     }
 }
 
+/// Those of `tests` a watched run takes after `changed`: the ones that import
+/// it, however far down (D299).
+///
+/// All of them when the imports cannot answer: a lockfile or a configuration
+/// file changed, or data that no test imports and one may be reading at run
+/// time.
+pub fn reached_by(
+    root: &Path,
+    config: &TestConfig,
+    tests: Vec<PathBuf>,
+    changed: &[PathBuf],
+) -> Vec<PathBuf> {
+    let setup = config.modules_for_every_file(root);
+    let affected = |changed: &[PathBuf]| {
+        crate::related::affected(root, &config.run.source, &tests, &setup, changed)
+    };
+    let data = changed
+        .iter()
+        .filter(|path| oxc::span::SourceType::from_path(path).is_err());
+    for path in data {
+        match affected(std::slice::from_ref(path)) {
+            Ok(files) if !files.is_empty() => {}
+            _ => return tests,
+        }
+    }
+    affected(changed).unwrap_or_else(|_| tests.clone())
+}
+
+/// The files a burst of changes names, once each. None of it is the project
+/// file, which restarts the watch instead.
+pub fn sources(burst: Vec<Change>) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = burst
+        .into_iter()
+        .flat_map(|change| match change {
+            Change::Source(paths) => paths,
+            Change::Project => Vec::new(),
+        })
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// What changed, and how many of the test files it reaches.
+pub fn changed_line(root: &Path, changed: &[PathBuf], taken: usize, tests: &[PathBuf]) -> String {
+    let name = |path: &PathBuf| {
+        es_runtime_default_providers::path::to_slash(path.strip_prefix(root).unwrap_or(path))
+    };
+    let what = match changed {
+        [one] => name(one),
+        [first, rest @ ..] => format!("{} and {} more", name(first), rest.len()),
+        [] => "files".to_string(),
+    };
+    if taken == 0 {
+        format!("{what} changed; no test file imports it")
+    } else {
+        format!(
+            "{what} changed; running {taken} of {} test file{}",
+            tests.len(),
+            if tests.len() == 1 { "" } else { "s" }
+        )
+    }
+}
+
+/// Said when a run of some files passed or failed with others still failing, so
+/// its tally is not read as the suite's.
+fn still_failing(count: usize, keys: bool) -> String {
+    format!(
+        "{count} other file{} failed when last run{}",
+        if count == 1 { "" } else { "s" },
+        if keys { " (press f to rerun)" } else { "" }
+    )
+}
+
 /// Which files a watch run takes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Pass {
+    /// Those of the filtered files that these changed files reach.
+    Reached(Vec<PathBuf>),
     /// The files the filename filters select.
     Filtered,
     /// The files that failed last time.
@@ -1102,7 +1199,7 @@ enum Pass {
 impl Pass {
     /// The files, shuffled if asked, and the configuration to run them with.
     fn prepare(
-        self,
+        &self,
         root: &Path,
         config: &TestConfig,
         filters: &[String],
@@ -1115,13 +1212,14 @@ impl Pass {
                 .filter(|file| file.exists())
                 .cloned()
                 .collect(),
+            Pass::Reached(changed) => reached_by(root, config, discover(root, filters), changed),
             Pass::Filtered | Pass::Update => discover(root, filters),
         };
         shuffle(&mut files, config.run.seed);
         let mut pass = config.clone();
         pass.filters = filters.to_vec();
         pass.run.name_pattern = name_pattern.clone();
-        pass.run.update_snapshots |= self == Pass::Update;
+        pass.run.update_snapshots |= *self == Pass::Update;
         (files, pass)
     }
 }
@@ -1263,10 +1361,10 @@ async fn next_resume(_: &mut Option<()>) {
 }
 
 /// What changed, as far as a watching run is concerned.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    /// A source file: run the tests again.
-    Source,
+    /// Source files: run the tests that import them again.
+    Source(Vec<PathBuf>),
     /// The project file itself: what every setting was resolved from, so the
     /// session starts again rather than running on with what it read before.
     Project,
@@ -1284,6 +1382,20 @@ pub enum WatchEnd {
 }
 
 impl TestConfig {
+    /// The modules every test file runs with: a change they reach, reaches all.
+    pub fn modules_for_every_file(&self, root: &Path) -> Vec<PathBuf> {
+        self.run
+            .setup
+            .iter()
+            .chain(&self.run.dom_setup)
+            .chain(&self.global_setup)
+            .filter_map(|module| match url::Url::parse(module) {
+                Ok(url) => es_runtime_default_providers::path::file_path(&url),
+                Err(_) => Some(root.join(module)).filter(|path| path.exists()),
+            })
+            .collect()
+    }
+
     /// The project file a watching run restarts for: `--config`, or
     /// `./esdev.json`.
     pub fn project_file(&self, root: &Path) -> PathBuf {
@@ -1332,10 +1444,18 @@ pub fn change_watcher(
             .any(|path| same(path, &project_file) && edits.is_edit(&event.kind, path))
         {
             let _ = tx.send(Change::Project);
-        } else if event.paths.iter().any(|path| {
-            crate::watch::is_interesting(path, &scope) && edits.is_edit(&event.kind, path)
-        }) {
-            let _ = tx.send(Change::Source);
+        } else {
+            let edited: Vec<PathBuf> = event
+                .paths
+                .iter()
+                .filter(|path| {
+                    crate::watch::is_interesting(path, &scope) && edits.is_edit(&event.kind, path)
+                })
+                .cloned()
+                .collect();
+            if !edited.is_empty() {
+                let _ = tx.send(Change::Source(edited));
+            }
         }
     })?;
 

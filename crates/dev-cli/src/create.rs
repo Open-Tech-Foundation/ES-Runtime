@@ -355,13 +355,11 @@ pub(crate) async fn load_library(
     };
     let root = format!("{PACKAGE}@{version}");
     let mut library = Library::from_files(&root, files)?;
-    let mut read = vec![root];
     for package in library.catalog.packages.clone() {
         match fetch_package(&client, &registry, &package, None).await {
             Ok((version, files)) => {
                 let label = format!("{package}@{version}");
                 library = library.merge(Library::from_files(&label, files)?)?;
-                read.push(label);
             }
             // A package with no release this esdev reads leaves its templates
             // out, and says so; anything else — the network, a mismatch, a
@@ -372,7 +370,6 @@ pub(crate) async fn load_library(
             Err(Unfetched::Failed(why)) => return Err(why),
         }
     }
-    crate::prompt::log(&format!("Template packages: {}", read.join(", ")));
     Ok(library)
 }
 
@@ -717,6 +714,11 @@ pub async fn create(config: &CreateConfig) -> Result<String, String> {
         None => answers.manager.expect("the loop answers it"),
     };
     let files = entry.files(&chosen)?;
+    // Which release the project was written from; a directory is what the
+    // command line said.
+    if let TemplateSource::Registry { .. } = config.source {
+        crate::prompt::log(&format!("Template: {template}, from {}", entry.package));
+    }
 
     let target = PathBuf::from(&config.dir);
     if target.is_file() {

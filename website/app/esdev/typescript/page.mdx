@@ -106,6 +106,27 @@ to `include`:
 { "include": ["src", "tests"] }
 ```
 
+### Modules a plugin provides
+
+`tsc` does not run esdev's plugins. A file type a plugin loads, or a virtual
+module it answers for, is `TS2307: Cannot find module` until a declaration says
+what it exports. Put one in a `.d.ts` file that `tsconfig.json` includes:
+
+```ts
+// src/modules.d.ts
+declare module "*.txt" {
+  const text: string;
+  export default text;
+}
+
+declare module "virtual:routes" {
+  export const routes: { path: string }[];
+}
+```
+
+A plugin published as a package can ship the declarations, for a project to name
+in `compilerOptions.types`.
+
 ## Path aliases
 
 `compilerOptions.paths` and `baseUrl` resolve the same way in `esdev build`,

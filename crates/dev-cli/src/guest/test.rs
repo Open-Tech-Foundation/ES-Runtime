@@ -1466,6 +1466,7 @@ fn mark_skipped(cases: &mut [Case], id: usize, because: Skip) {
 }
 
 fn mark_finished(cases: &mut [Case], id: usize, passed: bool, detail: String) {
+    let detail = without_runner_frames(&detail);
     if let Some(case) = cases.get_mut(id) {
         case.outcome = Some(if passed {
             Outcome::Passed
@@ -1475,6 +1476,27 @@ fn mark_finished(cases: &mut [Case], id: usize, passed: bool, detail: String) {
         if let Some(began) = case.began {
             case.duration_ms = began.elapsed().as_secs_f64() * 1000.0;
         }
+    }
+}
+
+/// `detail` without the stack frames inside `runtime:test` itself: they are
+/// the same for every failed assertion, and stood between the message and the
+/// line that failed. A stack that is nothing else is left whole.
+fn without_runner_frames(detail: &str) -> String {
+    let frame = |line: &str| line.trim_start().starts_with("at ") || line.contains('@');
+    let runners = |line: &str| {
+        frame(line)
+            && line.split("runtime:test:").nth(1).is_some_and(|rest| {
+                rest.trim_end_matches(')')
+                    .split(':')
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            })
+    };
+    let kept: Vec<&str> = detail.lines().filter(|line| !runners(line)).collect();
+    if kept.iter().any(|line| frame(line)) {
+        kept.join("\n")
+    } else {
+        detail.to_string()
     }
 }
 
@@ -1889,6 +1911,25 @@ mod tests {
 
     /// The frame shows up to two lines before the failure, marks the failing
     /// one, and puts the caret under the reported column.
+    /// The runner's own frames go; the test's stay, in V8's spelling and in
+    /// Firefox's.
+    #[test]
+    fn a_failure_names_the_tests_frames_only() {
+        assert_eq!(
+            without_runner_frames(
+                "Error: no\n    at fail (runtime:test:19:9)\n    at runtime:test:22:57\n    \
+                 at check (file:///p/a.test.ts:4:13)\n    at async body (runtime:test:14:24)"
+            ),
+            "Error: no\n    at check (file:///p/a.test.ts:4:13)"
+        );
+        assert_eq!(
+            without_runner_frames("Error: no\nfail@runtime:test:1:2\n@http://x/a.js:3:4"),
+            "Error: no\n@http://x/a.js:3:4"
+        );
+        let only = "Error: no\n    at fail (runtime:test:19:9)";
+        assert_eq!(without_runner_frames(only), only);
+    }
+
     #[test]
     fn a_code_frame_marks_the_failing_line_and_column() {
         let dir = std::env::temp_dir().join(format!("esdev-frame-{}", std::process::id()));

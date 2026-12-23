@@ -559,6 +559,7 @@ mod create;
 mod html;
 mod import_policy;
 mod init;
+mod messages;
 mod plugins;
 mod preview;
 mod project_root;

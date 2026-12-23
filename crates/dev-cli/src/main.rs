@@ -444,7 +444,7 @@ fn parse_upgrade_args(
             ("--only", Some(value)) => only = upgrade::Only::parse(value)?,
             _ => {
                 return Err(format!(
-                    "esdev upgrade does not take {arg}.\n\n{UPGRADE_USAGE}"
+                    "esdev upgrade does not take {arg}.\n\nSee `esdev upgrade --help`."
                 ));
             }
         }
@@ -687,6 +687,48 @@ AN APPLICATION vs A LIBRARY
         https://esrun.opentechf.org/api/build
 ";
 
+/// An option `command` does not have, with the one it was probably meant to be.
+/// The help is named rather than printed: it is longer than a screen, and the
+/// line that says what is wrong ended up above it.
+fn unknown_option(flag: &str, command: &str, usage: &str) -> String {
+    let known: Vec<&str> = usage
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter(|word| word.starts_with("--") && word.len() > 2)
+        .collect();
+    let near = config::nearest(flag, &known)
+        .map(|near| format!(" Did you mean `{near}`?"))
+        .unwrap_or_default();
+    format!("unknown option: {flag}.{near}\n\nSee `{command} --help`.")
+}
+
+/// What `esdev <word>` can be, besides a file to run.
+const COMMANDS: &[&str] = &[
+    "bench",
+    "build",
+    "create",
+    "init",
+    "preview",
+    "start",
+    "test",
+    "typecheck",
+    "upgrade",
+];
+
+/// Why `word` cannot be run, when it reads as a command rather than as a file:
+/// a bare word that no file here is called. Anything with a separator or an
+/// extension was meant as a path, and gets the error reading it gives.
+fn not_a_command(word: &str) -> Option<String> {
+    if word.contains(['/', '\\', '.']) || std::path::Path::new(word).exists() {
+        return None;
+    }
+    let near = config::nearest(word, COMMANDS)
+        .map(|near| format!(" Did you mean `esdev {near}`?"))
+        .unwrap_or_default();
+    Some(format!(
+        "there is no command or file called {word}.{near}\n\nSee `esdev --help`."
+    ))
+}
+
 /// Parses `esdev`'s command line.
 ///
 /// The shared flags go to `cli-common` — the same code `esrun` parses them with,
@@ -843,7 +885,7 @@ fn parse_args() -> Result<Command, String> {
                 ));
             }
             flag if flag.starts_with('-') && flag.len() > 1 => {
-                return Err(format!("unknown option: {flag}\n\n{USAGE}"));
+                return Err(unknown_option(flag, "esdev", USAGE));
             }
             path => {
                 // A bare word is the script. But `--deny-net example.com app.js`
@@ -860,6 +902,9 @@ fn parse_args() -> Result<Command, String> {
                          ({flag}={path}) — this parser never reads a value from the next \
                          argument. Every flag is either `--flag` or `--flag=value`."
                     ));
+                }
+                if let Some(err) = not_a_command(path) {
+                    return Err(err);
                 }
                 let rest: Vec<String> = args.collect();
                 reject_esdev_flags_after_source(&rest, path)?;
@@ -1109,7 +1154,7 @@ fn parse_build(args: impl Iterator<Item = String>) -> Result<BuildRequest, Strin
                 defines.push((name.to_string(), replacement.to_string()));
             }
             flag if flag.starts_with('-') && flag.len() > 1 => {
-                return Err(format!("unknown option: {flag}\n\n{BUILD_USAGE}"));
+                return Err(unknown_option(flag, "esdev build", BUILD_USAGE));
             }
             path => sources.push(path.to_string()),
         }
@@ -1211,11 +1256,16 @@ fn parse_build(args: impl Iterator<Item = String>) -> Result<BuildRequest, Strin
     }
     if sources.is_empty() {
         return Err(format!(
-            "missing {} argument\n\n{BUILD_USAGE}",
+            "{}\n\nSee `esdev build --help`.",
             if lib {
-                "source directory"
+                "--lib needs the directory a library's sources are in: `esdev build --lib src`."
+                    .to_string()
             } else {
-                "entry (or an esdev.json describing what this project builds)"
+                format!(
+                    "nothing says what to build. Name an entry (`esdev build src/app.ts`), \
+                     build a library (`esdev build --lib src`), or describe the project in {}.",
+                    config::FILE_NAME
+                )
             }
         ));
     }
@@ -1403,7 +1453,7 @@ fn parse_preview(args: impl Iterator<Item = String>) -> Result<PreviewConfig, St
                 })?);
             }
             other => {
-                return Err(format!("unknown option: {other}\n\n{PREVIEW_USAGE}"));
+                return Err(unknown_option(other, "esdev preview", PREVIEW_USAGE));
             }
         }
     }
@@ -1497,15 +1547,15 @@ fn parse_create(args: impl Iterator<Item = String>) -> Result<CreateConfig, Stri
                 });
             }
             flag if flag.starts_with('-') && flag.len() > 1 => {
-                return Err(format!("unknown option: {flag}\n\n{CREATE_USAGE}"));
+                return Err(unknown_option(flag, "esdev create", CREATE_USAGE));
             }
             dir => dirs.push(dir.to_string()),
         }
     }
     if !from.is_empty() && pinned.is_some() {
-        return Err(format!(
-            "--from and --templates both say where the templates come from; give one.\n\n{CREATE_USAGE}"
-        ));
+        return Err(
+            "--from and --templates both say where the templates come from; give one.\n\nSee `esdev create --help`.".to_string()
+        );
     }
     let source = if from.is_empty() {
         create::TemplateSource::Registry { pinned }
@@ -1527,11 +1577,11 @@ fn parse_create(args: impl Iterator<Item = String>) -> Result<CreateConfig, Stri
         });
     }
     if dirs.is_empty() {
-        return Err(format!("missing directory argument\n\n{CREATE_USAGE}"));
+        return Err("missing directory argument\n\nSee `esdev create --help`.".to_string());
     }
     if dirs.len() > 1 {
         return Err(format!(
-            "esdev create writes one project; got {} directories.\n\n{CREATE_USAGE}",
+            "esdev create writes one project; got {} directories.\n\nSee `esdev create --help`.",
             dirs.len()
         ));
     }
@@ -1611,14 +1661,14 @@ fn parse_init(args: impl Iterator<Item = String>) -> Result<InitConfig, String> 
                 force = true;
             }
             flag if flag.starts_with('-') && flag.len() > 1 => {
-                return Err(format!("unknown option: {flag}\n\n{INIT_USAGE}"));
+                return Err(unknown_option(flag, "esdev init", INIT_USAGE));
             }
             dir => dirs.push(dir.to_string()),
         }
     }
     if dirs.len() > 1 {
         return Err(format!(
-            "esdev init writes one project; got {} directories.\n\n{INIT_USAGE}",
+            "esdev init writes one project; got {} directories.\n\nSee `esdev init --help`.",
             dirs.len()
         ));
     }
@@ -1694,7 +1744,7 @@ fn parse_start(args: impl Iterator<Item = String>) -> Result<StartConfig, String
                      `esdev <file> {flag}=…` takes this flag."
                 ));
             }
-            flag => return Err(format!("unknown option: {flag}\n\n{START_USAGE}")),
+            flag => return Err(unknown_option(flag, "esdev start", START_USAGE)),
         }
     }
     let settings = settings::Settings::load(config_path.as_deref())?;
@@ -2003,7 +2053,7 @@ fn parse_test(args: impl Iterator<Item = String>) -> Result<TestConfig, String> 
                 });
             }
             flag if flag.starts_with('-') && flag.len() > 1 => {
-                return Err(format!("unknown option: {flag}\n\n{TEST_USAGE}"));
+                return Err(unknown_option(flag, "esdev test", TEST_USAGE));
             }
             filter => filters.push(filter.to_string()),
         }
@@ -2423,15 +2473,27 @@ async fn run_browser_tests(config: &TestConfig) -> ExitCode {
         }
     };
     let paint = style::Palette::stderr();
+    let mut changed: Option<Vec<std::path::PathBuf>> = None;
     'watching: loop {
-        let (files, _) = match discover() {
+        let (mut files, _) = match discover() {
             Ok(selected) => selected,
             Err(err) => {
                 eprintln!("error: {err}");
                 (Vec::new(), 0)
             }
         };
-        if files.is_empty() {
+        let after = changed.take();
+        if let Some(changed) = &after {
+            let all = files.clone();
+            files = test::reached_by(&root, config, files, changed);
+            eprintln!(
+                "{}",
+                paint.dim(test::changed_line(&root, changed, files.len(), &all))
+            );
+        }
+        if files.is_empty() && after.is_some() {
+            // Said above: nothing imports what changed.
+        } else if files.is_empty() {
             eprintln!(
                 "no test files found (looked for {})",
                 test::sought_description()
@@ -2472,7 +2534,7 @@ async fn run_browser_tests(config: &TestConfig) -> ExitCode {
                     };
                     return restart_watch(&exe, config, None).await;
                 }
-                Some(_) => {}
+                Some(burst) => changed = Some(test::sources(burst)),
             },
             () = watch::stopped() => break,
         }
@@ -3234,18 +3296,7 @@ fn select_test_files(
                 "named".to_string(),
             ),
         };
-        // The modules every file runs with: a change they reach, reaches all.
-        let setup: Vec<_> = config
-            .run
-            .setup
-            .iter()
-            .chain(&config.run.dom_setup)
-            .chain(&config.global_setup)
-            .filter_map(|module| match url::Url::parse(module) {
-                Ok(url) => es_runtime_default_providers::path::file_path(&url),
-                Err(_) => Some(root.join(module)).filter(|path| path.exists()),
-            })
-            .collect();
+        let setup = config.modules_for_every_file(root);
         files = related::affected(root, &config.run.source, &files, &setup, &changed)?;
         if announce {
             let label = match by {
@@ -3536,5 +3587,49 @@ async fn run() -> ExitCode {
             print_error(err.message());
             ExitCode::from(err.exit_code())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The nearest option is offered, and only when it is near.
+    #[test]
+    fn an_unknown_option_offers_the_nearest() {
+        assert_eq!(
+            unknown_option("--wach", "esdev test", TEST_USAGE),
+            "unknown option: --wach. Did you mean `--watch`?\n\nSee `esdev test --help`."
+        );
+        let err = unknown_option("--frobnicate", "esdev test", TEST_USAGE);
+        assert!(!err.contains("Did you mean"), "{err}");
+    }
+
+    /// A bare word is a mistyped command; a path is a missing file.
+    #[test]
+    fn a_bare_word_that_is_no_file_is_a_mistyped_command() {
+        let err = not_a_command("biuld").expect("refused");
+        assert!(err.contains("Did you mean `esdev build`?"), "{err}");
+        let err = not_a_command("frobnicate").expect("refused");
+        assert!(!err.contains("Did you mean"), "{err}");
+        for path in ["biuld.js", "./biuld", "src/biuld", "src"] {
+            assert_eq!(not_a_command(path), None, "{path}");
+        }
+    }
+
+    /// Every command the help lists is one a typo can be corrected to.
+    #[test]
+    fn every_command_in_the_help_is_known_to_the_correction() {
+        let listed: Vec<&str> = USAGE
+            .lines()
+            .skip_while(|line| *line != "COMMANDS:")
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+            .filter_map(|line| line.split_whitespace().next())
+            .collect();
+        for command in COMMANDS {
+            assert!(listed.contains(command), "{command}");
+        }
+        assert_eq!(listed.len(), COMMANDS.len(), "{listed:?}");
     }
 }

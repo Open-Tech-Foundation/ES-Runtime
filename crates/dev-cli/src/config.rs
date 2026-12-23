@@ -580,11 +580,11 @@ pub fn load(named: Option<&str>) -> Result<Option<Project>, String> {
 /// Split from [`load`] so the whole grammar is testable without a filesystem,
 /// which is what keeps the error messages under test rather than under review.
 pub fn parse(text: &str, dir: PathBuf, name: &str) -> Result<Option<Project>, String> {
-    let root: Value = serde_json::from_str(text).map_err(|e| {
+    let root: Value = crate::types::read_jsonc(text).map_err(|e| {
         format!(
             "{name} is not valid JSON: {e}\n\n\
-             It is read as data — there are no comments, no trailing commas and \
-             nothing is executed."
+             Comments and trailing commas are allowed, as in tsconfig.json. It is \
+             read as data: nothing in it is executed."
         )
     })?;
     let root = object(&root, name, "the file")?;
@@ -2195,7 +2195,7 @@ fn known_keys(
 }
 
 /// The closest candidate to `word`, if one is close enough to be a typo of it.
-fn nearest<'a>(word: &str, candidates: &[&'a str]) -> Option<&'a str> {
+pub(crate) fn nearest<'a>(word: &str, candidates: &[&'a str]) -> Option<&'a str> {
     candidates
         .iter()
         .map(|candidate| (distance(word, candidate), *candidate))
@@ -3242,8 +3242,16 @@ mod tests {
 
     #[test]
     fn invalid_json_says_it_is_data() {
-        let err = read(r#"{ "build": { "targets": { /* a comment */ } } }"#).expect_err("refused");
+        let err = read(r#"{ "build": { "targets": { }"#).expect_err("refused");
         assert!(err.contains("not valid JSON"), "{err}");
-        assert!(err.contains("no comments"), "{err}");
+        assert!(err.contains("read as data"), "{err}");
+    }
+
+    /// Comments and trailing commas, as tsconfig.json takes them.
+    #[test]
+    fn the_file_takes_comments_and_trailing_commas() {
+        let text = "// the project\n{\n  \"dev\": { /* fixed */ \"servers\": { \"web\": { \"port\": 5173, }, }, },\n  \
+                    \"build\": { \"targets\": { \"web\": { \"entry\": \"index.html\", \"outDir\": \"dist\" } } },\n}\n";
+        read(text).expect("read");
     }
 }

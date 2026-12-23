@@ -304,7 +304,8 @@ that holds the project itself is refused.
 
 ## Configuration location
 
-`./esdev.json`, or `--config=<path>` — paths inside it resolve against the file,
+`./esdev.json`, or `--config=<path>`. It takes comments and trailing commas, as
+`tsconfig.json` does. Paths inside it resolve against the file,
 not the working directory. `esrun` never reads it; deployment grants belong on
 the command that deploys the artifact.
 

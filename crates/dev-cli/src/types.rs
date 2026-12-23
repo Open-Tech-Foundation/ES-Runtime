@@ -303,7 +303,7 @@ fn add_types_entry(text: &str) -> Result<Option<String>, String> {
 /// JSONC as a `serde_json` value, to look at, never to write back. A number
 /// JSON cannot hold (`1e400`) reads as `null`; a repeated key keeps its last
 /// value, as `JSON.parse` does.
-fn read_jsonc(text: &str) -> Result<serde_json::Value, String> {
+pub(crate) fn read_jsonc(text: &str) -> Result<serde_json::Value, String> {
     use es_runtime_json::{Dialect, Failure, Sink, Text, parse};
     use serde_json::{Map, Value};
 
@@ -333,6 +333,11 @@ fn read_jsonc(text: &str) -> Result<serde_json::Value, String> {
             self.put(Value::Bool(b))
         }
         fn number(&mut self, n: f64) -> Result<(), ()> {
+            // A whole number as JSON reads one: `5173`, not `5173.0`.
+            const EXACT: f64 = 9_007_199_254_740_992.0;
+            if n.fract() == 0.0 && n.abs() < EXACT {
+                return self.put(Value::from(n as i64));
+            }
             self.put(serde_json::Number::from_f64(n).map_or(Value::Null, Value::Number))
         }
         fn string(&mut self, t: Text<'_>) -> Result<(), ()> {
@@ -385,6 +390,18 @@ mod tests {
             move |name| name == lockfile,
             Vec::new,
         )
+    }
+
+    /// Read as `serde_json` reads the same value written as JSON.
+    #[test]
+    fn jsonc_numbers_read_as_json_ones() {
+        let json = r#"{"port":5173,"n":[-1,0,1.5,1e3,1e300]}"#;
+        let read = read_jsonc(json).expect("JSONC");
+        assert_eq!(read["port"].as_u64(), Some(5173));
+        assert_eq!(read["n"][0].as_i64(), Some(-1));
+        assert_eq!(read["n"][2].as_f64(), Some(1.5));
+        assert_eq!(read["n"][3].as_u64(), Some(1000));
+        assert_eq!(read["n"][4].as_f64(), Some(1e300));
     }
 
     #[test]

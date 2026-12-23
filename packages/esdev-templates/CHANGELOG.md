@@ -11,6 +11,12 @@ here, without an esdev release.
 
 ## [Unreleased]
 
+### Changed
+
+- **`npm test` runs the DOM test in the `vanilla`, `preact` and `lit` templates.**
+  `test.dom` in their `esdev.json` gives `*.dom.test.ts` files a document, so the
+  separate `test:dom` script is gone.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

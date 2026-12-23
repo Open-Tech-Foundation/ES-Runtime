@@ -337,7 +337,8 @@ const detail = (err) => {
   } catch {
     return stack;
   }
-  return stack.startsWith(head) ? stack : `${head}\n${stack}`;
+  const said = `${head}${err[DIFFERENCE] ?? ""}`;
+  return stack.startsWith(head) ? said + stack.slice(head.length) : `${said}\n${stack}`;
 };
 
 // The name a case is reported under: its groups, outermost first, then its own.
@@ -1687,6 +1688,7 @@ function show(value) {
     if (typeof v === "number") return Object.is(v, -0) ? "-0" : String(v);
     if (typeof v === "function") return v.name ? `[Function ${v.name}]` : "[Function]";
     if (v === null || typeof v !== "object") return String(v);
+    if (isMatcher(v)) return v.label;
     if (typeof v.nodeType === "number" && typeof v.nodeName === "string") return describeNode(v);
     if (seen.has(v)) return "[Circular]";
     seen.add(v);
@@ -1937,8 +1939,10 @@ function neverThrew(want, message, verb, connective) {
 function assertEquals(actual, expected, message) {
   counted();
   if (equal(actual, expected, [])) return;
-  throw new Error(
-    `${message ? `${message}: ` : ""}expected ${show(expected)}, got ${show(actual)}`,
+  throw different(
+    new Error(`${message ? `${message}: ` : ""}expected ${show(expected)}, got ${show(actual)}`),
+    actual,
+    expected,
   );
 }
 
@@ -1993,11 +1997,138 @@ const isMatcher = (v) => v !== null && typeof v === "object" && v[MATCHER] === t
 const matcher = (label, matches) => ({ [MATCHER]: true, label, matches });
 
 function fail(actual, expected, negated, verb) {
-  throw new Error(
-    negated
-      ? `expected ${show(actual)} not to ${verb} ${show(expected)}`
-      : `expected ${show(actual)} to ${verb} ${show(expected)}`,
-  );
+  if (negated) throw new Error(`expected ${show(actual)} not to ${verb} ${show(expected)}`);
+  const error = new Error(`expected ${show(actual)} to ${verb} ${show(expected)}`);
+  throw COMPARED.has(verb) ? different(error, actual, expected) : error;
+}
+
+// The difference travels beside the message rather than in it: a message is
+// one line, which is what a test asserting on one reads.
+const DIFFERENCE = Symbol("runtime:test.difference");
+
+function different(error, actual, expected) {
+  Object.defineProperty(error, DIFFERENCE, { value: difference(actual, expected) });
+  return error;
+}
+
+// The verbs that compare whole values, where a difference between the two is
+// the whole of what went wrong.
+const COMPARED = new Set(["be", "equal", "strictly equal"]);
+
+// A value as lines, for a difference: a member to a line, keys sorted and a
+// Set's items too, since the comparison ignores both orders. `other` is what it
+// is compared with, so a matcher that holds prints as the value it matched
+// rather than as a line that differs.
+function linesOf(value, other) {
+  if (typeof value === "string") {
+    return value.includes("\n") ? value.split("\n") : [JSON.stringify(value)];
+  }
+  const seen = new Set();
+  const print = (v, other, pad) => {
+    if (isMatcher(v)) return v.matches(other) ? print(other, undefined, pad) : show(v);
+    if (v === null || typeof v !== "object") return show(v);
+    if (seen.has(v)) return "[Circular]";
+    const inner = `${pad}  `;
+    const block = (open, items, close) =>
+      items.length === 0 ? `${open}${close}` : `${open}\n${items.map((i) => `${inner}${i},\n`).join("")}${pad}${close}`;
+    seen.add(v);
+    try {
+      if (Array.isArray(v)) {
+        return block("[", Array.from(v, (item, i) => print(item, other?.[i], inner)), "]");
+      }
+      if (v instanceof Set) {
+        return block("Set {", Array.from(v, (item) => print(item, undefined, inner)).sort(), "}");
+      }
+      if (v instanceof Map) {
+        const entry = ([key, item]) => `${show(key)} => ${print(item, undefined, inner)}`;
+        return block("Map {", Array.from(v, entry).sort(), "}");
+      }
+      const prototype = Object.getPrototypeOf(v);
+      const bare = prototype === Object.prototype || prototype === null;
+      if (!bare && !show(v).endsWith("}")) return show(v);
+      const members = Object.keys(v)
+        .sort()
+        .map((key) => `${JSON.stringify(key)}: ${print(v[key], other?.[key], inner)}`);
+      return block(bare ? "{" : `${v.constructor?.name || "Object"} {`, members, "}");
+    } finally {
+      seen.delete(v);
+    }
+  };
+  return print(value, other, "").split("\n");
+}
+
+// What separates `actual` from `expected`, a line at a time, or nothing when
+// the one-line message says it already: neither value has a second line, or
+// the two print alike.
+function difference(actual, expected) {
+  let before, after;
+  try {
+    before = linesOf(expected, actual);
+    after = linesOf(actual, undefined);
+  } catch {
+    return "";
+  }
+  if (before.length < 2 && after.length < 2) return "";
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  let end = 0;
+  while (
+    end < before.length - start &&
+    end < after.length - start &&
+    before[before.length - 1 - end] === after[after.length - 1 - end]
+  ) end++;
+  const a = before.slice(start, before.length - end);
+  const b = after.slice(start, after.length - end);
+  if (a.length === 0 && b.length === 0) return "";
+  // Longest common subsequence, over the part that differs. Two very large
+  // values are listed rather than aligned: aligning costs their product.
+  const rows = [];
+  const width = b.length + 1;
+  const aligned = a.length * b.length <= 1_000_000;
+  const common = aligned ? new Uint32Array((a.length + 1) * width) : null;
+  if (aligned) {
+    for (let i = a.length - 1; i >= 0; i--) {
+      for (let j = b.length - 1; j >= 0; j--) {
+        common[i * width + j] = a[i] === b[j]
+          ? common[(i + 1) * width + j + 1] + 1
+          : Math.max(common[(i + 1) * width + j], common[i * width + j + 1]);
+      }
+    }
+  }
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (aligned && i < a.length && j < b.length && a[i] === b[j]) {
+      rows.push(`  ${a[i++]}`);
+      j++;
+    } else if (
+      i < a.length &&
+      (j === b.length || !aligned || common[(i + 1) * width + j] >= common[i * width + j + 1])
+    ) {
+      rows.push(`- ${a[i++]}`);
+    } else {
+      rows.push(`+ ${b[j++]}`);
+    }
+  }
+  const all = [
+    ...before.slice(0, start).map((line) => `  ${line}`),
+    ...rows,
+    ...before.slice(before.length - end).map((line) => `  ${line}`),
+  ];
+  // Three lines either side of a change, and no more than a screen or two.
+  const near = all.map(() => false);
+  all.forEach((line, at) => {
+    if (line.startsWith("  ")) return;
+    near.fill(true, Math.max(0, at - 3), at + 4);
+  });
+  const out = [];
+  all.forEach((line, at) => {
+    if (near[at]) out.push(line);
+    else if (at === 0 || near[at - 1]) out.push("  …");
+  });
+  const most = 100;
+  const shown = out.length > most ? [...out.slice(0, most), `  … ${out.length - most} more lines`] : out;
+  return `\n\n- expected\n+ received\n\n${shown.join("\n")}\n`;
 }
 
 // Every matcher is written as "does it hold?", and negation is applied in one

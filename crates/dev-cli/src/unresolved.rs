@@ -33,6 +33,11 @@ macro_rules! settle_warnings {
                 && let (Some(importer), Some(specifier)) = (diagnostic.id(), diagnostic.exporter())
             {
                 missing.push((importer, specifier));
+            } else if $crate::unresolved::is_settled_jsx(
+                &diagnostic.kind().to_string(),
+                &diagnostic.to_string(),
+            ) {
+                // Said nowhere: see `is_settled_jsx`.
             } else {
                 $crate::bundler::warn(diagnostic.to_diagnostic().convert_to_string(false));
             }
@@ -47,6 +52,14 @@ macro_rules! settle_warnings {
             .collect();
         $crate::unresolved::settle(&missing, &chunks, $root, $platform)
     }};
+}
+
+/// Whether a warning is that `jsx` in `esdev.json` won over `tsconfig.json`.
+///
+/// It is meant to: esdev compiles by `esdev.json`, and `tsc` and the editor
+/// read `tsconfig.json`, so a project with JSX states it in both.
+pub fn is_settled_jsx(kind: &str, message: &str) -> bool {
+    kind == "CONFIGURATION_FIELD_CONFLICT" && message.contains("`transform.jsx`")
 }
 
 /// `Err` for what the output imports; the rest is one warning.

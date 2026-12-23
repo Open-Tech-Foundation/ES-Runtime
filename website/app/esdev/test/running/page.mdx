@@ -224,8 +224,19 @@ write is one the watcher will find.
 
 ## Watch mode
 
-`esdev test --watch` runs the tests again whenever a source file changes. On a
-terminal, keys change what it runs:
+`esdev test --watch` runs the tests, then waits. A change to a source file runs
+the test files that import it, however far down, and says how many:
+
+```text
+src/price.ts changed; running 2 of 31 test files
+```
+
+A change runs every test file when the imports cannot answer: `package.json`, a
+lockfile, `tsconfig.json`, a [setup module](/esdev/test/configuration), a plugin,
+or a data file that no module imports and a test may read. Files left out of a
+run keep the result they had, and `f` still finds the ones that failed.
+
+On a terminal, keys change what it runs:
 
 | Key | |
 | --- | --- |
@@ -240,8 +251,8 @@ terminal, keys change what it runs:
 
 `p` and `t` ask for the filter and show what it would select as you type.
 Enter applies it, an empty filter clears it, and Escape leaves it as it was.
-The filters in force are shown above the line the watch waits under, and a
-change to a file reruns with them.
+The filters in force are shown above the line the watch waits under, and they
+apply to the files a change runs.
 
 A key that starts a run, pressed while one is running, cancels that run and
 starts its own; `q` quits, ending the files being run. With
@@ -351,6 +362,13 @@ the same way:
 ```sh
 esdev app.test.ts
 ```
+
+## Relative paths
+
+A relative path given to `runtime:fs` is resolved against the test file's
+directory, wherever `esdev test` was started. With
+[`--isolation=none`](#sharing-one-runtime) it is the project's, and that section
+shows a form that works in both.
 
 ## An unhandled rejection
 

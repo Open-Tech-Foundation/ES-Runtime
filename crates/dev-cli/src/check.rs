@@ -53,7 +53,7 @@ pub async fn not_covered(dir: &Path, tests: &[PathBuf]) -> Vec<PathBuf> {
         return Vec::new();
     }
     let (program, prefix) = exec_command(manager, yarn_is_berry());
-    let listed = tokio::process::Command::new(&program)
+    let listed = quiet(&program)
         .args(&prefix)
         .args(["--noEmit", "--listFilesOnly"])
         .current_dir(dir)
@@ -124,7 +124,7 @@ pub async fn check_to(dir: &Path, args: &[String], to_stderr: bool) -> Result<()
         return Err(err);
     }
     let (program, prefix) = exec_command(manager, yarn_is_berry());
-    let mut command = tokio::process::Command::new(&program);
+    let mut command = quiet(&program);
     command
         .args(&prefix)
         .arg("--noEmit")
@@ -209,6 +209,17 @@ fn manifest_depends_on(dir: &Path, name: &str) -> bool {
             .and_then(|deps| deps.as_object())
             .is_some_and(|deps| deps.contains_key(name))
     })
+}
+
+/// A command run through a package manager, without the manager's notice that
+/// a newer one is out: it is printed among the type errors, and says nothing
+/// about them. pnpm 11 and later read their own prefix.
+fn quiet(program: &str) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(program);
+    command
+        .env("npm_config_update_notifier", "false")
+        .env("pnpm_config_update_notifier", "false");
+    command
 }
 
 /// How `tsc` is invoked under each manager: the program plus the arguments

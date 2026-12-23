@@ -439,6 +439,9 @@ pub fn select(
     if choices.is_empty() || choices.iter().all(|choice| choice.disabled) {
         return None;
     }
+    // Where the menu's cursor starts, which a question without a default has
+    // too; a line of input has no cursor, so there an empty line is no answer.
+    let named = default.is_some();
     let default = normalize_default(choices, default);
     open();
 
@@ -447,7 +450,10 @@ pub fn select(
     // numbered list, which needs nothing but a line of input.
     let (chosen, cursor) = match menu(question, choices, default, esc) {
         Ok(answer) => answer,
-        Err(_) => (numbered(question, choices, default), default.unwrap_or(0)),
+        Err(_) => (
+            numbered(question, choices, default.filter(|_| named)),
+            default.unwrap_or(0),
+        ),
     };
     match chosen {
         Some(chosen) => {
@@ -952,7 +958,11 @@ fn numbered(question: &str, choices: &[Choice<'_>], default: Option<usize>) -> O
         };
         let answer = line.trim();
         if answer.is_empty() {
-            return default;
+            if default.is_some() {
+                return default;
+            }
+            eprintln!("  type a number or a name.");
+            continue;
         }
         if let Some(found) = resolve(choices, answer) {
             return Some(found);

@@ -870,6 +870,81 @@ fn test_watch_restarts_when_the_project_file_changes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A change runs the test files that import it, however far down, and the rest
+/// keep the result they had (D299). Data no module imports may be read by any
+/// test, so it runs them all; so does a change to a setup module.
+#[test]
+fn test_watch_runs_the_files_a_change_reaches() {
+    let dir = build_dir("t_watch_reach");
+    write_in(&dir, "low.js", "export const low = 1;\n");
+    write_in(&dir, "mid.js", "export { low } from \"./low.js\";\n");
+    write_in(&dir, "alone.js", "export const alone = 1;\n");
+    write_in(&dir, "setup.js", "globalThis.ready = 1;\n");
+    write_in(&dir, "data.json", "{}\n");
+    write_in(
+        &dir,
+        "esdev.json",
+        r#"{ "test": { "setup": "./setup.js" } }"#,
+    );
+    write_in(
+        &dir,
+        "one.test.js",
+        "import { test } from \"runtime:test\";\nimport { low } from \"./mid.js\";\n\
+         test(\"one\", () => console.log(\"LOW\", low));\n",
+    );
+    write_in(
+        &dir,
+        "two.test.js",
+        "import { expect, test } from \"runtime:test\";\ntest(\"two\", () => expect(1).toBe(2));\n",
+    );
+    let mut watch = KeyedWatch::start(&dir, "reach");
+    let run = watch.next_run();
+    assert!(run.contains("1 of 2 files failed"), "{run}");
+
+    write_in(&dir, "low.js", "export const low = 22;\n");
+    let run = watch.next_run();
+    assert!(
+        run.contains("LOW 22") && !run.contains("two.test.js"),
+        "{run}"
+    );
+    let err = watch.stderr();
+    assert!(
+        err.contains("low.js changed; running 1 of 2 test files"),
+        "{err}"
+    );
+    assert!(err.contains("1 other file failed when last run"), "{err}");
+
+    // What failed in the run before still does, and `f` still finds it.
+    watch.press("f");
+    let run = watch.next_run();
+    assert!(run.contains("two.test.js") && !run.contains("LOW"), "{run}");
+
+    write_in(&dir, "alone.js", "export const alone = 22;\n");
+    let run = watch.next_run();
+    assert!(!run.contains("test.js"), "{run}");
+    let err = watch.stderr();
+    assert!(
+        err.contains("alone.js changed; no test file imports it"),
+        "{err}"
+    );
+
+    write_in(&dir, "data.json", "{ \"a\": 1 }\n");
+    let run = watch.next_run();
+    assert!(
+        run.contains("two.test.js") && run.contains("LOW 22"),
+        "{run}"
+    );
+
+    write_in(&dir, "setup.js", "globalThis.ready = 22;\n");
+    let run = watch.next_run();
+    assert!(
+        run.contains("two.test.js") && run.contains("LOW 22"),
+        "{run}"
+    );
+    watch.quit();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Vitest's watch keys: `f` reruns what failed, `t` and `p` filter, `a`
 /// clears the filters, `r` reruns as filtered, Escape leaves a filter as it
 /// was, `h` explains, `q` quits.

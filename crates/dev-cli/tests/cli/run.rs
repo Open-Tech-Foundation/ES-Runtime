@@ -495,11 +495,9 @@ fn max_heap_of_zero_is_rejected() {
 #[test]
 fn types_is_refused_and_upgrade_is_a_subcommand() {
     let types = esdev().arg("types").output().expect("spawn esdev");
-    // Treated as a path (it is a bare word), so it fails as a missing file
-    // rather than doing something surprising.
     assert!(!types.status.success(), "types should not succeed");
     assert!(
-        stderr(&types).contains("cannot read") || stderr(&types).contains("cannot resolve"),
+        stderr(&types).contains("no command or file called types"),
         "types: {}",
         stderr(&types)
     );

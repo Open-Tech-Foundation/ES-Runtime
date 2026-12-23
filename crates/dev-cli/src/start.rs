@@ -522,11 +522,20 @@ pub async fn start(config: StartConfig) -> Result<(), String> {
     };
     let mut addresses = Vec::new();
     match app_port {
-        Some(app) if running.is_empty() => addresses.push(format!(
-            "  {}  Local:   {}",
-            paint.dim("→"),
-            paint.cyan(format_args!("http://localhost:{app}/"))
-        )),
+        Some(app) if running.is_empty() => {
+            addresses.push(format!(
+                "  {}  Local:   {}",
+                paint.dim("→"),
+                paint.cyan(format_args!("http://localhost:{app}/"))
+            ));
+            if let Some(ip) = config.host.then(network_address).flatten() {
+                addresses.push(format!(
+                    "  {}  Network: {}",
+                    paint.dim("→"),
+                    paint.cyan(format_args!("http://{ip}:{app}/"))
+                ));
+            }
+        }
         Some(app) => addresses.push(format!(
             "  {}  the app is on {}",
             paint.dim("→"),
@@ -837,6 +846,18 @@ fn files_of(
         .flat_map(|server| server.files)
         .map(|file| project.source.root.join(file))
         .collect()
+}
+
+/// This machine's address on the network it reaches others by, for `--host`.
+///
+/// Asked of the routing table: connecting a UDP socket picks the interface and
+/// sends nothing. The destination is a documentation address (RFC 5737), so
+/// nothing is named. `None` with no network.
+fn network_address() -> Option<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    socket.connect(("192.0.2.1", 9)).ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
 }
 
 /// The banner: ready, how long it took, and where to open it.

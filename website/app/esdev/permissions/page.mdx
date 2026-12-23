@@ -33,6 +33,10 @@ That last line is the one to deploy with. It carries the program's arguments
 and `-e` code as they were given, quoted where a shell would split them, so it
 pastes as is.
 
+For a TypeScript or JSX entry the line ends in `<bundle>`, because `esrun` runs
+JavaScript only. Put the file [`esdev build`](/esdev/build) writes there: the
+target's `out` in `esdev.json`, such as `dist/server.js`.
+
 ## It reports what was used, not what was granted
 
 The trace watches the capability check itself — the only place that knows what a
