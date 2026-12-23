@@ -6009,3 +6009,37 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Rejected:** reading the clock when the timers are collected — closer, but the work done after the call would then be added to the wait. Requiring one shared clock — workers already had two, and a mismatch would be silent.
 
 **Consequences:** a timer can fire up to about 1 ms later than before. A test that makes up its time ticks once at its starting time before the program sets timers.
+
+---
+
+### D305 — `runtime:queue`: a task queue in a process of its own, over SQLite · *Accepted (2026-12-24)* · *applies D56, D80; keeps SPEC §7's non-goal*
+
+**Context:** a service has work that should not hold up a request: a receipt to send, a refund to make, a report every morning. On `esrun` that meant a broker (`@opentf/esrun-rabbitmq`) or an alarm per durable worker (D81), which one process owns. BullMQ, the usual answer, imports `node:events`, `node:child_process` and others, so it cannot load here, and it needs Redis or PostgreSQL beside it.
+
+**Decision (maintainer, 2026-12-24):**
+
+- **The queue is a process.** `TaskQueue.serve()` owns the storage, decides what runs next and runs handlers; applications reach it with `TaskQueue.connect()` over a Unix socket. The web application then needs one socket grant, and neither the queue's files nor what the handlers may reach. The operator starts it. An application that started it would need `run`. `serve()` also returns the client's methods, so one program can hold both, which is what a small service and Windows (no Unix sockets, D140) use.
+- **Built in, in JavaScript.** It works with nothing outside the binary, as durable workers do; clients of outside services stay packages. No Rust is added: D80's rule, for D80's reason.
+- **One process owns the file, so there are no leases.** The engine's exclusive lock is the ownership. A task marked running when the file is opened was interrupted, and runs again. A lease would need renewing, and one that expires under a busy handler is a task run twice.
+- **`add()` answers when the task is on disk.** Everything waiting when the connection is free goes in one transaction: adds, starts and outcomes together. That is the throughput; a commit per task would be the disk's sync rate.
+- **At least once.** A crash between a handler's effect and its recorded outcome runs it again. The attempt is counted when a task starts, not when it ends, so a task that kills its process runs out of tries.
+- **Handlers run on `Worker`s**, never on the queue's own thread. A handler over its timeout is told through its `signal`; one that does not stop within a grace period has its worker terminated. The other tasks on that worker are run again and are not charged an attempt.
+- **Memory is bounded.** Waiting tasks are held in memory up to a number, small payloads with them, and the rest stay on disk and are read in order as room appears.
+- **A payload is JSON, at most 128 KiB, and checked.** `Date`, `Map`, `BigInt`, `NaN` and the like are refused where they are added, rather than arriving as something else. Not structured clone (D80's choice): this crosses a socket from another process, and V8's deserializer is not made for bytes it did not write.
+- **`key` makes an add idempotent** while the task is unfinished, and `keepKey` for a time after it succeeds. A repeat answers with the first task's id. A failed task gives its key up, so the work can be asked for again.
+- **A task's id is never reused**, and carries a random part from its file. It is what a handler passes on as an idempotency key, and a number that started again at 1 with a new file would match a payment made last year.
+- **A failure is never dropped.** After the last try a task is kept (30 days by default) and reported. `retry(id)` puts it back.
+- **A leftover socket is removed only when it is ours.** After a `SIGKILL` the socket file remains and D140 refuses to bind over it. The queue records the path and modification time of the socket it bound, in its own file. Holding the lock on that file proves the process that made the socket is gone; a socket that does not match the record is left alone and the bind fails as before.
+- **The store is behind an internal interface**, and so is the scheduler. The Redis and Valkey packages will supply a store (a later phase, with leases, because there several processes share it), and a part can move to Rust without the API changing. The rule for that: when the benchmark shows JavaScript above 25% of the loop.
+- **Experimental** until the crash tests and the comparison with BullMQ in `bench/` hold.
+
+**Measured first** (a prototype, i7-8700K, NVMe SSD, empty handlers, single runs): 20,000–25,000 tasks/s added and processed, each on disk before `add()` answered, against 4,200–4,700/s for BullMQ 6.9.1 on Redis 8 syncing every write and about 10,700/s syncing once a second. The loop spent about 97% of its time waiting for SQLite and the disk, which is why the core is not Rust. The prototype had no retries, keys or priorities.
+
+**Rejected:**
+- **A table in the application's own database.** An order and its task could be saved together, which this cannot do: an application that needs it records the pending task with the order and adds it again. It put the queue's schema in a production database shared by several services, tied to the runtime's version. A PostgreSQL store may bring it back.
+- **Durable workers as the store.** SQLite underneath already, with a file and about 2 MB for each one open.
+- **Redis first.** A server to run, durability set by its configuration, and leases. It is what several machines need, and comes second.
+- **A core in Rust.** It would wait for the same disk, add a scheduler to `crates/` against SPEC §7, and need its own Redis client.
+- **Holding adds in memory while the queue is down.** The caller would be told a task was saved that a crash would lose (D171's reason). `add()` fails, and says whether the task may have been saved.
+
+**Phases:** (1) the core: retries, delays, priority, keys, timeouts, cancelling, schedules, limits, pausing. (2) Parent and child tasks, fair sharing, batches. (3) Redis and Valkey stores, and TCP with TLS. (4) Metrics, tracing, a dashboard.
