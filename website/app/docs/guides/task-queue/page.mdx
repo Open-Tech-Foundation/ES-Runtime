@@ -1,0 +1,195 @@
+---
+title: Task queue
+description: Move slow work out of a request with runtime:queue — define tasks, serve the queue, add from an application, and make payments and refunds safe to repeat.
+---
+
+import { Callout } from "@opentf/afw-docs";
+
+# Task queue
+
+A task queue does work after the request that asked for it has been answered:
+sending a receipt, making a refund, building a report. The queue runs in a
+process of its own, keeps its tasks in a SQLite file, and tries again what
+fails. There is no other service to run.
+
+See [`runtime:queue`](/api/queue) for every option.
+
+## Define the tasks
+
+```js
+// tasks.js
+import { defineTask } from "runtime:queue";
+import { env, unmask } from "runtime:process";
+
+defineTask("receipt", { retries: 5, timeout: "30s" }, async ({ orderId }, { id, signal }) => {
+  const response = await fetch("https://mail.example.com/send", {
+    method: "POST",
+    headers: { authorization: `Bearer ${unmask(env.MAIL_KEY)}`, "idempotency-key": id },
+    body: JSON.stringify({ template: "receipt", orderId }),
+    signal,
+  });
+  if (!response.ok) throw new Error(`mail service answered ${response.status}`);
+});
+```
+
+Pass `signal` on to whatever the handler waits for, so that a timeout stops it.
+
+## Serve the queue
+
+```js
+// queue.js
+import { exit, onSignal } from "runtime:process";
+import { sqlite, TaskQueue } from "runtime:queue";
+
+const queue = await TaskQueue.serve({
+  store: sqlite("./data/queue.db"),
+  module: new URL("./tasks.js", import.meta.url),
+  path: "/run/shop/queue.sock",
+  permissions: ["net", "env"],          // what the handlers may use
+});
+
+onSignal("SIGTERM", async () => {
+  await queue.stop({ grace: "20s" });   // let running tasks finish
+  exit(0);
+});
+```
+
+```bash
+esrun --allow-imports --allow-workers --allow-signals \
+  --allow-read=./data,/run/shop --allow-write=./data,/run/shop \
+  --allow-listen=unix:/run/shop/queue.sock \
+  --allow-net=mail.example.com --allow-env=MAIL_KEY \
+  queue.js
+```
+
+Run it under a process manager that starts it again if it ends. Tasks that were
+running then run again.
+
+The grant for the socket's directory lets the queue remove the socket file it
+left behind if it was killed. Without it, remove the file before starting again.
+
+## Add tasks
+
+```js
+// server.js
+import { TaskQueue } from "runtime:queue";
+
+const queue = await TaskQueue.connect({ path: "/run/shop/queue.sock" });
+
+await queue.add("receipt", { orderId });                        // as soon as possible
+await queue.add("review-request", { orderId }, { delay: "7d" }); // later
+```
+
+The application needs only `--allow-net=unix:/run/shop/queue.sock`. `add()`
+resolves once the task is on disk. If it rejects with
+`ERR_QUEUE_CONNECTION_LOST`, the task may have been saved; adding it again with
+the same `key` is safe.
+
+<Callout type="info" title="Who can connect">
+  Anyone who can write to the socket file can add and cancel tasks. Keep it in a
+  directory that only the application and the queue can enter.
+</Callout>
+
+## Schedules
+
+```js
+schedules: [
+  { task: "daily-report", cron: "0 6 * * *", timeZone: "Asia/Kolkata" },
+  { task: "clean-up", every: "15m" },
+],
+```
+
+## Limits
+
+```js
+defineTask("sms", { rate: { max: 10, per: "1s" }, concurrency: 5 }, handler);
+```
+
+## Failures
+
+After its last try a task is kept for 30 days and passed to `onError`.
+
+```js
+for (const task of await queue.failed()) console.log(task.id, task.name, task.error.message);
+await queue.retry(id);    // once the cause is fixed
+```
+
+Throw a `PermanentError` for a failure that another try cannot fix, such as an
+order that does not exist.
+
+## Tasks can run twice
+
+A task runs **at least once**. If a handler finishes its work and the process
+ends before that is recorded, the task runs again. Write handlers so that a
+second run does no harm. For most services, sending the task's `id` as an
+idempotency key is enough, as in the receipt above.
+
+## Payments and refunds
+
+Money needs more than the queue can promise. Give each refund one permanent id,
+and use it in your database, in the queue and with the payment provider.
+
+**1. Record the refund, then add the task.** The id comes from what is being
+refunded, so asking twice names the same refund.
+
+```js
+export async function requestRefund({ orderId, returnId, amount }) {
+  const refundId = `refund:${orderId}:${returnId}`;
+  await db.transaction(async (tx) => {
+    // Lock the order, check that earlier refunds plus this one do not exceed
+    // what was paid, then record it. `refund.id` is the primary key.
+    const order = await (await tx.query(sql`SELECT paid FROM orders WHERE id = ${orderId} FOR UPDATE`)).first();
+    const sum = await (await tx.query(
+      sql`SELECT COALESCE(SUM(amount), 0) AS total FROM refund WHERE order_id = ${orderId} AND id <> ${refundId}`,
+    )).first();
+    if (Number(sum.total) + amount > Number(order.paid)) throw new RangeError("more than was paid");
+    await tx.execute(sql`INSERT INTO refund (id, order_id, amount, status)
+                         VALUES (${refundId}, ${orderId}, ${amount}, 'pending') ON CONFLICT DO NOTHING`);
+  });
+  await queue.add("refund", { refundId }, { key: refundId, keepKey: "30d" });
+}
+```
+
+**2. Look before paying.** The task's `id` is not enough here: a refund added
+twice is two tasks.
+
+```js
+defineTask("refund", { retries: 10 }, async ({ refundId }) => {
+  const refund = await findRefund(refundId);              // your database
+  if (refund.status === "done") return;
+  const made = await provider.findRefund(refundId);       // did an earlier try work?
+  const result = made ?? (await provider.refund({
+    payment: refund.paymentId,
+    amount: refund.amount,
+    metadata: { refundId },
+    idempotencyKey: refundId,
+  }));
+  await markDone(refundId, result.id);
+});
+```
+
+Do both checks. A provider may forget an idempotency key while a task is still
+being retried: [Stripe](https://docs.stripe.com/api/idempotent_requests) may
+after 24 hours.
+
+**3. Add again what was recorded and not added.** If the application ends
+between the two steps, the refund is recorded with no task. On a schedule, add
+every refund that has been `pending` for some minutes. The `key` makes that
+safe.
+
+**When an agent asks for refunds**, let it call `requestRefund()` and never the
+provider. Look the return and its amount up yourself rather than taking them
+from the agent, and ask a person above an amount you choose.
+
+## In one process
+
+Without `path`, the program that serves the queue is the one that uses it. This
+is also how to use a queue on Windows, and in a test.
+
+```js
+await using queue = await TaskQueue.serve({
+  store: sqlite("./data/queue.db"),
+  module: new URL("./tasks.js", import.meta.url),
+});
+await queue.add("receipt", { orderId: "1001" });
+```

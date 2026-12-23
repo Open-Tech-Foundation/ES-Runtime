@@ -15,6 +15,7 @@ itself.
 
 ### Added
 
+- `runtime:queue`: `TaskQueue`, `defineTask()`, `sqlite()` and their types.
 - `sourcemap` on `PluginContext`: whether a `map` a hook returns is used.
 - `base` on `PluginContext`, and `BASE_URL` on `import.meta.env`: the path a build
   is served under.

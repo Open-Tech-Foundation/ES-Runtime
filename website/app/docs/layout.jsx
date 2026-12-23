@@ -50,6 +50,7 @@ const NAV = [
       { title: "Workers", path: "/docs/guides/workers" },
       { title: "Isolates", path: "/docs/guides/isolates" },
       { title: "Durable workers", path: "/docs/guides/durable-workers" },
+      { title: "Task queue", path: "/docs/guides/task-queue" },
       {
         title: "HTTP server",
         items: [
@@ -175,6 +176,7 @@ const NAV = [
       { title: "WebSockets", path: "/docs/internals/websockets" },
       { title: "Workers", path: "/docs/internals/workers" },
       { title: "Durable workers", path: "/docs/internals/durable-workers" },
+      { title: "Task queue", path: "/docs/internals/task-queue" },
       { title: "Async context", path: "/docs/internals/context" },
       { title: "Diagnostics", path: "/docs/internals/diagnostics" },
       { title: "The filesystem", path: "/docs/internals/filesystem" },

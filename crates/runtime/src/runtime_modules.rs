@@ -12,7 +12,7 @@
 /// added to one and forgotten in the other is a test failure, not a gap in the
 /// "imports never need a capability" guarantee (D26/D38).
 #[cfg(test)]
-pub(crate) const NAMES: [&str; 17] = [
+pub(crate) const NAMES: [&str; 18] = [
     "runtime:context",
     "runtime:diagnostics",
     "runtime:process",
@@ -30,6 +30,7 @@ pub(crate) const NAMES: [&str; 17] = [
     "runtime:system",
     "runtime:wasi",
     "runtime:workers",
+    "runtime:queue",
 ];
 
 /// The baked source for a `runtime:` built-in module, or `None` if the
@@ -65,6 +66,11 @@ pub(crate) fn source(specifier: &str) -> Option<&'static str> {
         "runtime:workers" => Some(concat!(
             include_str!("runtime_modules/workers.js"),
             include_str!("runtime_modules/isolate.js")
+        )),
+        // The schedules (D305) share the module's scope.
+        "runtime:queue" => Some(concat!(
+            include_str!("runtime_modules/queue.js"),
+            include_str!("runtime_modules/queue_schedule.js")
         )),
         _ => None,
     }

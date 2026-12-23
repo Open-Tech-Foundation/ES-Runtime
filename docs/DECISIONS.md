@@ -6042,4 +6042,6 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - **A core in Rust.** It would wait for the same disk, add a scheduler to `crates/` against SPEC §7, and need its own Redis client.
 - **Holding adds in memory while the queue is down.** The caller would be told a task was saved that a crash would lose (D171's reason). `add()` fails, and says whether the task may have been saved.
 
+**Measured as built** (phase 1, `bench/queue/run.sh`, same machine, one run): 52,000 tasks/s added and run with 1,000 callers and 73,000 with 4,000, against about 4,000–4,200 for BullMQ syncing every write and 5,300–5,500 syncing once a second. One caller waiting on each `add()` gets 140/s, the disk's sync rate. **The queue's thread was busy up to 49% of the time at the heaviest load, above the 25% line set here.** It is not yet what limits the rate, so nothing is moved in this phase; what that time is spent on is to be profiled before phase 2, and the part that is worth it moved.
+
 **Phases:** (1) the core: retries, delays, priority, keys, timeouts, cancelling, schedules, limits, pausing. (2) Parent and child tasks, fair sharing, batches. (3) Redis and Valkey stores, and TCP with TLS. (4) Metrics, tracing, a dashboard.

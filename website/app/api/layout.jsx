@@ -34,6 +34,7 @@ const NAV = [
       { title: "runtime:archive", path: "/api/archive" },
       { title: "runtime:system", path: "/api/system" },
       { title: "runtime:workers", path: "/api/workers" },
+      { title: "runtime:queue", path: "/api/queue" },
       { title: "runtime:context", path: "/api/context" },
       { title: "runtime:diagnostics", path: "/api/diagnostics" },
       { title: "runtime:wasi", path: "/api/wasi" },

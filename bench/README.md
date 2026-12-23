@@ -1416,3 +1416,17 @@ not measure performance.
   as much as the underlying libraries.
 - `fetch` hits a trivial local server returning 64 bytes — it measures the
   request/response *plumbing* and the provider seam, not throughput or TLS.
+
+## Task queue
+
+`bench/queue/run.sh` measures `runtime:queue` (D305) against BullMQ on Redis:
+tasks added from one process and run by an empty handler, both synced to disk.
+
+```bash
+REDIS_SERVER=/path/to/redis-server bench/queue/run.sh   # both
+bench/queue/run.sh ours                                 # runtime:queue only
+```
+
+It installs BullMQ in a temporary directory, on the disk `DIR` names (default
+`/var/tmp`). A tmpfs measures nothing: a sync there is free. The figures are on
+the site's internals page for the task queue, and are updated by hand from a run.

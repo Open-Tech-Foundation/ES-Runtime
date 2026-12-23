@@ -11,6 +11,18 @@ until the API freeze (SPEC §14).
 
 ## [Unreleased]
 
+### Added
+
+- **`runtime:queue`, a task queue with no service to run beside it (D305,
+  experimental).** Name handlers with `defineTask()`, serve them from a process
+  of their own with `TaskQueue.serve()`, and add to it from an application over
+  a Unix socket with `TaskQueue.connect()`. Tasks are kept in a SQLite file and
+  are on disk before `add()` answers. It has retries with backoff, delays,
+  priorities, keys that stop a task being added twice, timeouts, cancelling,
+  cron and interval schedules, rate and concurrency limits, pausing, progress
+  and events. A task runs at least once: the guide shows how to make a refund
+  safe to repeat.
+
 ### Changed
 
 - **The headers of `Response.redirect()` and `Response.error()` are read-only,**

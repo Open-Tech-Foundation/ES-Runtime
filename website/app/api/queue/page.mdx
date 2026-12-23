@@ -1,0 +1,175 @@
+---
+title: runtime:queue
+description: Tasks that run later, in a process of their own — retries, delays, priorities, schedules and limits, kept in SQLite.
+---
+
+import { Callout } from "@opentf/afw-docs";
+
+# runtime:queue
+
+Tasks that run later, in a process of their own. The queue keeps them in a
+SQLite file, runs their handlers on `Worker` threads, and tries again what
+fails.
+
+For how to set one up, see the [Task queue guide](/docs/guides/task-queue).
+
+<Callout type="info" title="Capabilities">
+  Serving needs `read` and `write` for the store, `imports` and `workers` for the
+  handlers, and `--allow-listen=unix:<path>` for the socket. Connecting needs
+  `--allow-net=unix:<path>`. Status: **Experimental** — the API may change.
+</Callout>
+
+## Import
+
+```js
+import { defineTask, sqlite, TaskQueue } from "runtime:queue";
+```
+
+A **duration** below is a number of milliseconds, or a string with a unit:
+`"500ms"`, `"30s"`, `"5m"`, `"12h"`, `"30d"`.
+
+## defineTask(name, options?, handler)
+
+Names a handler. The module given to [`serve()`](#taskqueueserveoptions) calls
+it once for each task. Returns a value that names the task to `add()`.
+
+| Option | Default | |
+| --- | --- | --- |
+| `retries` | `3` | How many more times a failing task is tried. |
+| `backoff` | `{ delay: "1s", max: "1h" }` | The wait before a retry: `delay`, doubled each time up to `max`, less a random part of up to half. |
+| `timeout` | `"5m"` | How long one try may take. |
+| `concurrency` | none | How many of this task run at once, across all workers. |
+| `rate` | none | `{ max, per }`: at most `max` starts in each period of `per`. |
+
+The handler is called with the payload and a context:
+
+| `context` | |
+| --- | --- |
+| `id` | The task's id. The same on every try, and never given to another task. |
+| `name` | The task's name. |
+| `attempt` | Which try this is, from 1. |
+| `signal` | An `AbortSignal`, aborted at the timeout and by `cancel()`. Its `reason.code` is `ERR_QUEUE_TIMEOUT` or `ERR_QUEUE_CANCELLED`. |
+| `progress(value)` | Reports progress to `get()` and `events()`. Not stored. |
+
+A handler that returns, or whose promise resolves, is done; its result is not
+kept. One that throws is retried. Throw a `PermanentError` to fail at once. A
+handler still running 5 seconds after its `signal` was aborted has its worker
+ended.
+
+## TaskQueue.serve(options)
+
+Serves a queue from this process, and resolves with a [`QueueServer`](#queueserver)
+once it is ready.
+
+| Option | Default | |
+| --- | --- | --- |
+| `store` | required | `sqlite(path)`. One process at a time can have the file open. |
+| `module` | required | The module that calls `defineTask()`, as an absolute URL. |
+| `path` | none | The Unix socket applications connect to, as an absolute path. Without it only this program can use the queue. Not available on Windows. |
+| `workers` | `"auto"` | How many `Worker`s run handlers. `"auto"` is one per core, up to 4. |
+| `concurrency` | `10` | How many tasks each worker runs at once. |
+| `permissions` | `[]` | What the handlers are granted, beside `imports`. |
+| `memory` | none | Each worker's memory ceiling, in megabytes. |
+| `schedules` | `[]` | See [Schedules](#schedules). |
+| `maxTasks` | `1_000_000` | How many tasks may wait. |
+| `keepFailed` | `"30d"` | How long a failed task is kept. |
+| `maxFailed` | `10_000` | How many failed tasks are kept at most. |
+| `onError(error, task)` | `console.error` | Called for a task that failed for good, with `{ id, name, attempts, key }`, and for trouble in the queue itself, with `null`. |
+
+### Schedules
+
+Each schedule adds a task when it is due.
+
+| | |
+| --- | --- |
+| `task` | The task to add. |
+| `name` | Default: the task's name. Two schedules of one task need two names. |
+| `cron` | Five fields: minute, hour, day of the month, month, day of the week. Takes `*`, lists, ranges, steps, and names such as `MON` and `JAN`. |
+| `timeZone` | The time zone of `cron`. Default `"UTC"`. |
+| `every` | A fixed interval of at least a second, in place of `cron`. |
+| `payload`, `priority` | As for `add()`. |
+
+- A schedule does not add a task while its last one is unfinished.
+- One that came due while the queue was down runs once when it is served again.
+- A local time that a clock change skips runs at the moment it would have been;
+  one that it repeats runs once.
+
+## TaskQueue.connect(options)
+
+Connects to a queue another process serves.
+
+| Option | Default | |
+| --- | --- | --- |
+| `path` | required | The socket the queue was served at. |
+| `timeout` | `"30s"` | How long to wait for an answer. |
+
+If the connection ends, the next call connects again.
+
+## TaskQueue
+
+### add(task, payload?, options?)
+
+Adds a task, and resolves with `{ id, added }` once it is on disk. `task` is a
+name, or what `defineTask()` returned.
+
+The payload is JSON of up to 128 KiB. A value JSON would change, such as a
+`Date`, a `Map`, a `BigInt` or `NaN`, is a `TypeError`.
+
+| Option | Default | |
+| --- | --- | --- |
+| `delay` | `0` | Do not start before this long from now. |
+| `runAt` | now | Do not start before this time: a `Date`, a `Temporal.Instant` or milliseconds. |
+| `priority` | `0` | From -1000 to 1000. Higher starts first; equals start in the order they came due. |
+| `key` | none | While a task with this key is unfinished, adding another adds nothing: `added` is `false` and `id` is the first task's. |
+| `keepKey` | none | Keeps the key this long after the task succeeds. |
+
+A task that fails for good gives up its key.
+
+### addMany(tasks)
+
+Adds up to 1,000 tasks, with up to 4 MiB of payload between them: all of them or
+none. Each is `{ task, payload, ...options }`.
+
+### Other methods
+
+| | |
+| --- | --- |
+| `get(id)` | An unfinished or failed task, or `null`: `{ id, name, state, attempts, priority, addedAt, runAt, key, progress?, failedAt?, error? }`. |
+| `cancel(id)` | Stops a waiting task, or aborts a running one's `signal`. `false` when there is none to stop. A handler that finishes regardless counts as done. |
+| `failed({ limit = 100, before }?)` | Failed tasks with their payloads, the latest first. `before` is the id to go on from. |
+| `retry(id)` | Puts a failed task back, with all its tries. |
+| `discard(id)` | Forgets a failed task. |
+| `stats()` | `{ waiting, running, failed, paused, pausedTasks }`. |
+| `pause(task?)`, `resume(task?)` | Starts no more tasks, or none of one name. Running tasks go on. Kept across restarts. |
+| `events()` | An async iterator of what happens from now on: `added`, `started`, `progress`, `done`, `retry`, `failed` and `cancelled`. A reader that falls far behind misses some. |
+| `close()` | Ends the connection. `await using` calls it. |
+
+## QueueServer
+
+What `serve()` resolves with: a `TaskQueue`, and:
+
+| | |
+| --- | --- |
+| `stop({ grace = "10s" }?)` | Takes no more tasks, waits up to `grace` for the running ones, and closes. What has not finished runs again when the queue is next served, and is not charged a try. |
+
+## Errors
+
+A `QueueError` with one of these codes, which `QueueErrorCode` names:
+
+| Code | |
+| --- | --- |
+| `ERR_QUEUE_UNKNOWN_TASK` | The queue's module defines no task of that name. |
+| `ERR_QUEUE_PAYLOAD_TOO_LARGE` | A payload over 128 KiB, or an `addMany()` over its limits. |
+| `ERR_QUEUE_FULL` | `maxTasks` tasks are waiting. |
+| `ERR_QUEUE_STORAGE` | The queue could not write to its file. Nothing was saved. |
+| `ERR_QUEUE_UNAVAILABLE` | The queue could not be reached. Nothing was sent. |
+| `ERR_QUEUE_CONNECTION_LOST` | The connection ended before the answer. The task may have been saved: add it again with the same `key`. |
+| `ERR_QUEUE_STOPPED` | The queue is stopping, or this connection was closed. |
+| `ERR_QUEUE_KEY_IN_USE` | `retry()` of a task whose key a later task holds. |
+| `ERR_QUEUE_LOCKED` | Another process has the queue's file open. |
+| `ERR_QUEUE_FORMAT` | The file was written by a newer runtime. |
+| `ERR_QUEUE_PROTOCOL` | The two ends are different versions, or the other end is not a queue. |
+| `ERR_QUEUE_TIMEOUT` | A task was still running at its timeout. |
+| `ERR_QUEUE_WORKER_LOST` | The worker running a task ended. |
+| `ERR_QUEUE_INTERRUPTED` | The queue's process ended while the task was running. |
+| `ERR_QUEUE_CANCELLED` | The reason of a cancelled task's `signal`. |

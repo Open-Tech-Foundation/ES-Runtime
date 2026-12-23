@@ -1,0 +1,96 @@
+---
+title: "Internals: Task queue"
+description: How runtime:queue saves, chooses and runs tasks, what survives a crash, what it holds in memory, and how fast it is beside BullMQ.
+---
+
+# Internals: Task queue
+
+How [`runtime:queue`](/api/queue) works underneath, and what each choice costs.
+The reasoning and the rejected alternatives are
+[DECISIONS D305](https://github.com/Open-Tech-Foundation/ES-Runtime/blob/main/docs/DECISIONS.md).
+
+## One loop, one transaction at a time
+
+The queue's process runs one loop. Each turn takes what has arrived (new tasks,
+finished ones, requests to cancel or pause), chooses what can start, and writes
+all of it to SQLite in one transaction. Only when that has committed does it
+answer `add()`, hand tasks to workers and forget finished ones.
+
+What arrives during the write belongs to the next turn. So a busy queue shares
+each disk sync between many tasks, and a quiet one pays a sync for each: about
+7 ms on the SSD measured below.
+
+A write that fails, on a full disk for example, rejects the tasks that were
+being added and starts nothing. Outcomes that could not be written are kept and
+written later, so a finished task does not run again for it.
+
+## What a crash does
+
+One process owns the file, through the engine's exclusive lock. A task marked
+running when the file is opened was interrupted, so it is put back at once. There
+are no leases to renew, and none to expire under a slow handler.
+
+A try is counted when it starts. A task that ends its process every time
+therefore runs out of tries, and is kept as failed with `ERR_QUEUE_INTERRUPTED`.
+
+A task can run twice when the process ends after its handler finished and before
+the outcome was written. This is why handlers must be
+[safe to repeat](/docs/guides/task-queue#tasks-can-run-twice).
+
+## Handlers that do not stop
+
+Handlers run on `Worker`s, so a busy one does not hold up the queue. At its
+timeout a handler's `signal` is aborted. If it is still running 5 seconds later,
+its worker is ended and replaced, which also stops code that never returns to
+its event loop. Other tasks on that worker are run again and not charged a try.
+
+When a worker ends for a reason of its own, such as an uncaught error or its
+memory limit, the queue cannot tell which task caused it. Each task on it is
+charged a try.
+
+## Memory
+
+Up to 20,000 waiting tasks of each name are held in memory, with payloads of up
+to 2 KiB. The rest stay on disk, and are read in order as room appears. A larger
+payload is read when its task starts.
+
+## Payloads are JSON
+
+A durable worker stores structured clones, which keep a `Date` a `Date`. A
+queue's payload arrives over a socket from another process, and V8's
+deserializer is not made for bytes it did not write. So payloads are JSON, and a
+value JSON would change is refused when it is added.
+
+## Ids
+
+An id is a random part made with the queue's file, and a number that only goes
+up. It is never given out twice, even after the task is gone, because handlers
+pass it to other services as an idempotency key.
+
+## Speed
+
+`bench/queue/run.sh` adds tasks from one process and waits for all of them to
+run. The handler is empty. `runtime:queue` runs them on 4 workers, and BullMQ
+6.9.1 in 4 processes on Redis 8.0.2, each with 1,000 at a time.
+
+| Tasks added and run per second | 1 caller | 100 | 1,000 | 4,000 |
+| --- | ---: | ---: | ---: | ---: |
+| `runtime:queue` | 140 | 11,785 | 52,049 | 72,747 |
+| BullMQ, Redis syncing every write | 97 | 1,559 | 4,217 | 3,997 |
+| BullMQ, Redis syncing once a second | 1,470 | 4,825 | 5,528 | 5,319 |
+
+One run, esrun 0.52.0, Intel i7-8700K, Samsung 970 EVO, Linux 6.12, 24 December
+2026.
+
+- **A single caller that waits for each `add()` waits for the disk**, 6.9 ms at
+  the median. BullMQ answers in 0.6 ms when Redis syncs once a second, and can
+  then lose about the last second of tasks in a power cut.
+- Under the heaviest load the queue's own thread was busy up to 49% of the time.
+  The rest of the work is SQLite's and the workers'.
+- With a handler that does real work, the handler sets the pace.
+
+## Limits
+
+- One process and one machine serve a queue.
+- Unix sockets only, so an application on Windows uses the queue from the
+  process that serves it.

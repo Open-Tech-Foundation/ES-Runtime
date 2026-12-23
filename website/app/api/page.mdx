@@ -41,6 +41,7 @@ import { env, args } from "runtime:process";
 | [`runtime:archive`](/api/archive) | Available | — (`read` / `write` for a `file()`) |
 | [`runtime:system`](/api/system) | Available | `run` |
 | [`runtime:workers`](/api/workers) | Available | `workers` (and `imports` for a file entry); durable workers `read` / `write` |
+| [`runtime:queue`](/api/queue) | Experimental | `read` / `write`, `imports`, `workers` and `listen` to serve; `net` to connect |
 | [`runtime:wasi`](/api/wasi) | Available | — to construct; its file calls need `read` / `write` |
 | [`runtime:build`](/api/build) | Available — **`esdev` only** | `read` (`write` to `write()`) |
 | [`runtime:test`](/api/test) | Available — **`esdev` only** | — |

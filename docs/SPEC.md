@@ -149,7 +149,7 @@ Productionizing the standalone runtime *and* stabilizing the embeddable API. ESM
 ## 7. Non-goals & deferrals
 
 **Non-goals (this repo):**
-- No actor/process model, scheduler, preemption, mailboxes, supervisors — a separate project, not this one (D66). **(Unchanged by D80:** `runtime:workers`' durable workers are a *guest* value with a queue in front of them, written in JavaScript over `runtime:db` and the existing agent seam. Nothing in `crates/` gained a scheduler, nothing preempts, and no agent gained a mailbox — the runtime still does not decide when guest code runs.**)**
+- No actor/process model, scheduler, preemption, mailboxes, supervisors — a separate project, not this one (D66). **(Unchanged by D80:** `runtime:workers`' durable workers are a *guest* value with a queue in front of them, written in JavaScript over `runtime:db` and the existing agent seam. Nothing in `crates/` gained a scheduler, nothing preempts, and no agent gained a mailbox — the runtime still does not decide when guest code runs. `runtime:queue` (D305) is the same: a guest program that starts other guest code, in a process the operator starts.**)**
 - No Node.js compatibility, CommonJS, or `node:` modules. **(Amended, D22:** bare specifiers resolve against an existing `node_modules` tree for **ES module** packages only — CommonJS packages and `node:` builtins are rejected, and nothing is installed. No CJS interop, no `node:` builtins, no npm client.**)**
 - No self-owned event loop or thread management in `runtime`.
 - No second engine yet (boundary kept clean for later JSC).
