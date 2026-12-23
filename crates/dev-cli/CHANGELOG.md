@@ -28,6 +28,14 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Added
 
+- **Workspaces: `esdev` runs from inside a package of an npm, Yarn, pnpm or Bun
+  workspace (D303).** `esdev test`, `esdev <file>`, plugins and Tailwind could not
+  load what the workspace had installed at its root, the package's own
+  dependencies included. They load now, with other packages of the workspace it
+  depends on, whose edits are watched. Packages nothing declares do not load.
+  `esdev typecheck` and `esdev init` find the workspace's TypeScript, lockfile and
+  `packageManager` too.
+
 - **`build.base` serves a release build under a path (D300),** such as `/docs/`.
   Every URL `esdev build` writes starts with it, `import.meta.env.BASE_URL` and a
   plugin's `ctx.base` say what it is, and `esdev preview` serves the site there.

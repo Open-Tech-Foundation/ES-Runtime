@@ -19,6 +19,10 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Changed
 
+- **`NodeModuleLoader::with_linked_packages`, `Config::linked_packages` and
+  `SourceResolver::with_linked` take `Arc<LinkedPackages>`,** which also names the
+  workspace each package is in (D303). They took a list of directories.
+
 - **`Runtime::pending_work()` replaces the `__esdev_pending_work` global.**
   `track_pending_work` on `Engine` and `Runtime` no longer returns a `Result`.
 

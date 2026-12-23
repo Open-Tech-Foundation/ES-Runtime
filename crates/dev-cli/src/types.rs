@@ -53,7 +53,9 @@ pub fn install() -> Result<Outcome, String> {
 
 /// Installs the package, unless it is already there, and says whether it is.
 fn add_dependency() -> (String, bool) {
-    if Path::new("node_modules").join(PACKAGE).exists() {
+    let here = Path::new(".");
+    let installed = |dir: &Path| dir.join("node_modules").join(PACKAGE).exists();
+    if installed(here) || crate::linked::workspace_root(here).is_some_and(|dir| installed(&dir)) {
         return (format!("{PACKAGE} is already installed."), true);
     }
     let manager = PackageManager::detect();
@@ -131,9 +133,19 @@ impl PackageManager {
     }
 
     pub(crate) fn detect() -> PackageManager {
+        // A workspace's one lockfile is at its root, and so is the field.
+        let workspace = crate::linked::workspace_root(Path::new("."));
+        let places: Vec<&Path> = std::iter::once(Path::new("."))
+            .chain(workspace.as_deref())
+            .collect();
         Self::detected(
-            || std::fs::read_to_string("package.json").ok(),
-            |name| Path::new(name).exists(),
+            || {
+                places
+                    .iter()
+                    .filter_map(|dir| std::fs::read_to_string(dir.join("package.json")).ok())
+                    .find(|manifest| Self::declared(manifest).is_some())
+            },
+            |name| places.iter().any(|dir| dir.join(name).exists()),
             || {
                 crate::install::available()
                     .into_iter()

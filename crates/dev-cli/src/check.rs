@@ -164,23 +164,32 @@ pub async fn check_to(dir: &Path, args: &[String], to_stderr: bool) -> Result<()
 fn missing_typescript(dir: &Path, manager: PackageManager) -> Option<String> {
     // Yarn Plug'n'Play keeps no `node_modules`: the manager resolves, so
     // there is nothing to verify up front.
+    // In a workspace, what a member uses may be installed at the root.
+    let workspace = crate::linked::workspace_root(dir);
+    let places: Vec<&Path> = std::iter::once(dir).chain(workspace.as_deref()).collect();
     for marker in [".pnp.cjs", ".pnp.loader.mjs", ".pnp.js"] {
-        if dir.join(marker).is_file() {
+        if places.iter().any(|dir| dir.join(marker).is_file()) {
             return None;
         }
     }
-    let typescript = dir.join("node_modules").join("typescript");
-    if typescript.is_dir() {
+    let modules = |dir: &&Path| dir.join("node_modules");
+    if places
+        .iter()
+        .any(|dir| modules(dir).join("typescript").is_dir())
+    {
         return None;
     }
-    if !dir.join("node_modules").is_dir() {
+    if !places.iter().any(|dir| modules(dir).is_dir()) {
         return Some(format!(
             "the dependencies are not installed here.\n\n\
              Run `{name} install`, then `esdev typecheck` again.",
             name = manager.name(),
         ));
     }
-    if !manifest_depends_on(dir, "typescript") {
+    if !places
+        .iter()
+        .any(|dir| manifest_depends_on(dir, "typescript"))
+    {
         return Some(
             "this project does not depend on TypeScript.\n\n\
              Add it to the dev dependencies and install, then `esdev typecheck` again."

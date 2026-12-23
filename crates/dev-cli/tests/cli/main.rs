@@ -585,3 +585,4 @@ mod test_snapshots;
 mod test_watch;
 mod typescript;
 mod watch;
+mod workspace;

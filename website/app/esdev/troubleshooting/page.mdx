@@ -19,10 +19,15 @@ listening there.
 
 ### "resolves outside the project root"
 
-`esdev` loads modules from the project and from packages it links with `link:`,
-`file:`, `portal:` or `workspace:`. A linked package's own dependencies load too,
-from a pnpm store or as siblings in its workspace, when its `package.json` lists
-them in `dependencies`, `optionalDependencies` or `peerDependencies`.
+`esdev` loads modules from the project, from packages it links with `link:`,
+`file:`, `portal:` or `workspace:`, and from the
+[workspace](/docs/modules#workspaces-under-esdev) it is in. Each package has to be
+listed in the `package.json` of the one that imports it.
+
+### "is installed in the workspace, but … does not list it"
+
+Another package in the workspace uses it, and yours does not declare it. Add it
+to your `package.json` and install.
 
 ### "esdev does not answer to the name…"
 

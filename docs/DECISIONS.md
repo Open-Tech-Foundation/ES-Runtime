@@ -5984,6 +5984,22 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 
 ---
 
+### D303 — A workspace member loads what its workspace installed for it · *Accepted (2026-12-23)* · *extends D234, D266, D302; amends D79 for `esdev`*
+
+**Context:** a package manager installs a workspace once, at its root. Run from a member's directory, `esdev` stopped at that directory (D79), so `esdev test` in `packages/app` could not load the app's own dependencies: hoisted ones (npm, Yarn, Bun) were not found, and ones linked from a store (pnpm, Bun's isolated install, Yarn's `pnpm` linker) were refused as outside the project. `esdev build` read them all along. Node and Vite resolve them.
+
+**Decision:**
+- A project is a member when a directory above it names it: `workspaces` in `package.json` (a list, or `packages` in an object), or `packages` in `pnpm-workspace.yaml`. Being below a manifest is not enough.
+- For a member, the `node_modules` walk goes on to the workspace's root, and takes only what was admitted. Admitted is what manifests declare, followed from the project: its dependencies, the workspace root's (shared tools and plugins are declared there), and the runtime dependencies of each package those reach. Another member is admitted when one of these declares it.
+- Hoisted packages and three stores are known: `node_modules/.pnpm`, `node_modules/.bun` and Yarn's `node_modules/.store`. Members reached are watched; installed packages are not.
+- A CommonJS package is converted under the same rule, into the project's own `node_modules/.esdev`. It was written beside the install, outside the project, and then refused.
+
+**Rejected:** widening the root to the workspace — it holds other apps and their secrets. Admitting its whole `node_modules` — anything any member uses would load. A flag — D79's reason, a boundary should not be an argument. Judging each import by its importer's manifest alone, with nothing followed up front — a module is also loaded by URL, where there is no importer to ask.
+
+**Consequences:** with a hoisted install, a package that a dependency brought is importable without being declared, as in a project of its own. Yarn Plug'n'Play has no `node_modules` and is not supported; neither is a pnpm global virtual store, which is outside the workspace. `esrun` admits none of this: what it runs is a bundle.
+
+---
+
 ### D304 — A timer's delay counts from the call that set it · *Accepted (2026-12-23)*
 
 **Context:** `setTimeout(fn, 50)` after 100 ms of other work in the same turn fired almost at once. New timers were collected when the turn ended and scheduled from the time the turn *began*, so everything that ran before the call was taken off the delay. The first tick of `setInterval`, `AbortSignal.timeout()` and the first timer of every program (after loading it) had the same fault. Node, Deno and Bun wait the whole delay.

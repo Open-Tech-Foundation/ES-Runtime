@@ -9,7 +9,7 @@
 //! # What is made
 //!
 //! Three files per package, under the project's `node_modules/.esdev/deps/`,
-//! in a directory for the install ([`deps_dir`]):
+//! in a directory for the install ([`Converter::deps_dir`]):
 //!
 //! ```text
 //!   intl-messageformat-3f2a….mjs        the module an import gets
@@ -46,9 +46,10 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use es_runtime_cli_common::run::PackageConverter;
+use es_runtime_default_providers::{LinkedPackages, NodeModuleLoader};
 use rolldown::plugin::{
     HookLoadArgs, HookLoadOutput, HookLoadReturn, HookResolveIdArgs, HookResolveIdOutput,
     HookResolveIdReturn, HookUsage, Plugin, PluginContext, SharedLoadPluginContext,
@@ -92,21 +93,46 @@ impl Plan {
 /// Converts the CommonJS packages a run asks for.
 pub struct Converter {
     resolver: oxc_resolver::Resolver,
+    /// The project the conversions are kept in.
+    root: PathBuf,
+    /// What the project may load from outside it: a package that is not
+    /// admitted is not converted either (D303).
+    linked: Arc<LinkedPackages>,
+    /// The loader's own answer for a package that needs no conversion.
+    loader: Option<NodeModuleLoader>,
     /// Answers already given, by specifier and the directory it was asked from.
     answered: Mutex<HashMap<(String, PathBuf), Option<Plan>>>,
     /// What each named module stands for.
     planned: Mutex<HashMap<PathBuf, Plan>>,
 }
 
-/// The converter a run installs. One per process: what it has resolved and
-/// planned is worth keeping between the runs a watch loop starts.
-pub fn converter() -> Arc<dyn PackageConverter> {
-    static ONE: OnceLock<Arc<Converter>> = OnceLock::new();
-    ONE.get_or_init(|| Arc::new(Converter::new())).clone()
+/// The converter a run of the project at `root` installs. Kept from one run to
+/// the next: what it has resolved and planned is worth having again in the runs
+/// a watch loop starts, until an install changes what the project may load.
+pub fn converter(root: &Path, linked: &Arc<LinkedPackages>) -> Arc<dyn PackageConverter> {
+    static LAST: Mutex<Option<Arc<Converter>>> = Mutex::new(None);
+    let root =
+        es_runtime_default_providers::path::canonicalize(root).unwrap_or_else(|_| root.into());
+    let Ok(mut last) = LAST.lock() else {
+        return Arc::new(Shared(Arc::new(Converter::new(root, linked.clone()))));
+    };
+    if let Some(kept) = last.as_ref()
+        && kept.root == root
+        && kept.linked == *linked
+    {
+        return Arc::new(Shared(kept.clone()));
+    }
+    let new = Arc::new(Converter::new(root, linked.clone()));
+    *last = Some(new.clone());
+    Arc::new(Shared(new))
 }
 
+/// The converter as a run holds it: a conversion runs on a thread of its own
+/// and keeps the converter for as long as it takes.
+struct Shared(Arc<Converter>);
+
 impl Converter {
-    fn new() -> Converter {
+    fn new(root: PathBuf, linked: Arc<LinkedPackages>) -> Converter {
         let mut conditions = crate::resolve::conditions(crate::resolve::Target::Server, Vec::new());
         // `import` first in intent, but a package that offers only `require`
         // is exactly the one this is for — and a manifest's own order, not
@@ -120,6 +146,11 @@ impl Converter {
                 extensions: [".js", ".cjs", ".mjs", ".json"].map(String::from).to_vec(),
                 ..oxc_resolver::ResolveOptions::default()
             }),
+            loader: NodeModuleLoader::with_base_and_root(&root, &root)
+                .ok()
+                .map(|loader| loader.with_linked_packages(linked.clone())),
+            root,
+            linked,
             answered: Mutex::default(),
             planned: Mutex::default(),
         }
@@ -149,10 +180,13 @@ impl Converter {
     fn plan_uncached(&self, specifier: &str, dir: &Path) -> Option<Plan> {
         let entry = self.resolver.resolve(dir, specifier).ok()?.full_path();
         let entry = es_runtime_default_providers::path::simplified(&entry);
-        if !is_commonjs(&entry) {
+        // This resolver looks as far up as there are directories, so what it
+        // finds is held to what the loader would be.
+        let admitted = entry.starts_with(&self.root) || self.linked.containing(&entry).is_some();
+        if !admitted || !is_commonjs(&entry) {
             return None;
         }
-        let deps = deps_dir(&entry)?;
+        let deps = self.deps_dir();
         // The first conversion of a new install clears the previous ones.
         let fresh = !deps.exists();
         std::fs::create_dir_all(&deps).ok()?;
@@ -173,21 +207,22 @@ impl Converter {
     }
 }
 
-impl PackageConverter for Converter {
+impl PackageConverter for Shared {
     fn resolve(&self, specifier: &str, referrer: &str) -> Option<String> {
-        let plan = self.plan(specifier, &referrer_dir(referrer))?;
+        let plan = self.0.plan(specifier, &referrer_dir(referrer))?;
         es_runtime_default_providers::path::file_url(&plan.module).map(|url| url.to_string())
     }
 
     fn prepare(&self, id: &str) -> Option<es_runtime_providers::BoxFuture<Result<(), String>>> {
         let path = es_runtime_default_providers::path::specifier_path(id)?;
-        let plan = self.planned(&path)?;
+        let plan = self.0.planned(&path)?;
         if plan.module.is_file() {
             return Some(Box::pin(std::future::ready(Ok(()))));
         }
         // On a thread of its own: the bundler runs its own tasks, and the run
         // asking for this is in the middle of driving an isolate on this one.
         let (tx, rx) = tokio::sync::oneshot::channel();
+        let converter = self.0.clone();
         let spawned = std::thread::Builder::new()
             .name("esdev-commonjs".to_string())
             .spawn(move || {
@@ -195,7 +230,9 @@ impl PackageConverter for Converter {
                     .enable_all()
                     .build()
                     .map_err(|e| format!("cannot start the CommonJS conversion: {e}"))
-                    .and_then(|runtime| runtime.block_on(convert_all(plan, &mut HashSet::new())));
+                    .and_then(|runtime| {
+                        runtime.block_on(convert_all(&converter, plan, &mut HashSet::new()))
+                    });
                 let _ = tx.send(converted);
             });
         Some(Box::pin(async move {
@@ -221,9 +258,13 @@ impl PackageConverter for Converter {
 ///
 /// Two packages that require each other are written one after the other, the
 /// closest window this order can give a cycle.
-async fn convert_all(plan: Plan, visiting: &mut HashSet<PathBuf>) -> Result<(), String> {
+async fn convert_all(
+    converter: &Arc<Converter>,
+    plan: Plan,
+    visiting: &mut HashSet<PathBuf>,
+) -> Result<(), String> {
     let mut modules = Vec::new();
-    convert_tree(plan, visiting, &mut modules).await?;
+    convert_tree(converter, plan, visiting, &mut modules).await?;
     for (path, text) in modules {
         place(&path, &text)?;
     }
@@ -233,6 +274,7 @@ async fn convert_all(plan: Plan, visiting: &mut HashSet<PathBuf>) -> Result<(), 
 /// [`convert_all`]'s walk: converts `plan`'s closure, and collects each
 /// package's module after the modules of the packages it requires.
 fn convert_tree<'a>(
+    converter: &'a Arc<Converter>,
     plan: Plan,
     visiting: &'a mut HashSet<PathBuf>,
     modules: &'a mut Vec<(PathBuf, String)>,
@@ -249,7 +291,7 @@ fn convert_tree<'a>(
             if plan.module.is_file() {
                 None
             } else {
-                Some(convert(&plan).await.map_err(|e| {
+                Some(convert(converter, &plan).await.map_err(|e| {
                     format!(
                         "cannot convert the CommonJS package {:?} ({}) to an ES module:\n{e}",
                         plan.specifier,
@@ -262,7 +304,7 @@ fn convert_tree<'a>(
             return Ok(());
         };
         for other in others {
-            convert_tree(other, visiting, modules).await?;
+            convert_tree(converter, other, visiting, modules).await?;
         }
         modules.push((plan.module.clone(), module));
         Ok(())
@@ -286,7 +328,7 @@ enum Other {
 /// packages it requires, which have to be converted too, and the text of the
 /// third — the module an import gets — which [`convert_all`] writes once they
 /// are.
-async fn convert(plan: &Plan) -> Result<(Vec<Plan>, String), String> {
+async fn convert(converter: &Arc<Converter>, plan: &Plan) -> Result<(Vec<Plan>, String), String> {
     let names = exported_names(&plan.entry);
     let required = Arc::new(Mutex::new(Vec::<(String, Other)>::new()));
     let staging =
@@ -315,6 +357,7 @@ async fn convert(plan: &Plan) -> Result<(Vec<Plan>, String), String> {
         options.output.clone(),
         None,
         vec![rolldown::plugin::Pluginable::new_shared(Packaging {
+            converter: converter.clone(),
             entry: plan.entry.clone(),
             required: required.clone(),
         })],
@@ -424,10 +467,18 @@ fn unique() -> u64 {
 }
 
 /// The bundler plugin: the package's own files go in, other packages stay out.
-#[derive(Debug)]
 struct Packaging {
+    converter: Arc<Converter>,
     entry: PathBuf,
     required: Arc<Mutex<Vec<(String, Other)>>>,
+}
+
+impl std::fmt::Debug for Packaging {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Packaging")
+            .field("entry", &self.entry)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Packaging {
@@ -440,7 +491,7 @@ impl Packaging {
         {
             return (key, other.clone());
         }
-        let other = classify(specifier, importer);
+        let other = self.converter.classify(specifier, importer);
         if let Ok(mut required) = self.required.lock() {
             required.push((key.clone(), other.clone()));
         }
@@ -448,37 +499,60 @@ impl Packaging {
     }
 }
 
-/// Where the runtime would find `specifier` from `importer`, or which package
-/// converting it would be.
-fn classify(specifier: &str, importer: &Path) -> Other {
-    let dir = importer.parent().unwrap_or(Path::new("/"));
-    if specifier.starts_with("node:") || !is_package(specifier) {
-        return Other::Missing;
+impl Converter {
+    /// Where the runtime would find `specifier` from `importer`, or which
+    /// package converting it would be.
+    fn classify(&self, specifier: &str, importer: &Path) -> Other {
+        if specifier.starts_with("node:") || !is_package(specifier) {
+            return Other::Missing;
+        }
+        // The runtime's own answer, so this is the instance everything else in
+        // the run imports.
+        let referrer = es_runtime_default_providers::path::file_url(importer)
+            .map(|url| url.to_string())
+            .unwrap_or_default();
+        if let Some(loader) = &self.loader
+            && let Some(Ok(url)) =
+                es_runtime_providers::ModuleLoader::resolve_sync(loader, specifier, &referrer)
+        {
+            return Other::Module(url);
+        }
+        match self.plan(specifier, importer.parent().unwrap_or(Path::new("/"))) {
+            Some(plan) => Other::Converted(plan),
+            None => Other::Missing,
+        }
     }
-    // The runtime's own answer, so this is the instance everything else in the
-    // run imports.
-    let referrer = es_runtime_default_providers::path::file_url(importer)
-        .map(|url| url.to_string())
-        .unwrap_or_default();
-    if let Ok(loader) = es_runtime_default_providers::NodeModuleLoader::with_base_dir(dir)
-        && let Some(Ok(url)) =
-            es_runtime_providers::ModuleLoader::resolve_sync(&loader, specifier, &referrer)
-    {
-        return Other::Module(url);
-    }
-    match ONE_CONVERTER
-        .get_or_init(Converter::new)
-        .plan(specifier, dir)
-    {
-        Some(plan) => Other::Converted(plan),
-        None => Other::Missing,
+
+    /// Where the project's conversions are kept:
+    /// `node_modules/.esdev/deps/<install>/`, whatever installed the package —
+    /// the project itself, the workspace it is in, or a package it links.
+    ///
+    /// `<install>` is a hash of the lockfiles that decide what is installed. An
+    /// install is what makes a conversion stale — a package's `.deps.mjs` names
+    /// the packages it requires, by where they were installed — so one
+    /// directory holds exactly one install's conversions, and
+    /// [`prune_other_installs`] removes the rest when a new one starts. Pruning
+    /// by package instead would be wrong: a project can hold two copies of one
+    /// package, both converted, both in use.
+    fn deps_dir(&self) -> PathBuf {
+        let workspaces: BTreeSet<&Path> = self
+            .linked
+            .workspace()
+            .into_iter()
+            .chain(
+                self.linked
+                    .packages()
+                    .filter_map(|(_, workspace)| workspace),
+            )
+            .collect();
+        let install = install_hash(std::iter::once(self.root.as_path()).chain(workspaces));
+        self.root
+            .join("node_modules")
+            .join(".esdev")
+            .join("deps")
+            .join(install)
     }
 }
-
-/// The converter a conversion plans the packages it requires with. Its own,
-/// rather than the run's: it runs on a thread of its own, and a plan is only
-/// a name — the run plans the same names when it is asked.
-static ONE_CONVERTER: OnceLock<Converter> = OnceLock::new();
 
 impl Plugin for Packaging {
     fn name(&self) -> std::borrow::Cow<'static, str> {
@@ -590,48 +664,25 @@ fn nearest_manifest(path: &Path) -> Option<PathBuf> {
         .find(|manifest| manifest.is_file())
 }
 
-/// Where `entry`'s package is converted: `node_modules/.esdev/deps/<install>/`
-/// of the project that installed it — the outermost `node_modules` above it,
-/// so every package a project has, pnpm's store included, converts into one
-/// place.
-///
-/// `<install>` is a hash of the project's lockfile. An install is what makes
-/// a conversion stale — a package's `.deps.mjs` names the packages it requires,
-/// by where they were installed — so one directory holds exactly one install's
-/// conversions, and [`prune_other_installs`] removes the rest when a new one
-/// starts. Pruning by package instead would be wrong: a project can hold two
-/// copies of one package, both converted, both in use.
-fn deps_dir(entry: &Path) -> Option<PathBuf> {
-    let outermost = entry
-        .ancestors()
-        .filter(|dir| dir.file_name().is_some_and(|name| name == "node_modules"))
-        .last()
-        .map(Path::to_path_buf);
-    let modules = match outermost {
-        Some(modules) => modules,
-        // A linked workspace package, outside any `node_modules`.
-        None => nearest_manifest(entry)?.parent()?.join("node_modules"),
-    };
-    let install = install_hash(modules.parent()?);
-    Some(modules.join(".esdev").join("deps").join(install))
-}
-
-/// The lockfile beside a project's `node_modules`, hashed: what names one
-/// install. A project with none has one install as far as this can tell.
-fn install_hash(project: &Path) -> String {
+/// The lockfiles beside each `node_modules` a project loads from, hashed: what
+/// names one install. A project with none has one install as far as this can
+/// tell.
+fn install_hash<'a>(installs: impl Iterator<Item = &'a Path>) -> String {
     use sha1::{Digest, Sha1};
     let mut hash = Sha1::new();
     hash.update(FORMAT.as_bytes());
-    for lockfile in [
-        "pnpm-lock.yaml",
-        "package-lock.json",
-        "yarn.lock",
-        "bun.lock",
-        "bun.lockb",
-    ] {
-        if let Ok(bytes) = std::fs::read(project.join(lockfile)) {
-            hash.update(lockfile.as_bytes());
-            hash.update(&bytes);
+    for dir in installs {
+        for lockfile in [
+            "pnpm-lock.yaml",
+            "package-lock.json",
+            "yarn.lock",
+            "bun.lock",
+            "bun.lockb",
+        ] {
+            if let Ok(bytes) = std::fs::read(dir.join(lockfile)) {
+                hash.update(lockfile.as_bytes());
+                hash.update(&bytes);
+            }
         }
     }
     hash.finalize()

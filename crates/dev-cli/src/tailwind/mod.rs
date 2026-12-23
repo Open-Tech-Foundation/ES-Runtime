@@ -248,13 +248,15 @@ fn host(compiler: &str) -> Result<Arc<PluginHost>, String> {
         "__ESDEV_TAILWIND__",
         &serde_json::Value::String(compiler.to_string()).to_string(),
     );
+    // Run from the project, so what the project may load its compiler may too:
+    // in a workspace, Tailwind and its plugins are installed above it.
+    let root = std::env::current_dir().map_err(|e| format!("cannot read the directory: {e}"))?;
+    let linked = crate::linked::linked_packages(&root);
     let resolution = crate::settings::Resolution {
         alias: Arc::new(crate::alias::Aliases::new(Vec::new(), None, None)),
         // A `@plugin` from npm is very often CommonJS.
-        converter: crate::commonjs::converter(),
-        // One compiler serves every project that installed it; none of their
-        // links is its own.
-        linked: Vec::new(),
+        converter: crate::commonjs::converter(&root, &linked),
+        linked,
     };
     let host = crate::plugins::wait(crate::plugins::launch(
         resolution,

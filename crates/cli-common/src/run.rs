@@ -91,11 +91,10 @@ pub struct Config {
     /// the machine it is for. `esrun` never sets it: there a bare grant stays
     /// the project, and reaching further is a path typed on its command line.
     pub paths_everywhere: bool,
-    /// Package directories the project links from outside its root — its
-    /// `link:`, `file:` and `workspace:` dependencies — whose modules load as
-    /// the project's do (D234). `esdev` names them; `esrun` names none, since
-    /// what it runs is a bundle.
-    pub linked_packages: Vec<std::path::PathBuf>,
+    /// What the project loads from outside its root: the packages it links
+    /// (D234), and what a workspace installs for it (D303). `esdev` names them;
+    /// `esrun` names none, since what it runs is a bundle.
+    pub linked_packages: Arc<es_runtime_default_providers::LinkedPackages>,
     /// The shared flags that shape the run.
     pub options: RunOptions,
     /// An optional rewrite applied to every module's source before the engine
@@ -1678,7 +1677,7 @@ pub struct SourceResolver {
 impl SourceResolver {
     /// A resolver for the project at `root`.
     pub fn new(root: &std::path::Path) -> Result<Self, String> {
-        Self::with_linked(root, Vec::new())
+        Self::with_linked(root, Arc::default())
     }
 
     /// The same resolver, with `alias` applied first — as a run that has one
@@ -1698,7 +1697,7 @@ impl SourceResolver {
     /// links from outside itself, as a run given the same list does.
     pub fn with_linked(
         root: &std::path::Path,
-        linked: Vec<std::path::PathBuf>,
+        linked: Arc<es_runtime_default_providers::LinkedPackages>,
     ) -> Result<Self, String> {
         let inner = NodeModuleLoader::with_base_and_root(root, root)
             .map_err(|e| format!("module loader: {e}"))?

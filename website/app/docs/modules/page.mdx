@@ -169,22 +169,43 @@ cd /app   && esrun dist/server.js                      # root: /app, with or
 <Callout type="note" title="Where you run from is what you get">
   An entry the working directory does not contain is refused before the program
   starts. Run from a workspace and the workspace is the root; run from inside one
-  of its packages and that package is the root — it never widens to reach what is
-  above it.
+  of its packages and that package is the root. `esrun` never reaches what is
+  above it; `esdev` loads what [the workspace](#workspaces-under-esdev) installed
+  for the package.
 </Callout>
 
 <Callout type="note" title="Linked packages, under esdev">
   A package the project's `package.json` declares with `link:`, `file:` or
   `workspace:`, installed as a link that leads out of the project, is a root of
   its own under `esdev`: its modules load, its own `node_modules` resolves its
-  dependencies, the walk from inside it stops at it, and `esdev start` and
-  `--watch` rebuild when it changes. In a pnpm workspace those dependencies
-  are links into the workspace's `node_modules/.pnpm` store, and each one the
-  linked package depends on, directly or through another, loads too. A link
-  nobody declared is refused. `esrun`
-  admits none: what it runs is a bundle, and `esdev build` has already put the
-  linked code in it.
+  dependencies, and `esdev start` and `--watch` rebuild when it changes. A link
+  nobody declared is refused. `esrun` admits none: what it runs is a bundle, and
+  `esdev build` has already put the linked code in it.
 </Callout>
+
+### Workspaces, under esdev
+
+Run `esdev` from the package you are working on. When the
+workspace above it lists that package as a member, `esdev` also loads what the
+workspace installed for it:
+
+- the dependencies in the package's own `package.json`, and what those need;
+- the dependencies in the workspace root's `package.json`, such as shared plugins
+  and test tools;
+- other packages of the workspace that these list. An edit to one rebuilds, and
+  reruns the tests that import it.
+
+Other packages, and dependencies only they use, do not load.
+
+| Package manager | Install layouts |
+| --- | --- |
+| npm | the default |
+| pnpm | the default, with `pnpm-workspace.yaml` |
+| Yarn | `nodeLinker: node-modules` or `nodeLinker: pnpm`, and Yarn 1 |
+| Bun | `isolated` and `hoisted` |
+
+Yarn Plug'n'Play is not supported: it has no `node_modules`. Set `nodeLinker` in
+`.yarnrc.yml`.
 
 <Callout type="warning" title="Two directories esrun will not run in">
   A **filesystem root** (`/`) and your **home directory** are refused outright:

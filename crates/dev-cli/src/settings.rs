@@ -413,14 +413,15 @@ impl Source {
     /// How a module `esdev` runs unbundled finds what it imports: the
     /// project's aliases, and CommonJS packages converted as they load.
     pub fn resolution(&self) -> Resolution {
+        let linked = crate::linked::linked_packages(&self.root);
         Resolution {
             alias: Arc::new(crate::alias::Aliases::new(
                 self.alias.clone(),
                 self.tsconfig.clone(),
                 Some(self.root.clone()),
             )),
-            converter: crate::commonjs::converter(),
-            linked: crate::linked::linked_roots(&self.root),
+            converter: crate::commonjs::converter(&self.root, &linked),
+            linked,
         }
     }
 
@@ -467,9 +468,9 @@ impl Source {
 pub struct Resolution {
     pub alias: Arc<dyn SpecifierAlias>,
     pub converter: Arc<dyn es_runtime_cli_common::run::PackageConverter>,
-    /// The packages the project links from outside it, which load as its own
-    /// modules do (D234).
-    pub linked: Vec<std::path::PathBuf>,
+    /// The packages the project loads from outside it, as its own modules load
+    /// (D234, D303).
+    pub linked: Arc<es_runtime_default_providers::LinkedPackages>,
 }
 
 #[cfg(test)]

@@ -102,7 +102,7 @@ pub use host_allowlist::HostAllowlist;
 pub use jail::Jail;
 pub use modules::{DenyModuleLoader, FsModuleLoader, ModuleFiles, is_module_file};
 pub use net::{HttpTransport, NoNetTransport};
-pub use node_modules::{NodeModuleLoader, is_node_builtin};
+pub use node_modules::{LinkedPackages, NodeModuleLoader, is_node_builtin};
 pub use path_allowlist::PathAllowlist;
 pub use ports::ProcessPortHub;
 pub use process::SystemProcess;
