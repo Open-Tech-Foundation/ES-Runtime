@@ -89,8 +89,7 @@ const { closeCode, reason } = await wss.closed;
 | `close(closeInfo?)` | `({ closeCode?, reason? }) => void` | Same code/reason validation as `WebSocket#close`. |
 | `WebSocketError` | `DOMException` subclass (global) | `name === "WebSocketError"`, plus `closeCode`/`reason`. |
 
-Receipt is pull-driven (the embedder's tick, no owned loop), so a
-server-initiated close is observed while reading — or, after a local
+Messages are received only as the stream is read, so a server-initiated close is observed while reading — or, after a local
 `close()`/writable close, by an internal drain that keeps receiving until the
 peer's close frame settles `closed`.
 

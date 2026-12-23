@@ -137,9 +137,8 @@ purpose: `ENOTCAPABLE` is "this instance was not given that authority",
 
 Stdout and stderr are **line-buffered through the console sink**, with any
 unterminated trailing write flushed when the program finishes — so a guest's
-output interleaves with `console.log` and reaches an embedder's console
-provider, rather than a raw file descriptor. **Stdin reads as an immediate
-end-of-file.**
+output interleaves with `console.log` instead of going to a raw file descriptor.
+**Stdin reads as an immediate end-of-file.**
 
 ## Errors
 
@@ -160,9 +159,7 @@ end-of-file.**
 <Callout type="note" title="Synchronous by nature">
   WASI's syscalls return values, not promises, so they run on the isolate's
   thread through blocking host operations. A module that reads a large file
-  blocks the loop while it does. Embedders wire this up with
-  `HostProviders::with_sync_file_system`; without one, every file call reports
-  `ENOTCAPABLE`.
+  blocks the loop while it does.
 </Callout>
 
 For the reasoning behind these choices, see

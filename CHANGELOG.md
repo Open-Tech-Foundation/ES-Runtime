@@ -2,9 +2,9 @@
 
 All notable changes to ES-Runtime are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the project is
-pre-`1.0` and the public API (the Rust crates and the `runtime:` standard-module
-namespace) is unstable and may change between minor releases until the API freeze
-(SPEC §14).
+pre-`1.0` and the public API (the `esrun` command line and the `runtime:`
+standard-module namespace) is unstable and may change between minor releases
+until the API freeze (SPEC §14).
 
 > This changelog is for **`esrun`** and the shared runtime library. For
 > **`esdev`** changes, see [`crates/dev-cli/CHANGELOG.md`](crates/dev-cli/CHANGELOG.md).

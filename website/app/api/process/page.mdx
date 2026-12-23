@@ -35,7 +35,7 @@ import process from "runtime:process";
 | `platform` | `string` | Host operating system — the OS-native std value (`"linux" \| "macos" \| "windows"`). |
 | `arch` | `string` | Host CPU architecture — the OS-native std value (`"x86_64" \| "aarch64" \| "arm"`). |
 | `cwd()` | `() => string` | Current working directory. A function (not a value) because it can change during a run. |
-| `exit(code = 0)` | `(code?: number) => never` | Records the exit code and halts execution immediately — code after the call does not run. The embedder treats it as a clean exit, not an error. |
+| `exit(code = 0)` | `(code?: number) => never` | Records the exit code and halts execution immediately — code after the call does not run. It is a clean exit, not an error. |
 | `unmask(value)` | `(value: string \| Secret) => string` | Reveal the real value of a masked `Secret`. A plain string is returned unchanged, so `unmask(env.ANY)` is always safe. |
 | `Secret` | `class` | Opaque holder for a masked env value. Renders as `"[redacted]"` in console, string coercion, and JSON. Call `unmask()` to read it. |
 | `signals()` | `() => SignalName[]` | Signal names this platform can deliver. **Signals.** |
