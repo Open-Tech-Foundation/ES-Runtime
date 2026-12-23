@@ -413,6 +413,11 @@ fn the_dev_loop_rebuilds_for_a_file_a_plugin_compiles() {
         "$page: honeydew;\nbody { background: $page }\n",
     );
     wait("honeydew");
+    // Until the page is told, the build is still running: it writes this sheet
+    // before it reads the other, so an edit made now would be part of it.
+    wait_for_file(&log, Duration::from_secs(10), |text| {
+        text.contains("swapped stylesheet")
+    });
     write_in(
         &dir,
         "src/card.module.scss",

@@ -263,6 +263,17 @@ impl Fixture {
     fn edit(&self, path: &str, contents: &str) {
         write(&self.dir, path, contents);
     }
+
+    /// An edit that is never seen half done: written elsewhere and moved into
+    /// place, as many editors save. [`edit`](Self::edit) empties the file
+    /// before filling it, and a busy machine can build between the two — the
+    /// page is right again a moment later, which is too late for a test that
+    /// looks once.
+    fn replace(&self, path: &str, contents: &str) {
+        let beside = self.dir.with_extension("edit");
+        std::fs::write(&beside, contents).expect("write the edit");
+        std::fs::rename(&beside, self.dir.join(path)).expect("move it into place");
+    }
 }
 
 fn write(dir: &Path, name: &str, contents: &str) {
@@ -1040,6 +1051,41 @@ async fn an_edit_to_a_module_not_yet_run_is_what_its_first_run_gets() {
         "not-yet-run",
         "const out = document.getElementById(\"out\");\n\
          out.textContent = \"ready\";\n\
+         window.__load = () => import(\"./counter.mjs\").then((m) => { out.textContent = m.label; }).catch((e) => { out.textContent = `failed: ${e.stack}`; });\n\
+         import.meta.hot.accept();\n",
+    ) else {
+        eprintln!("skipped: no chromium on this machine");
+        return;
+    };
+
+    let mut page = Page::open(&fixture).await;
+    page.eval(MARK).await;
+    page.eval("window.__before = window.__load").await;
+    fixture.replace("src/counter.mjs", "export const label = \"TWO\";\n");
+    assert!(
+        page.until("window.__load !== window.__before").await,
+        "the module that imports it was never replaced"
+    );
+    page.eval("window.__load()").await;
+    page.until("document.getElementById('out').textContent !== 'ready'")
+        .await;
+    assert_eq!(
+        page.eval("document.getElementById('out').textContent")
+            .await,
+        "TWO",
+        "the first run after the edit"
+    );
+    assert_eq!(page.eval("window.__esdev_test_marker").await, "here");
+}
+
+/// A save caught half written, with the file empty, is put right by the rest of
+/// it: the page ends up with the whole edit and keeps its state.
+#[tokio::test]
+async fn a_save_seen_half_written_still_arrives_whole() {
+    let Some(fixture) = Fixture::start(
+        "half-written",
+        "const out = document.getElementById(\"out\");\n\
+         out.textContent = \"ready\";\n\
          window.__load = () => import(\"./counter.mjs\").then((m) => { out.textContent = m.label; });\n\
          import.meta.hot.accept();\n",
     ) else {
@@ -1050,16 +1096,16 @@ async fn an_edit_to_a_module_not_yet_run_is_what_its_first_run_gets() {
     let mut page = Page::open(&fixture).await;
     page.eval(MARK).await;
     page.eval("window.__before = window.__load").await;
-    fixture.edit("src/counter.mjs", "export const label = \"TWO\";\n");
+    fixture.edit("src/counter.mjs", "");
     assert!(
         page.until("window.__load !== window.__before").await,
-        "the module that imports it was never replaced"
+        "the empty file was never built"
     );
-    page.eval("window.__load()").await;
+    fixture.edit("src/counter.mjs", "export const label = \"TWO\";\n");
     assert!(
-        page.until("document.getElementById('out').textContent === 'TWO'")
+        page.until("(window.__load(), document.getElementById('out').textContent === 'TWO')")
             .await,
-        "the old code ran"
+        "the rest of the save never arrived"
     );
     assert_eq!(page.eval("window.__esdev_test_marker").await, "here");
 }

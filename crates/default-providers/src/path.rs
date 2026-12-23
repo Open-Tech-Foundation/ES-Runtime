@@ -156,6 +156,28 @@ fn is_windows_absolute(id: &str) -> bool {
     }
 }
 
+/// The `file:` URL of an import written as a Windows absolute path
+/// (`C:/app/a.js`), as code a plugin generates writes it. Read as a URL, its
+/// drive is a scheme. `None` for any other specifier, and off Windows, where
+/// an absolute path already resolves against a `file:` referrer. A query stays
+/// one, as it does there.
+pub fn absolute_specifier_url(specifier: &str) -> Option<Url> {
+    absolute_specifier_on(specifier, cfg!(windows))
+}
+
+fn absolute_specifier_on(specifier: &str, windows: bool) -> Option<Url> {
+    if !windows || !is_windows_absolute(specifier) {
+        return None;
+    }
+    let path = swap_in_path(specifier, '\\', "/");
+    let host = if path.starts_with("//") {
+        "file:"
+    } else {
+        "file:///"
+    };
+    Url::parse(&format!("{host}{path}")).ok()
+}
+
 /// Joins a `/`-separated relative path onto `base`, one segment at a time, so no
 /// component carries an embedded separator. Leading/empty `.` segments are
 /// skipped; `..` pops. (`base` is a real path; `relative` is `/`-separated: a
@@ -217,6 +239,35 @@ pub fn detect_root(dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An import of a Windows path is that file, in either separator and with
+    /// its query; anything else is left to the resolver.
+    #[test]
+    fn a_windows_path_is_a_specifier_only_on_windows() {
+        let url = |specifier| absolute_specifier_on(specifier, true).map(String::from);
+        for path in ["C:/app/a.js", r"C:\app\a.js"] {
+            assert_eq!(url(path).as_deref(), Some("file:///C:/app/a.js"));
+        }
+        assert_eq!(
+            url("C:/app/a.js?v=a/b").as_deref(),
+            Some("file:///C:/app/a.js?v=a/b")
+        );
+        assert_eq!(
+            url(r"\\host\share\a.js").as_deref(),
+            Some("file://host/share/a.js")
+        );
+        for other in [
+            "./a.js",
+            "/a.js",
+            "kit",
+            "c:kit",
+            "node:fs",
+            "file:///C:/a.js",
+        ] {
+            assert_eq!(url(other), None, "{other}");
+        }
+        assert_eq!(absolute_specifier_on("C:/app/a.js", false), None);
+    }
 
     #[test]
     fn join_relative_is_segment_wise() {

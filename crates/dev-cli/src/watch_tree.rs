@@ -141,9 +141,7 @@ pub fn watch_tree(
                 held.watch(root, RecursiveMode::Recursive)
                     .map_err(|e| format!("cannot watch {}: {e}", root.display()))?;
             } else {
-                for dir in directories(root, &skip) {
-                    watch_one(&mut *held, &dir, &dir == root)?;
-                }
+                walk(root, &skip, |dir| watch_one(&mut *held, dir, dir == root))?;
             }
         }
     }
@@ -162,16 +160,11 @@ pub fn watch_tree(
                         Add::Created(dir) => (dir, true),
                         Add::Rescan(dir) => (dir, false),
                     };
-                    let found = directories(&dir, &thread_skip);
-                    if let Ok(mut held) = thread_watcher.lock() {
-                        for each in &found {
-                            // A directory that cannot be watched now — gone
-                            // again, or past the system's limit — is left: the
-                            // watch already running is worth more than one
-                            // directory's events.
-                            let _ = watch_one(&mut *held, each, false);
-                        }
-                    }
+                    let Ok(mut held) = thread_watcher.lock() else {
+                        continue;
+                    };
+                    let found = watch_new(&mut *held, &dir, &thread_skip);
+                    drop(held);
                     if created {
                         for file in found.iter().flat_map(|each| files_in(each)) {
                             on_event(
@@ -212,15 +205,35 @@ fn watch_one(watcher: &mut dyn Watcher, dir: &Path, is_root: bool) -> Result<(),
     }
 }
 
+/// Watches a directory that appeared and every one below it, and returns them.
+/// One that cannot be watched now — gone again, or past the system's limit — is
+/// left: the watch already running is worth more than one directory's events.
+fn watch_new(watcher: &mut dyn Watcher, dir: &Path, skip: &Skip) -> Vec<PathBuf> {
+    walk(dir, skip, |each| {
+        let _ = watch_one(watcher, each, false);
+        Ok(())
+    })
+    .unwrap_or_default()
+}
+
 /// `root` and every directory below it that `skip` keeps, parents first. A
 /// symbolic link is not followed: it is how a tree reaches somewhere else,
 /// and a link back up it would be walked for ever.
-fn directories(root: &Path, skip: &Skip) -> Vec<PathBuf> {
+///
+/// `visit` is called with each **before** it is read, which is where a watch is
+/// added: a directory made after the read is then an event. Read first, one
+/// made before the watch was in neither, and nothing under it was ever seen.
+fn walk(
+    root: &Path,
+    skip: &Skip,
+    mut visit: impl FnMut(&Path) -> Result<(), String>,
+) -> Result<Vec<PathBuf>, String> {
     let mut found = vec![root.to_path_buf()];
     let mut next = 0;
     while next < found.len() {
         let dir = found[next].clone();
         next += 1;
+        visit(&dir)?;
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -232,7 +245,7 @@ fn directories(root: &Path, skip: &Skip) -> Vec<PathBuf> {
             }
         }
     }
-    found
+    Ok(found)
 }
 
 /// The files directly in `dir`.
@@ -497,7 +510,8 @@ mod tests {
         );
         std::fs::write(root.join(".gitignore"), "node_modules\n/dist\n").expect("rules");
         let skip = project_skip(&root, vec![root.join(".dev")]);
-        let mut found: Vec<String> = directories(&root, &skip)
+        let mut found: Vec<String> = walk(&root, &skip, |_| Ok(()))
+            .expect("walk")
             .iter()
             .map(|dir| {
                 dir.strip_prefix(&root)
@@ -507,7 +521,8 @@ mod tests {
             })
             .collect();
         found.sort();
-        assert_eq!(found, ["", "public", "src", "src/app"]);
+        let nested = Path::new("src").join("app");
+        assert_eq!(found, ["", "public", "src", &nested.to_string_lossy()]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -547,6 +562,43 @@ mod tests {
             }
         }
         false
+    }
+
+    /// Makes a directory inside each one it is asked to watch, as a program
+    /// does that is still creating the tree.
+    struct MakesOneMore(Vec<PathBuf>);
+
+    impl Watcher for MakesOneMore {
+        fn new<F: notify::EventHandler>(_: F, _: notify::Config) -> notify::Result<Self> {
+            Ok(Self(Vec::new()))
+        }
+        fn watch(&mut self, path: &Path, _: RecursiveMode) -> notify::Result<()> {
+            self.0.push(path.to_path_buf());
+            if path.ends_with("feature") {
+                std::fs::create_dir(path.join("deep")).expect("mkdir");
+            }
+            Ok(())
+        }
+        fn unwatch(&mut self, _: &Path) -> notify::Result<()> {
+            Ok(())
+        }
+        fn kind() -> notify::WatcherKind {
+            notify::WatcherKind::NullWatcher
+        }
+    }
+
+    /// A directory made up to the moment its parent is watched is watched too.
+    /// The parent was listed first, so one made in between was never seen.
+    #[test]
+    fn a_directory_made_while_its_parent_is_being_watched_is_not_missed() {
+        let root = tree("mid-walk", &["feature/a.ts"]);
+        let feature = root.join("feature");
+        let mut watcher = MakesOneMore(Vec::new());
+        let skip: Skip = Arc::new(|_: &Path| false);
+        let found = watch_new(&mut watcher, &feature, &skip);
+        assert_eq!(found, [feature.clone(), feature.join("deep")]);
+        assert_eq!(watcher.0, found);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Reading the rules is not a reason to read them again. An open of the

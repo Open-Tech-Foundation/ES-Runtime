@@ -364,7 +364,11 @@ impl ModuleHooks for Pipeline {
                     )
                 });
         }
-        Ok(None)
+        // A generated module imports a file by its path, as a bundle allows.
+        Ok(
+            es_runtime_default_providers::path::absolute_specifier_url(specifier)
+                .map(|url| url.to_string()),
+        )
     }
 
     fn referrer(&self, referrer: &str) -> Option<String> {
@@ -758,7 +762,7 @@ impl contract::Context for RunContext {
 /// resolver's to find ([`RunContext::find`]).
 fn resolve_file(specifier: &str, importer: Option<&str>) -> Option<contract::ResolvedId> {
     const EXTENSIONS: [&str; 6] = ["ts", "tsx", "mts", "js", "jsx", "mjs"];
-    let base = if specifier.starts_with('/') {
+    let base = if specifier.starts_with('/') || Path::new(specifier).is_absolute() {
         PathBuf::from(specifier)
     } else if specifier.starts_with("./") || specifier.starts_with("../") {
         Path::new(importer?).parent()?.join(specifier)

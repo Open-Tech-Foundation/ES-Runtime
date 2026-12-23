@@ -112,6 +112,14 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Fixed
 
+- **A new folder's subfolders are always watched on Linux.** One created just as
+  `esdev` began watching its parent could be missed, and edits in it did nothing
+  until a restart.
+
+- **On Windows, a module a plugin generates can import a file by its path**
+  (`C:/app/page.jsx`) under `esdev test` and `esdev <file>`, as in a build. The
+  drive was read as a URL scheme: `unsupported module scheme "c"`.
+
 - **A timer waits its whole delay when other work ran before it,** as in `esrun`
   (D304).
 
