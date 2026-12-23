@@ -50,7 +50,9 @@ async function runEsdev() {
     }).output();
     const stdout = new TextDecoder().decode(output.stdout);
     const encoded = stdout.match(/^DOM_MATRIX=(.+)$/m)?.[1];
-    if (!output.success || !encoded) {
+    // Not the exit code: a case whose constructor throws on purpose reports an
+    // unhandled error, which fails the file after every result was printed.
+    if (!encoded) {
       const stderr = new TextDecoder().decode(output.stderr);
       throw new Error(`esdev matrix failed:\n${stdout}${stderr}`);
     }

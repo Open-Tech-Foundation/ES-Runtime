@@ -7094,6 +7094,343 @@
     },
     {
       "group": "components",
+      "name": "nested-popovers-open-and-close-as-a-stack",
+      "chrome": {
+        "result": [
+          [
+            "nested",
+            "outer,inner,leaf",
+            [
+              "outer:beforetoggle:open",
+              "inner:beforetoggle:open",
+              "leaf:beforetoggle:open",
+              "outer:toggle:open",
+              "inner:toggle:open",
+              "leaf:toggle:open"
+            ]
+          ],
+          [
+            "a sibling closes the branch beside it",
+            "outer,other",
+            [
+              "other:beforetoggle:open",
+              "leaf:beforetoggle:closed",
+              "inner:beforetoggle:closed",
+              "leaf:toggle:closed",
+              "inner:toggle:closed",
+              "other:toggle:open"
+            ]
+          ],
+          [
+            "the outer one takes the inner ones with it",
+            "",
+            [
+              "other:beforetoggle:closed",
+              "outer:beforetoggle:closed",
+              "other:toggle:closed",
+              "outer:toggle:closed"
+            ]
+          ],
+          [
+            "an unrelated one closes them all",
+            "apart",
+            [
+              "outer:beforetoggle:open",
+              "inner:beforetoggle:open",
+              "apart:beforetoggle:open",
+              "inner:beforetoggle:closed",
+              "outer:beforetoggle:closed",
+              "inner:toggle:closed",
+              "outer:toggle:closed",
+              "apart:toggle:open"
+            ]
+          ],
+          [
+            "opened from a button inside",
+            "outer,apart",
+            [
+              "outer:beforetoggle:open",
+              "apart:beforetoggle:open",
+              "outer:toggle:open",
+              "apart:toggle:open"
+            ]
+          ],
+          [
+            "closed with what it was opened from",
+            "",
+            [
+              "apart:beforetoggle:closed",
+              "outer:beforetoggle:closed",
+              "apart:toggle:closed",
+              "outer:toggle:closed"
+            ]
+          ],
+          [
+            "opened by a command",
+            "outer,apart",
+            [
+              "outer:beforetoggle:open",
+              "apart:beforetoggle:open",
+              "outer:toggle:open",
+              "apart:toggle:open"
+            ]
+          ],
+          [
+            "removed while open",
+            "",
+            []
+          ],
+          [
+            "put back",
+            "",
+            []
+          ],
+          [
+            "changed kind",
+            "",
+            [
+              "outer:beforetoggle:open",
+              "inner:beforetoggle:open",
+              "inner:beforetoggle:closed",
+              "outer:beforetoggle:closed",
+              "inner:toggle:closed",
+              "outer:toggle:closed"
+            ]
+          ],
+          [
+            "no longer a popover",
+            "inner",
+            [
+              "outer:beforetoggle:open",
+              "inner:beforetoggle:open",
+              "outer:beforetoggle:closed",
+              "inner:toggle:open",
+              "outer:toggle:closed"
+            ]
+          ],
+          [
+            "a hint and a manual one beside an auto one",
+            "base,tip,pinned",
+            [
+              "base:beforetoggle:open",
+              "pinned:beforetoggle:open",
+              "tip:beforetoggle:open",
+              "base:toggle:open",
+              "pinned:toggle:open",
+              "tip:toggle:open"
+            ]
+          ],
+          [
+            "a hint goes with its parent",
+            "pinned",
+            [
+              "tip:beforetoggle:closed",
+              "base:beforetoggle:closed",
+              "tip:toggle:closed",
+              "base:toggle:closed"
+            ]
+          ],
+          [
+            "a cancelled one closes nothing",
+            "base,pinned",
+            [
+              "base:beforetoggle:open",
+              "late:beforetoggle:open",
+              "base:toggle:open"
+            ]
+          ],
+          [
+            "shown while another is hiding",
+            "",
+            [
+              "outer:beforetoggle:open",
+              "outer:beforetoggle:closed",
+              "InvalidStateError",
+              "outer:toggle:closed"
+            ]
+          ],
+          [
+            false,
+            true,
+            true,
+            "NotSupportedError"
+          ]
+        ]
+      },
+      "esdev": {
+        "result": [
+          [
+            "nested",
+            "outer,inner,leaf",
+            [
+              "outer:beforetoggle:open",
+              "inner:beforetoggle:open",
+              "leaf:beforetoggle:open",
+              "outer:toggle:open",
+              "inner:toggle:open",
+              "leaf:toggle:open"
+            ]
+          ],
+          [
+            "a sibling closes the branch beside it",
+            "outer,other",
+            [
+              "other:beforetoggle:open",
+              "leaf:beforetoggle:closed",
+              "inner:beforetoggle:closed",
+              "leaf:toggle:closed",
+              "inner:toggle:closed",
+              "other:toggle:open"
+            ]
+          ],
+          [
+            "the outer one takes the inner ones with it",
+            "",
+            [
+              "other:beforetoggle:closed",
+              "outer:beforetoggle:closed",
+              "other:toggle:closed",
+              "outer:toggle:closed"
+            ]
+          ],
+          [
+            "an unrelated one closes them all",
+            "apart",
+            [
+              "outer:beforetoggle:open",
+              "inner:beforetoggle:open",
+              "apart:beforetoggle:open",
+              "inner:beforetoggle:closed",
+              "outer:beforetoggle:closed",
+              "inner:toggle:closed",
+              "outer:toggle:closed",
+              "apart:toggle:open"
+            ]
+          ],
+          [
+            "opened from a button inside",
+            "outer,apart",
+            [
+              "outer:beforetoggle:open",
+              "apart:beforetoggle:open",
+              "outer:toggle:open",
+              "apart:toggle:open"
+            ]
+          ],
+          [
+            "closed with what it was opened from",
+            "",
+            [
+              "apart:beforetoggle:closed",
+              "outer:beforetoggle:closed",
+              "apart:toggle:closed",
+              "outer:toggle:closed"
+            ]
+          ],
+          [
+            "opened by a command",
+            "outer,apart",
+            [
+              "outer:beforetoggle:open",
+              "apart:beforetoggle:open",
+              "outer:toggle:open",
+              "apart:toggle:open"
+            ]
+          ],
+          [
+            "removed while open",
+            "",
+            []
+          ],
+          [
+            "put back",
+            "",
+            []
+          ],
+          [
+            "changed kind",
+            "",
+            [
+              "outer:beforetoggle:open",
+              "inner:beforetoggle:open",
+              "inner:beforetoggle:closed",
+              "outer:beforetoggle:closed",
+              "inner:toggle:closed",
+              "outer:toggle:closed"
+            ]
+          ],
+          [
+            "no longer a popover",
+            "inner",
+            [
+              "outer:beforetoggle:open",
+              "inner:beforetoggle:open",
+              "outer:beforetoggle:closed",
+              "inner:toggle:open",
+              "outer:toggle:closed"
+            ]
+          ],
+          [
+            "a hint and a manual one beside an auto one",
+            "base,tip,pinned",
+            [
+              "base:beforetoggle:open",
+              "pinned:beforetoggle:open",
+              "tip:beforetoggle:open",
+              "base:toggle:open",
+              "pinned:toggle:open",
+              "tip:toggle:open"
+            ]
+          ],
+          [
+            "a hint goes with its parent",
+            "pinned",
+            [
+              "tip:beforetoggle:closed",
+              "base:beforetoggle:closed",
+              "tip:toggle:closed",
+              "base:toggle:closed"
+            ]
+          ],
+          [
+            "a cancelled one closes nothing",
+            "base,pinned",
+            [
+              "base:beforetoggle:open",
+              "late:beforetoggle:open",
+              "base:toggle:open"
+            ]
+          ],
+          [
+            "shown while another is hiding",
+            "",
+            [
+              "outer:beforetoggle:open",
+              "outer:beforetoggle:closed",
+              "InvalidStateError",
+              "outer:toggle:closed"
+            ]
+          ],
+          [
+            false,
+            true,
+            true,
+            "NotSupportedError"
+          ]
+        ]
+      },
+      "happy-dom": {
+        "error": "TypeError"
+      },
+      "jsdom": {
+        "error": "TypeError"
+      },
+      "emulatorDisagreement": true,
+      "status": "match",
+      "drift": true
+    },
+    {
+      "group": "components",
       "name": "a-command-button-acts-on-the-element-it-names",
       "chrome": {
         "result": [
@@ -11089,7 +11426,7 @@
     }
   ],
   "summary": {
-    "match": 119,
+    "match": 120,
     "intentional-limit": 2,
     "drift": 0
   }

@@ -2190,6 +2190,99 @@ export const cases = [
   },
   {
     group: "components",
+    name: "nested-popovers-open-and-close-as-a-stack",
+    async run(window) {
+      const { document } = window;
+      const tick = () => new Promise((resolve) => window.setTimeout(resolve, 0));
+      const setup = (kinds) => {
+        reset(document);
+        const log = [];
+        const all = {};
+        for (const [name, kind, parent] of kinds) {
+          const element = all[name] = document.createElement("div");
+          element.setAttribute("popover", kind);
+          (all[parent] ?? document.body).append(element);
+          for (const type of ["beforetoggle", "toggle"]) {
+            element.addEventListener(type, (event) => {
+              if (event.target === element) log.push(`${name}:${type}:${event.newState}`);
+            });
+          }
+        }
+        const open = () => Object.keys(all).filter((name) => all[name].isConnected && all[name].matches(":popover-open")).join();
+        return { ...all, all, log, open };
+      };
+      const menus = () => setup([["outer", "auto"], ["inner", "auto", "outer"], ["leaf", "auto", "inner"], ["other", "auto", "outer"], ["apart", "auto"]]);
+      const results = [];
+      const record = async (stage, menu) => {
+        await tick();
+        results.push([stage, menu.open(), menu.log.splice(0)]);
+      };
+
+      let menu = menus();
+      for (const name of ["outer", "inner", "leaf"]) menu[name].showPopover();
+      await record("nested", menu);
+      menu.other.showPopover();
+      await record("a sibling closes the branch beside it", menu);
+      menu.outer.hidePopover();
+      await record("the outer one takes the inner ones with it", menu);
+      for (const name of ["outer", "inner"]) menu[name].showPopover();
+      menu.apart.showPopover();
+      await record("an unrelated one closes them all", menu);
+
+      menu = menus();
+      const button = document.createElement("button");
+      menu.outer.append(button);
+      menu.outer.showPopover();
+      menu.apart.showPopover({ source: button });
+      await record("opened from a button inside", menu);
+      menu.outer.hidePopover();
+      await record("closed with what it was opened from", menu);
+      button.setAttribute("commandfor", "matrix-apart");
+      button.setAttribute("command", "toggle-popover");
+      menu.apart.id = "matrix-apart";
+      menu.outer.showPopover();
+      button.click();
+      await record("opened by a command", menu);
+      menu.outer.remove();
+      await record("removed while open", menu);
+      document.body.append(menu.outer);
+      await record("put back", menu);
+
+      menu = menus();
+      menu.outer.showPopover();
+      menu.inner.showPopover();
+      menu.outer.setAttribute("popover", "manual");
+      await record("changed kind", menu);
+      menu.outer.showPopover();
+      menu.inner.showPopover();
+      menu.outer.removeAttribute("popover");
+      await record("no longer a popover", menu);
+
+      menu = setup([["base", "auto"], ["tip", "hint", "base"], ["pinned", "manual"], ["late", "auto"]]);
+      for (const name of ["base", "pinned", "tip"]) menu[name].showPopover();
+      await record("a hint and a manual one beside an auto one", menu);
+      menu.base.hidePopover();
+      await record("a hint goes with its parent", menu);
+      menu.tip.remove();
+      menu.late.addEventListener("beforetoggle", (event) => event.preventDefault());
+      menu.base.showPopover();
+      menu.late.showPopover();
+      await record("a cancelled one closes nothing", menu);
+
+      menu = menus();
+      menu.outer.showPopover();
+      menu.outer.addEventListener("beforetoggle", () => menu.log.push(errorName(() => menu.apart.showPopover())));
+      menu.outer.hidePopover();
+      await record("shown while another is hiding", menu);
+      results.push([
+        menu.outer.togglePopover(false), menu.outer.togglePopover({ force: true }), menu.outer.togglePopover(true),
+        errorName(() => document.createElement("div").togglePopover(false)),
+      ]);
+      return results;
+    },
+  },
+  {
+    group: "components",
     name: "a-command-button-acts-on-the-element-it-names",
     run(window) {
       const { document } = window;

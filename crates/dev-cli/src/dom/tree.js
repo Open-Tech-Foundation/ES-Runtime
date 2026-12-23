@@ -891,6 +891,7 @@ export function createTree(events = {}) {
       state.previous = null;
       state.next = null;
       this._touch();
+      hideRemovedPopovers(this.ownerDocument ?? this, child);
       (this.ownerDocument ?? this)._keepObserving?.(this, child);
       if (!suppress) (this.ownerDocument ?? this)._queueMutation?.({ type: "childList", target: this, addedNodes: [], removedNodes: [child], previousSibling, nextSibling });
       signalSlotChange(this instanceof Element ? this : null);
@@ -1670,9 +1671,9 @@ export function createTree(events = {}) {
     if (named === "show-modal") target.showModal?.();
     else if (named === "close") target.close?.();
     else if (named === "request-close") target.requestClose?.();
-    else if (named === "show-popover") target.showPopover?.();
+    else if (named === "show-popover") target.showPopover?.({ source: button });
     else if (named === "hide-popover") target.hidePopover?.();
-    else if (named === "toggle-popover") target.togglePopover?.();
+    else if (named === "toggle-popover") target.togglePopover?.({ source: button });
   }
 
   class HTMLButtonElement extends HTMLElement {
@@ -1702,20 +1703,16 @@ export function createTree(events = {}) {
     return element.dispatchEvent(event);
   }
 
-  // One pending `toggle` per element: a second change before it fires updates
-  // the state it reports rather than queueing another, so opening and closing
-  // in one task reports `closed` → `closed`, once. Chrome does this for all
-  // three of popover, dialog and `<details>`.
+  // One pending `toggle` per element: a second change before it fires replaces
+  // it, keeping the state it started from, so opening and closing in one task
+  // reports `closed` → `closed`, once — and in its new place among the others.
+  // Chrome does this for all three of popover, dialog and `<details>`.
   const PENDING_TOGGLE = Symbol("pendingToggle");
-  function queueToggle(element, oldState, newState) {
-    const pending = element[PENDING_TOGGLE];
-    if (pending) {
-      pending.newState = newState;
-      return;
-    }
-    const task = { oldState, newState };
+  function queueToggle(element, oldState, newState, source = null) {
+    const task = { oldState: element[PENDING_TOGGLE]?.oldState ?? oldState, newState, source };
     element[PENDING_TOGGLE] = task;
     queueElementTask(() => {
+      if (element[PENDING_TOGGLE] !== task) return;
       element[PENDING_TOGGLE] = null;
       element.dispatchEvent(new ToggleEvent("toggle", task));
     });
@@ -1726,6 +1723,8 @@ export function createTree(events = {}) {
   function attributeChanged(element, localName, namespace, oldValue, value) {
     if (namespace !== null) return;
     if (element instanceof HTMLDetailsElement) detailsAttributeChanged(element, localName, oldValue, value);
+    // A popover that becomes another kind, or none, is no longer shown.
+    if (localName === "popover" && element[POPOVER_OPEN] && popoverKindOf(oldValue) !== popoverKindOf(value)) hidePopover(element, true);
   }
 
   // A `<details>` fires `toggle` whenever its `open` attribute appears or goes
@@ -2795,17 +2794,134 @@ export function createTree(events = {}) {
   const POPOVER_VALUES = new Set(["auto", "manual", "hint"]);
 
   function popoverKind(element) {
-    const written = element.getAttribute("popover");
+    return popoverKindOf(element.getAttribute("popover"));
+  }
+
+  function popoverKindOf(written) {
     if (written === null) return null;
     const value = written.toLowerCase();
     if (value === "") return "auto";
     return POPOVER_VALUES.has(value) ? value : "manual";
   }
 
-  function toggleEvents(element, from, to) {
-    if (!fireBeforeToggle(element, from, to)) return false;
-    queueToggle(element, from, to);
+  // The popovers a document is showing, in the order they were shown. `auto`
+  // and `hint` are the two stacks the specification keeps: each popover in one
+  // was opened from the one before it. A manual popover is in neither.
+  const SHOWN_POPOVERS = new WeakMap();
+  function popoversOf(document) {
+    let shown = SHOWN_POPOVERS.get(document);
+    if (!shown) SHOWN_POPOVERS.set(document, shown = { all: new Set(), auto: [], hint: [], hintParent: null, showing: false, hiding: 0 });
+    return shown;
+  }
+
+  function flatParent(node) {
+    const parent = node.parentNode;
+    return parent instanceof ShadowRoot ? parent.host : assignedSlotFor(node) ?? parent;
+  }
+
+  // Whether a popover that should now be `open` or not is, and so can change:
+  // throws for an element that is no popover, or cannot be shown where it is.
+  function popoverReady(element, open, document = element.ownerDocument) {
+    if (popoverKind(element) === null) throw domError("NotSupportedError", "This element is not a popover.");
+    if ((element[POPOVER_OPEN] === true) !== open) return false;
+    if (!open && !element.isConnected) throw domError("InvalidStateError", "A popover must be in the document to be shown.");
+    if (element.ownerDocument !== document) throw domError("InvalidStateError", "The popover moved to another document.");
     return true;
+  }
+
+  // The popover `element` is opened from: the last one shown that it, or the
+  // button that opens it, is inside.
+  function popoverAncestor(shown, element, source) {
+    const stack = [...shown.auto, ...shown.hint];
+    let found = -1;
+    for (const start of [element, source]) {
+      for (let node = start && flatParent(start); node; node = flatParent(node)) {
+        found = Math.max(found, stack.indexOf(node));
+      }
+    }
+    return stack[found] ?? null;
+  }
+
+  // Hides what was opened after `endpoint` in one stack, the last first; all of
+  // it when `endpoint` is not in that stack.
+  function hidePopoversAfter(shown, stack, endpoint, fireEvents) {
+    const keep = shown[stack].slice(0, shown[stack].indexOf(endpoint) + 1);
+    for (const popover of shown[stack].slice(keep.length).reverse()) hidePopover(popover, fireEvents);
+    // One shown by a handler of the events above goes too, without its own.
+    for (const popover of shown[stack].slice().reverse()) {
+      if (!keep.includes(popover)) hidePopover(popover, false);
+    }
+  }
+
+  function showPopover(element, source) {
+    const document = element.ownerDocument;
+    const shown = popoversOf(document);
+    if (shown.showing || shown.hiding > 0) {
+      throw domError("InvalidStateError", "A popover cannot be shown while another is being shown or hidden.");
+    }
+    if (!popoverReady(element, false)) return;
+    shown.showing = true;
+    try {
+      const event = new ToggleEvent("beforetoggle", { oldState: "closed", newState: "open", cancelable: true, source });
+      if (!element.dispatchEvent(event) || !popoverReady(element, false, document)) return;
+      const kind = popoverKind(element);
+      if (kind !== "manual") {
+        const ancestor = popoverAncestor(shown, element, source);
+        // Nothing opened from a hint outlives it, whatever it asks to be.
+        const stack = kind === "hint" || shown.hint.includes(ancestor) ? "hint" : "auto";
+        hidePopoversAfter(shown, "hint", ancestor, true);
+        if (stack === "auto") hidePopoversAfter(shown, "auto", ancestor, true);
+        if (popoverKind(element) !== kind) throw domError("InvalidStateError", "The popover changed kind while it was being shown.");
+        if (!popoverReady(element, false, document)) return;
+        if (stack === "hint" && shown.auto.includes(ancestor)) shown.hintParent = ancestor;
+        shown[stack].push(element);
+      }
+      shown.all.add(element);
+      element[POPOVER_OPEN] = true;
+      queueToggle(element, "closed", "open", source);
+    } finally {
+      shown.showing = false;
+    }
+  }
+
+  // Popovers this one is in the middle of hiding: hiding one again from its own
+  // `beforetoggle` finishes the job without a second round of events.
+  const HIDING_POPOVERS = new WeakSet();
+  function hidePopover(element, fireEvents) {
+    if (!element[POPOVER_OPEN]) return;
+    const shown = popoversOf(element.ownerDocument);
+    const nested = HIDING_POPOVERS.has(element);
+    HIDING_POPOVERS.add(element);
+    shown.hiding += 1;
+    try {
+      if (nested) fireEvents = false;
+      if (shown.hint.includes(element)) hidePopoversAfter(shown, "hint", element, fireEvents);
+      if (shown.hintParent === element) hidePopoversAfter(shown, "hint", null, fireEvents);
+      if (shown.auto.includes(element)) hidePopoversAfter(shown, "auto", element, fireEvents);
+      if (!element[POPOVER_OPEN]) return;
+      if (fireEvents) {
+        fireBeforeToggle(element, "open", "closed");
+        if (!element[POPOVER_OPEN]) return;
+      }
+      element[POPOVER_OPEN] = false;
+      shown.all.delete(element);
+      shown.auto = shown.auto.filter((popover) => popover !== element);
+      shown.hint = shown.hint.filter((popover) => popover !== element);
+      if (shown.hintParent === element || shown.hint.length === 0) shown.hintParent = null;
+      if (fireEvents) queueToggle(element, "open", "closed");
+    } finally {
+      if (!nested) HIDING_POPOVERS.delete(element);
+      shown.hiding -= 1;
+    }
+  }
+
+  // A popover taken out of the document stops being shown, and says nothing.
+  function hideRemovedPopovers(document, removed) {
+    const shown = SHOWN_POPOVERS.get(document);
+    if (!shown || shown.all.size === 0) return;
+    for (const popover of [...shown.all]) {
+      if (isHostIncludingInclusiveAncestor(removed, popover)) hidePopover(popover, false);
+    }
   }
 
   defineIdl(HTMLElement.prototype, {
@@ -2821,31 +2937,18 @@ export function createTree(events = {}) {
       enumerable: true,
       configurable: true,
     },
-    showPopover: { value() {
-      if (popoverKind(this) === null) throw domError("NotSupportedError", "This element is not a popover.");
-      if (!this.isConnected) throw domError("InvalidStateError", "A popover must be in the document to be shown.");
-      if (this[POPOVER_OPEN]) return;
-      // An auto popover closes the other auto popovers, as only one light
-      // dismiss stack exists.
-      if (popoverKind(this) === "auto") {
-        const document = this.ownerDocument;
-        for (const other of collect(document, (element) => element[POPOVER_OPEN] === true)) {
-          if (other !== this && popoverKind(other) === "auto") other.hidePopover();
-        }
-      }
-      if (!toggleEvents(this, "closed", "open")) return;
-      this[POPOVER_OPEN] = true;
+    showPopover: { value(options) {
+      showPopover(this, options?.source ?? null);
     }, writable: true, configurable: true },
     hidePopover: { value() {
-      if (popoverKind(this) === null) throw domError("NotSupportedError", "This element is not a popover.");
-      if (!this[POPOVER_OPEN]) return;
-      if (!toggleEvents(this, "open", "closed")) return;
-      this[POPOVER_OPEN] = false;
+      if (popoverReady(this, true)) hidePopover(this, true);
     }, writable: true, configurable: true },
-    togglePopover: { value(force) {
-      const wanted = force === undefined ? !this[POPOVER_OPEN] : Boolean(force);
-      if (wanted) this.showPopover();
-      else this.hidePopover();
+    togglePopover: { value(options) {
+      const force = typeof options === "object" ? options?.force : options;
+      const open = this[POPOVER_OPEN] === true;
+      if (open && !force) hidePopover(this, true);
+      else if (force === undefined || force) showPopover(this, options?.source ?? null);
+      else popoverReady(this, open);
       return this[POPOVER_OPEN] === true;
     }, writable: true, configurable: true },
     _esdevPopoverOpen: { value() { return this[POPOVER_OPEN] === true; } },

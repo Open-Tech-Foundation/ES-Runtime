@@ -754,6 +754,39 @@ test("toggles a popover and refuses one that is not", () => {
   expect(() => document.createElement("div").showPopover()).toThrow("not a popover");
 });
 
+test("keeps nested popovers open and closes them together", () => {
+  const document = setCurrentDocument(new HTMLDocument());
+  const make = (parent) => {
+    const popover = document.createElement("div");
+    popover.setAttribute("popover", "auto");
+    parent.appendChild(popover);
+    return popover;
+  };
+  const root = document.appendChild(document.createElement("div"));
+  const [outer, apart] = [make(root), make(root)];
+  const inner = make(outer);
+  const open = () => [outer, inner, apart].map((popover) => popover._esdevPopoverOpen());
+
+  outer.showPopover();
+  inner.showPopover();
+  expect(open()).toEqual([true, true, false]);
+  outer.hidePopover();
+  expect(open()).toEqual([false, false, false]);
+
+  outer.showPopover();
+  inner.showPopover();
+  apart.showPopover();
+  expect(open()).toEqual([false, false, true]);
+
+  // Opened from inside the other, wherever it sits in the tree.
+  apart.hidePopover();
+  outer.showPopover();
+  apart.showPopover({ source: inner });
+  expect(open()).toEqual([true, false, true]);
+  outer.remove();
+  expect(open()).toEqual([false, false, false]);
+});
+
 test("lowercases an attribute name for an HTML element only", () => {
   const document = setCurrentDocument(new HTMLDocument());
   const element = document.createElement("div");

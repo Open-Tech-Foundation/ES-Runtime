@@ -124,7 +124,8 @@ events are dispatched, but no navigation occurs. Animation frames use the test
 clock. Media, resize, and intersection observers are safe never-firing stubs.
 Geometry answers zero rather than throwing, so feature detection runs. A dialog
 and a popover have no top layer and no backdrop: what they have is their state,
-their selectors and their events.
+their selectors and their events. Popovers nest as in a browser, but neither a
+click outside nor Escape closes one.
 
 ## Styles and the cascade
 

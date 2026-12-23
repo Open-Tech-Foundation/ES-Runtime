@@ -104,6 +104,12 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Fixed
 
+- **Nested popovers in the `--dom` realm open and close as in a browser.**
+  Opening a `popover="auto"` inside another closed the outer one, and hiding the
+  outer one left the inner one open. One counts as nested when it is inside the
+  other, or was opened by a button inside it. A popover that is removed, or whose
+  `popover` attribute changes kind, is no longer open.
+
 - **`esdev test --related` and `--changed` follow imports through plugins
   (D301).** A page behind a module a plugin generates, or a file a plugin named
   in `dependsOn`, reached no test, and the run passed without running any.

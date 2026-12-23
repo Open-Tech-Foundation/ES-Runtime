@@ -31,7 +31,7 @@ keep current.
 
 ## Behaviour
 
-119 of 121 cases match Chrome exactly, and the other 2 are documented limits. Each case runs the same code in all four runtimes and
+120 of 122 cases match Chrome exactly, and the other 2 are documented limits. Each case runs the same code in all four runtimes and
 compares the result.
 
 | Case | Area | esdev | jsdom | happy-dom |
@@ -122,6 +122,7 @@ compares the result.
 | a-document-is-parsed-from-markup | parsing | yes | no | no |
 | a-dialog-opens-closes-and-returns | components | yes | no | no |
 | a-popover-toggles-and-reports-its-state | components | yes | no | no |
+| nested-popovers-open-and-close-as-a-stack | components | yes | no | no |
 | a-command-button-acts-on-the-element-it-names | components | yes | no | no |
 | an-attribute-name-is-lowercased-for-html-only | tree | yes | yes | yes |
 | a-document-has-no-text-content | tree | yes | yes | no |

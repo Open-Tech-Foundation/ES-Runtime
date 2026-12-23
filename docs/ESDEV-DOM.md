@@ -33,8 +33,9 @@ The target is spec fidelity without layout. Algorithms that do not need a box mo
   named/default slot assignment), but does not implement style scoping.
 - `contenteditable`, drag and drop, pointer capture, focus rings.
 - The top layer. A dialog and a popover keep their state, fire their events and
-  answer `:modal` and `:popover-open`; nothing is painted, stacked or dismissed
-  by a click outside.
+  answer `:modal` and `:popover-open`, and popovers open and close as the
+  specification's `auto` and `hint` stacks; nothing is painted, or dismissed by
+  a click outside or Escape.
 - The HTML4 event-interface aliases. `document.createEvent` exists and takes a
   modern interface name — `"Event"`, `"MouseEvent"`, `"KeyboardEvent"` — while
   `"HTMLEvents"`, `"UIEvents"` and `"MouseEvents"` are refused by name with the
