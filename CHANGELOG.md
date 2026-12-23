@@ -33,6 +33,11 @@ namespace) is unstable and may change between minor releases until the API freez
 
 ### Fixed
 
+- **A timer waits its whole delay when other work ran before it (D304).**
+  `setTimeout(fn, 50)` after 100 ms of work in the same turn fired at once, and
+  so could a program's first timer, the first tick of `setInterval`, and
+  `AbortSignal.timeout()`. The delay counts from the call now.
+
 - **`import()` of a module with a top-level `await` no longer waits a second.**
   The import settled only when the event loop next woke, and with nothing else
   pending that was a one-second fallback timer. It took 1,003 ms; it takes about

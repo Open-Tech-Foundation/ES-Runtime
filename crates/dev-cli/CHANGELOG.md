@@ -104,6 +104,9 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Fixed
 
+- **A timer waits its whole delay when other work ran before it,** as in `esrun`
+  (D304).
+
 - **A linked package's workspace siblings load (D302).** A package linked from a
   monorepo could not import another package of it: `"workspace:*"` was refused
   with "resolves outside the project root". An edit to one is watched too.

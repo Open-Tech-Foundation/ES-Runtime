@@ -5981,3 +5981,15 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Rejected:** admitting the workspace, for D266's reasons. Admitting a sibling that is linked but declared by version, or only in `devDependencies`: neither says the app needs it.
 
 **Consequences:** the hoisted layout of npm and Yarn workspaces is still not covered. `esrun` still admits none of these.
+
+---
+
+### D304 — A timer's delay counts from the call that set it · *Accepted (2026-12-23)*
+
+**Context:** `setTimeout(fn, 50)` after 100 ms of other work in the same turn fired almost at once. New timers were collected when the turn ended and scheduled from the time the turn *began*, so everything that ran before the call was taken off the delay. The first tick of `setInterval`, `AbortSignal.timeout()` and the first timer of every program (after loading it) had the same fault. Node, Deno and Bun wait the whole delay.
+
+**Decision:** the engine stamps each timer when it is set, on the clock provider the runtime was given, and the delay counts from that. The start is rounded up to the schedule's whole milliseconds, so a timer is never early; a delay of 0 is not, since it asks only for the next turn. An interval counts from when its callback starts. What is due is still decided by the time the driver passes to `tick`, and the difference between the two clocks is learned from the ticks, because a driver may read a clock of its own.
+
+**Rejected:** reading the clock when the timers are collected — closer, but the work done after the call would then be added to the wait. Requiring one shared clock — workers already had two, and a mismatch would be silent.
+
+**Consequences:** a timer can fire up to about 1 ms later than before. An embedder that makes up its time should tick once at its starting time before a program sets timers.

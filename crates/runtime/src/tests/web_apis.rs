@@ -257,6 +257,8 @@ fn abort_controller_signals_abort() {
 fn abort_signal_timeout_fires_on_tick() {
     let _g = v8_guard();
     let mut rt = runtime();
+    // The embedder's time starts here, at 0.
+    rt.tick(0);
     rt.eval(
         "globalThis.timedOut = false; \
          const s = AbortSignal.timeout(50); \

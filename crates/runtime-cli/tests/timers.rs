@@ -207,3 +207,36 @@ fn a_timer_callbacks_microtasks_run_before_the_next_timer() {
     );
     assert_eq!(out, ["t1,micro,t2"]);
 }
+
+/// A delay counts from the call that asked for it, not from the start of the
+/// turn it was made in (D304). Only lower bounds, so a slow machine passes.
+#[test]
+fn a_timer_set_after_other_work_waits_its_whole_delay() {
+    let (out, _) = run(
+        "after-work",
+        r#"
+        const work = (ms) => { const end = performance.now() + ms; while (performance.now() < end); };
+        const since = (name, start) => {
+          const at = performance.now();
+          return new Promise((done) => start(() => {
+            console.log(name, performance.now() - at >= 50);
+            done();
+          }));
+        };
+        await since("first", (fn) => setTimeout(fn, 50));
+        work(100);
+        await since("timeout", (fn) => setTimeout(fn, 50));
+        work(100);
+        await since("interval", (fn) => { const id = setInterval(() => { clearInterval(id); fn(); }, 50); });
+        work(100);
+        await since("signal", (fn) => {
+          AbortSignal.timeout(50).addEventListener("abort", fn);
+          setTimeout(() => {}, 200);
+        });
+        "#,
+    );
+    assert_eq!(
+        out,
+        ["first true", "timeout true", "interval true", "signal true"]
+    );
+}

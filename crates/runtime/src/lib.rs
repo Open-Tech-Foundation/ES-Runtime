@@ -583,11 +583,14 @@ pub struct Runtime {
     /// does not run.
     observer: Option<es_runtime_engine::SharedObserver>,
     timers: TimerQueue,
-    /// The runtime's current notion of time (embedder ms), last set by
-    /// [`tick`](Self::tick). Timers created by [`eval`](Self::eval) between ticks
-    /// are anchored here, so a `setTimeout(cb, d)` measures `d` from "now"
-    /// rather than from whenever the next tick happens to arrive.
-    now_ms: u64,
+    /// The clock timers are set by. A delay counts from the call that asked for
+    /// it, which can be long after the tick it was made in began (D304).
+    clock: Arc<dyn Clock>,
+    /// What to add to a reading of `clock` to get the embedder's time, the one
+    /// [`tick`](Self::tick) is given. Learned from the first tick: the driver
+    /// may read another clock, with another epoch. Until then a new timer waits
+    /// in the engine, already stamped.
+    clock_offset_ms: Option<i64>,
     /// Set while a module graph evaluation kicked off by
     /// [`load_module_source`](Self::load_module_source) has not yet settled, so
     /// [`tick`](Self::tick) keeps reporting pending work (top-level await) until
@@ -671,7 +674,8 @@ impl Runtime {
             engine,
             observer: None,
             timers: TimerQueue::default(),
-            now_ms: 0,
+            clock: providers.clock.clone(),
+            clock_offset_ms: None,
             module_eval_pending: false,
             module_map: HashMap::new(),
             builtin_ids: std::collections::HashSet::new(),
@@ -687,6 +691,7 @@ impl Runtime {
             host_modules: HashMap::new(),
             telemetry: None,
         };
+        runtime.wire_timer_clock();
         // Register the world-touching ops, then evaluate the prelude that builds
         // the pure-JS APIs on top of them (DECISIONS.md D8).
         let capabilities = runtime.capabilities.clone();
@@ -712,6 +717,13 @@ impl Runtime {
             runtime.engine.set_denial_note(ISOLATE_DENIAL);
         }
         Ok(runtime)
+    }
+
+    /// Has the engine stamp each timer with the time it was set.
+    fn wire_timer_clock(&mut self) {
+        let clock = self.clock.clone();
+        self.engine
+            .set_timer_clock(Rc::new(move || clock.monotonic_micros()));
     }
 
     /// Opens the host-side diagnostics subscription the OTLP exporter drains.
@@ -906,7 +918,8 @@ impl Runtime {
             engine: Box::new(engine),
             observer: None,
             timers: TimerQueue::default(),
-            now_ms: 0,
+            clock: providers.clock.clone(),
+            clock_offset_ms: None,
             module_eval_pending: false,
             module_map: HashMap::new(),
             builtin_ids: std::collections::HashSet::new(),
@@ -924,6 +937,7 @@ impl Runtime {
         };
         // Rebind handlers only; the engine skips the (baked) JS shells and the
         // prelude is already present in the restored context.
+        runtime.wire_timer_clock();
         let capabilities = runtime.capabilities.clone();
         let loader_slot = runtime.module_loader.clone();
         let entry_slot = runtime.entry_specifier.clone();
@@ -1141,9 +1155,7 @@ impl Runtime {
     /// it schedules (async ops, timers) is advanced by subsequent [`tick`](Self::tick)s.
     pub fn eval(&mut self, source: &str) -> Result<Value> {
         let value = self.engine.eval(source)?;
-        // Anchor any timers the script created at the current time, so their
-        // delays are measured from now, not from the next tick's clock.
-        self.drain_new_timers(self.now_ms);
+        self.drain_new_timers();
         Ok(value)
     }
 
@@ -1221,8 +1233,7 @@ impl Runtime {
     pub fn begin_evaluation(&mut self, entry: ModuleId) -> Result<()> {
         self.engine.evaluate_module(entry)?;
         self.module_eval_pending = true;
-        // Anchor any timers the synchronous portion of evaluation created.
-        self.drain_new_timers(self.now_ms);
+        self.drain_new_timers();
         Ok(())
     }
 
@@ -1469,7 +1480,7 @@ impl Runtime {
                     }
                 }
             }
-            self.drain_new_timers(self.now_ms);
+            self.drain_new_timers();
         }
     }
 
@@ -1579,9 +1590,16 @@ impl Runtime {
     /// Advances the loop by one step (ARCHITECTURE.md §5), in order:
     /// due **timers** → ready **async ops** → **microtask checkpoint** →
     /// **unhandled-rejection** collection. `now_ms` is the embedder's current
-    /// time; the runtime holds no clock of its own.
+    /// time, which decides what is due: read it from the clock the runtime was
+    /// given, or advance it by hand.
+    ///
+    /// The first tick is where that time starts for the runtime. A timer set
+    /// before it counts from when it was set by the runtime's own clock.
     pub fn tick(&mut self, now_ms: u64) -> TickStatus {
-        self.now_ms = now_ms;
+        // The driver read its clock a moment ago, so the largest difference seen
+        // is the true one, and a smaller one is that moment.
+        let ahead = now_ms.cast_signed() - self.clock.monotonic_ms().cast_signed();
+        self.clock_offset_ms = self.clock_offset_ms.max(Some(ahead));
         // 0. Anything an attached debugger asked for since the last tick — set a
         // breakpoint, read a source, resume. Before the guest's own work, so a
         // breakpoint set a moment ago is in place for the code about to run. A
@@ -1597,24 +1615,29 @@ impl Runtime {
         // (DECISIONS.md D89).
         self.engine.begin_tick();
         // Schedule timers created since the last drain (e.g. during `eval`).
-        self.drain_new_timers(now_ms);
+        self.drain_new_timers();
 
         // 1. Fire due timers, re-arming still-active repeating ones. Each
         // callback is its own task (HTML's timer initialization steps), so the
         // microtasks it queued run before the next timer does — a promise
         // reaction in one callback is never observed late by the one after it.
         let mut timers_fired = 0;
+        let offset_ms = self.clock_offset_ms.unwrap_or_default();
         for due in self.timers.take_due(now_ms) {
+            // An interval counts from when its callback starts, which another
+            // timer's callback may have put off.
+            let started_ms = self.clock.monotonic_ms().saturating_add_signed(offset_ms);
             if self.engine.fire_timer(due.id) {
                 timers_fired += 1;
                 self.engine.run_microtasks();
                 if due.repeat && self.engine.timer_is_active(due.id) {
-                    self.timers.schedule(due.id, now_ms, due.interval_ms, true);
+                    self.timers
+                        .schedule(due.id, started_ms, due.interval_ms, true);
                 }
             }
         }
         // Timers created by those callbacks fire no earlier than the next tick.
-        self.drain_new_timers(now_ms);
+        self.drain_new_timers();
 
         // 2. Settle ready async ops (resolving promises enqueues microtasks).
         let async_ops_settled = self.engine.poll_async_ops();
@@ -1640,7 +1663,7 @@ impl Runtime {
         while self.engine.settle_dynamic_imports() {
             self.engine.run_microtasks();
         }
-        self.drain_new_timers(now_ms);
+        self.drain_new_timers();
 
         // 4. Collect failures the guest did not claim: rejections that stayed
         //    unhandled, and exceptions that escaped a timer callback. Both are
@@ -1730,15 +1753,31 @@ impl Runtime {
             || self.handle_refs.get() > 0
     }
 
-    /// Moves newly created engine timers into the schedule, anchored at `now_ms`,
-    /// and drops any the guest has since cleared.
+    /// Moves newly created engine timers into the schedule, each counted from
+    /// when it was set, and drops any the guest has since cleared.
     ///
     /// Both halves run at every point JS could have touched a timer, so the
     /// schedule never outlives a `clearTimeout` — see
     /// [`TimerQueue::prune_cleared`].
-    fn drain_new_timers(&mut self, now_ms: u64) {
-        for (id, delay_ms, repeat) in self.engine.take_new_timers() {
-            self.timers.schedule(id, now_ms, delay_ms, repeat);
+    fn drain_new_timers(&mut self) {
+        let Some(offset_ms) = self.clock_offset_ms else {
+            return;
+        };
+        for timer in self.engine.take_new_timers() {
+            // The schedule is in whole milliseconds. Rounded up, so a timer is
+            // never early by the part of one; a delay of 0 asks for the next
+            // turn and waits for nothing.
+            let set_at_ms = if timer.delay_ms == 0 {
+                timer.set_at_us / 1_000
+            } else {
+                timer.set_at_us.div_ceil(1_000)
+            };
+            self.timers.schedule(
+                timer.id,
+                set_at_ms.saturating_add_signed(offset_ms),
+                timer.delay_ms,
+                timer.repeat,
+            );
         }
         let engine = &self.engine;
         self.timers.prune_cleared(|id| engine.timer_is_active(id));

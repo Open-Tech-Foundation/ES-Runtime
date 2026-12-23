@@ -1,5 +1,7 @@
 //! The event loop: ticks, timers, microtasks, async ops and rejections.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::*;
 
 #[test]
@@ -355,6 +357,8 @@ fn failed_async_wasm_compile_releases_pending_work() {
 fn set_timeout_fires_only_after_its_deadline() {
     let _g = v8_guard();
     let mut rt = runtime();
+    // The embedder's time starts here, at 0.
+    rt.tick(0);
     rt.eval("globalThis.fired = false; setTimeout(() => { globalThis.fired = true; }, 50);")
         .unwrap();
 
@@ -465,4 +469,113 @@ fn set_interval_forwards_its_arguments_on_every_firing() {
          });",
     );
     assert_eq!(out, Value::String("xxx".into()));
+}
+
+/// A clock the guest moves with `__ops.work(ms)`, standing in for JS that keeps
+/// the loop busy that long.
+struct WorkClock(AtomicU64);
+impl Clock for WorkClock {
+    fn monotonic_ms(&self) -> u64 {
+        self.monotonic_micros() / 1_000
+    }
+    fn monotonic_micros(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+    fn wall_ms(&self) -> u64 {
+        0
+    }
+}
+
+fn busy_runtime() -> (Runtime, Arc<WorkClock>) {
+    // Not at 0: a program starts some way into its process's life.
+    let clock = Arc::new(WorkClock(AtomicU64::new(1_000_000)));
+    let mut rt = runtime_with(Arc::new(TestConsole::default()), clock.clone());
+    let moved = clock.clone();
+    rt.register_op(OpDecl::sync("work", move |args| {
+        let Some(Value::Number(ms)) = args.first() else {
+            panic!("work(ms)");
+        };
+        moved.0.fetch_add((ms * 1_000.0) as u64, Ordering::SeqCst);
+        Ok(Value::Undefined)
+    }))
+    .unwrap();
+    rt.expose_ops_for_testing();
+    rt.eval("globalThis.log = [];").unwrap();
+    (rt, clock)
+}
+
+/// Runs the loop as a driver does, sleeping until each deadline.
+fn drive(rt: &mut Runtime, clock: &WorkClock) {
+    for _ in 0..100 {
+        let status = rt.tick(clock.monotonic_ms());
+        assert!(status.uncaught_errors.is_empty());
+        if !status.has_pending_work {
+            return;
+        }
+        if let Some(due) = status.next_timer_deadline_ms {
+            clock.0.fetch_max(due * 1_000, Ordering::SeqCst);
+        }
+    }
+    panic!("the loop did not end");
+}
+
+/// A delay counts from the call, whatever ran before it in the same turn: at
+/// the program's top level, in a timer's callback, and in a microtask.
+#[test]
+fn a_timer_waits_its_delay_from_when_it_was_set() {
+    let _g = v8_guard();
+    let (mut rt, clock) = busy_runtime();
+    rt.eval(
+        "globalThis.wait = (name, ms) => { \
+           const at = performance.now(); \
+           return new Promise((done) => setTimeout(() => { \
+             log.push(`${name} ${performance.now() - at >= ms} ${performance.now() - at <= ms + 1}`); \
+             done(); }, ms)); }; \
+         __ops.work(100.4); \
+         wait('top', 50) \
+           .then(() => { __ops.work(100); return wait('microtask', 50); }) \
+           .then(() => new Promise((done) => setTimeout(() => { \
+             __ops.work(100.7); wait('callback', 100).then(done); }, 1)));",
+    )
+    .unwrap();
+    drive(&mut rt, &clock);
+    assert_eq!(
+        rt.eval("log.join()").unwrap(),
+        Value::String("top true true,microtask true true,callback true true".into())
+    );
+}
+
+/// Work after the call is part of the wait, not added to it.
+#[test]
+fn work_after_setting_a_timer_counts_towards_its_delay() {
+    let _g = v8_guard();
+    let (mut rt, clock) = busy_runtime();
+    rt.eval(
+        "const at = performance.now(); \
+         setTimeout(() => log.push(performance.now() - at), 50); __ops.work(80);",
+    )
+    .unwrap();
+    drive(&mut rt, &clock);
+    assert_eq!(rt.eval("log.join()").unwrap(), Value::String("80".into()));
+}
+
+/// An interval keeps its distance when another timer's callback held it up, and
+/// timers of one delay still fire in the order they were set.
+#[test]
+fn an_interval_held_up_by_another_timer_keeps_its_distance() {
+    let _g = v8_guard();
+    let (mut rt, clock) = busy_runtime();
+    rt.eval(
+        "let last; let n = 0; \
+         setTimeout(() => { log.push('a'); __ops.work(100); }, 50); \
+         const id = setInterval(() => { \
+           if (last !== undefined) log.push(performance.now() - last >= 50); else log.push('b'); \
+           last = performance.now(); if (++n === 3) clearInterval(id); }, 50);",
+    )
+    .unwrap();
+    drive(&mut rt, &clock);
+    assert_eq!(
+        rt.eval("log.join()").unwrap(),
+        Value::String("a,b,true,true".into())
+    );
 }

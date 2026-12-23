@@ -302,6 +302,23 @@ struct PendingAsync {
     origin: Option<(Rc<str>, Rc<str>)>,
 }
 
+/// A timer the guest has just set, for `runtime` to schedule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NewTimer {
+    /// What `setTimeout`/`setInterval` returned.
+    pub id: TimerId,
+    /// The delay asked for, clamped.
+    pub delay_ms: u64,
+    /// Whether it is an interval.
+    pub repeat: bool,
+    /// When it was set, on the timer clock in microseconds: the delay counts
+    /// from the call, not from the turn of the loop the call was made in.
+    pub set_at_us: u64,
+}
+
+/// Reads the clock timers are set by, in microseconds.
+pub type TimerClock = Rc<dyn Fn() -> u64>;
+
 struct TimerEntry {
     callback: v8::Global<v8::Function>,
     repeat: bool,
@@ -374,8 +391,10 @@ pub(crate) struct OpState {
     pending_async: Vec<PendingAsync>,
     timers: HashMap<TimerId, TimerEntry>,
     /// Timers created since the last [`take_new_timers`](Self::take_new_timers),
-    /// reported to `runtime` for scheduling: `(id, delay_ms, repeat)`.
-    new_timers: Vec<(TimerId, u64, bool)>,
+    /// reported to `runtime` for scheduling.
+    new_timers: Vec<NewTimer>,
+    /// What says when a timer was set. Without one, every timer is set at 0.
+    pub(crate) timer_clock: Option<TimerClock>,
     next_timer_id: TimerId,
     /// Promises rejected without a handler, keyed by identity hash so a later
     /// "handler added" event can revoke the entry. The promise is kept
@@ -437,6 +456,7 @@ impl OpState {
             pending_async: Vec::new(),
             timers: HashMap::new(),
             new_timers: Vec::new(),
+            timer_clock: None,
             next_timer_id: 1,
             unhandled_rejections: HashMap::new(),
             reported_rejections: std::collections::HashSet::new(),
@@ -500,7 +520,7 @@ impl OpState {
     }
 
     /// Drains timers created since the previous call.
-    pub(crate) fn take_new_timers(&mut self) -> Vec<(TimerId, u64, bool)> {
+    pub(crate) fn take_new_timers(&mut self) -> Vec<NewTimer> {
         std::mem::take(&mut self.new_timers)
     }
 
@@ -1572,7 +1592,13 @@ fn timer_set_inner(
                 context,
             },
         );
-        state.new_timers.push((id, delay_ms, repeat));
+        let set_at_us = state.timer_clock.as_ref().map_or(0, |clock| clock());
+        state.new_timers.push(NewTimer {
+            id,
+            delay_ms,
+            repeat,
+            set_at_us,
+        });
         id
     };
     rv.set(v8::Number::new(scope, id as f64).into());

@@ -10,7 +10,7 @@ use es_runtime_common::{CapabilitySet, IntoException, Limits, UncaughtError};
 use crate::convert::{describe_exception, marshal};
 use crate::error::{Error, Result};
 use crate::module::{ModuleEvalState, ModuleId, ModuleRegistry, ModuleRequest};
-use crate::op::{OpDecl, OpState, TimerId, install_op};
+use crate::op::{NewTimer, OpDecl, OpState, TimerClock, TimerId, install_op};
 use crate::value::Value;
 
 /// Calls a `WebAssembly.Module` reflection static (`imports`/`exports`) on
@@ -505,10 +505,14 @@ pub trait Engine {
     /// module is still compiling.
     fn has_pending_wasm(&self) -> bool;
 
-    /// Drains timers created by `setTimeout`/`setInterval` since the last call,
-    /// as `(id, delay_ms, repeat)`. The embedder/`runtime` owns scheduling; the
-    /// engine only holds the JS callbacks (ARCHITECTURE.md §5).
-    fn take_new_timers(&mut self) -> Vec<(TimerId, u64, bool)>;
+    /// Drains timers created by `setTimeout`/`setInterval` since the last call.
+    /// The embedder/`runtime` owns scheduling; the engine only holds the JS
+    /// callbacks (ARCHITECTURE.md §5).
+    fn take_new_timers(&mut self) -> Vec<NewTimer>;
+
+    /// Installs the clock that says when each timer was set
+    /// ([`NewTimer::set_at_us`]).
+    fn set_timer_clock(&mut self, clock: TimerClock);
 
     /// Invokes the JS callback registered for timer `id`. Returns `false` if no
     /// such timer is active (already cleared). One-shot timers are removed; the
@@ -1472,8 +1476,12 @@ impl Engine for V8Engine {
         self.op_state.borrow().pending_wasm > 0
     }
 
-    fn take_new_timers(&mut self) -> Vec<(TimerId, u64, bool)> {
+    fn take_new_timers(&mut self) -> Vec<NewTimer> {
         self.op_state.borrow_mut().take_new_timers()
+    }
+
+    fn set_timer_clock(&mut self, clock: TimerClock) {
+        self.op_state.borrow_mut().timer_clock = Some(clock);
     }
 
     fn fire_timer(&mut self, id: TimerId) -> bool {
@@ -1980,7 +1988,11 @@ mod tests {
                  setTimeout(() => {}, -5);",
             )
             .expect("eval");
-        let delays: Vec<u64> = engine.take_new_timers().iter().map(|t| t.1).collect();
+        let delays: Vec<u64> = engine
+            .take_new_timers()
+            .iter()
+            .map(|timer| timer.delay_ms)
+            .collect();
         assert_eq!(
             delays,
             vec![1, 1, 2_147_483_647, 1000, 0, 0, 0],
