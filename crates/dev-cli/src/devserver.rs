@@ -206,6 +206,8 @@ pub struct DevServer {
     /// arrives in between waits for it rather than meeting a 404 for a page
     /// that is about to exist.
     pub built: tokio::sync::watch::Receiver<bool>,
+    /// The path the site is served under, with a slash at both ends (D300).
+    pub base: String,
     /// The names this endpoint answers to (D257).
     pub hosts: AllowedHosts,
 }
@@ -428,7 +430,34 @@ async fn handle(mut stream: TcpStream, server: std::sync::Arc<DevServer>) {
     // built to load is shown the failure instead of a blank miss.
     let failure = server.error.borrow().clone();
     let failed = failure.as_deref().map(|message| Failed { message });
-    serve_file(&mut stream, root, &path, &head, server.miss, failed).await;
+    // Under its base a site has no other paths, as on the host it is deployed
+    // to; the base without its slash, and the root, lead to it.
+    let path = match path.strip_prefix(server.base.trim_end_matches('/')) {
+        Some(within) if within.starts_with('/') => within,
+        _ if path == "/" || format!("{path}/") == server.base => {
+            respond_error(
+                &mut stream,
+                "302 Found",
+                "",
+                head_only,
+                &[("Location", &server.base)],
+            )
+            .await;
+            return;
+        }
+        _ => {
+            respond_error(
+                &mut stream,
+                "404 Not Found",
+                &format!("this site is served under {}", server.base),
+                head_only,
+                &[],
+            )
+            .await;
+            return;
+        }
+    };
+    serve_file(&mut stream, root, path, &head, server.miss, failed).await;
 }
 
 /// The dev loop's last build failed with `message`.

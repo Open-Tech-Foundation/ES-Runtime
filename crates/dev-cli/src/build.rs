@@ -151,6 +151,8 @@ impl Format {
 
 /// What `esdev build` was asked to do.
 pub struct BuildConfig {
+    /// The path the output is served under (D300). `/` in the dev loop.
+    pub base: String,
     /// What to build, as written on the command line: the **entry module** for
     /// an application, the **source directory** for `--lib`.
     ///
@@ -291,8 +293,8 @@ pub const PUBLIC_PREFIX: &str = "PUBLIC_";
 /// `const { PUBLIC_API } = import.meta.env` works and does not become a read of
 /// something undefined. The bundler takes the longest match, so the object never
 /// shadows the property.
-pub fn env_defines(root: &Path, dev: bool) -> Result<Vec<(String, String)>, String> {
-    Ok(compile_env(public_env(root)?, dev))
+pub fn env_defines(root: &Path, dev: bool, base: &str) -> Result<Vec<(String, String)>, String> {
+    Ok(compile_env(public_env(root)?, dev, base))
 }
 
 /// The `PUBLIC_*` values a build compiles in: the project's `.env`, then the
@@ -334,10 +336,15 @@ pub fn public_env(root: &Path) -> Result<Vec<(String, String)>, String> {
 /// `import.meta.env` from the `PUBLIC_*` values a build was given, folded
 /// already (later sources won), plus the build's own mode. The one place the
 /// replacements are written, for `esdev build` and `runtime:build` alike.
-pub fn compile_env(mut values: Vec<(String, String)>, dev: bool) -> Vec<(String, String)> {
+pub fn compile_env(
+    mut values: Vec<(String, String)>,
+    dev: bool,
+    base: &str,
+) -> Vec<(String, String)> {
     values.retain(|(name, _)| name.starts_with(PUBLIC_PREFIX));
     let mode = if dev { "development" } else { "production" };
     values.push(("MODE".to_string(), mode.to_string()));
+    values.push(("BASE_URL".to_string(), base.to_string()));
 
     let mut defines: Vec<(String, String)> = values
         .iter()
@@ -1189,7 +1196,7 @@ pub async fn build(config: BuildConfig) -> Result<Built, String> {
         // `--lib` exists: which environment the code runs in is the consuming
         // build's to say, and a value compiled in here is one they cannot
         // change.
-        define.extend(env_defines(&cwd, config.dev)?);
+        define.extend(env_defines(&cwd, config.dev, &config.base)?);
         define
     };
     define.extend(config.defines);
@@ -1242,7 +1249,7 @@ pub async fn build(config: BuildConfig) -> Result<Built, String> {
     // inlined into a file they did not write.
     // The files the modules import: recorded as the graph is walked, written
     // once the whole build has succeeded.
-    let assets = crate::assets::Emitted::new();
+    let assets = crate::assets::Emitted::under(&config.base);
     let external = crate::bundler::External::when(move |specifier, _, _| {
         if specifier.starts_with("runtime:") {
             if let Ok(mut seen) = recorded.lock() {
@@ -1624,6 +1631,7 @@ pub async fn bundle_browser_entries(
     jsx_settings: crate::transform::JsxSettings,
     tsconfig: Option<PathBuf>,
     import_policy: Option<&Path>,
+    base: &str,
     plugins: &[std::sync::Arc<dyn crate::contract::Pass>],
 ) -> Result<BrowserBundle, String> {
     // Hashed for a deployment, stable for the dev loop — the same call `dev`
@@ -1713,7 +1721,7 @@ pub async fn bundle_browser_entries(
         build_warm(held, &key, root, out_dir, &options, minify, plugins).await?
     } else {
         let styles = crate::cssmodules::Collected::new();
-        let assets = crate::assets::Emitted::new();
+        let assets = crate::assets::Emitted::under(base);
         let graph = crate::policy::Graph::default();
         let mut bundler = crate::bundler::builder(
             &options,
@@ -2486,6 +2494,7 @@ pub async fn run(request: BuildRequest) -> Result<Vec<ServerOutput>, String> {
                 command: Some("build"),
                 platform: Some(config.platform.name()),
                 sourcemap: writes_maps(config.sourcemap.as_deref()),
+                base: Some(config.base.clone()),
                 ..crate::contract::Site::default()
             };
             config.plugins = host
@@ -2604,6 +2613,11 @@ async fn build_targets(
     // And what each `"then": "run"` step wrote, relative to the project: a
     // step is part of making the build, not part of what it made.
     let mut steps: Vec<PathBuf> = Vec::new();
+    // The dev loop serves from the root: what it serves is not the deployment.
+    let base = match project.dev {
+        Some(_) => "/",
+        None => settings.source.base.as_str(),
+    };
     for target in selected {
         // Where this build is, for the plugins to read (D148). Hot only for a
         // browser build in a hot loop: that is the one a page is running and
@@ -2623,6 +2637,7 @@ async fn build_targets(
             hot: project.dev.as_ref().is_some_and(|dev| dev.hot)
                 && platform == crate::config::Platform::Browser,
             sourcemap: writes_maps(sourcemap_for(target, project.dev.is_some()).as_deref()),
+            base: Some(base.to_string()),
         };
         let plugins = host
             .as_ref()
@@ -2631,7 +2646,7 @@ async fn build_targets(
         // The project's `.env` and the environment first, so a `define` in the
         // file or on the command line overrides one rather than fighting it.
         // The target's own already carry the command line's, after its own.
-        let mut defines = env_defines(&settings.source.root, project.dev.is_some())?;
+        let mut defines = env_defines(&settings.source.root, project.dev.is_some(), base)?;
         defines.extend(target.define.clone());
         let conditions = target.conditions.clone();
 
@@ -2670,6 +2685,7 @@ async fn build_targets(
                 settings.source.tsconfig.clone(),
                 settings.source.import_policy.as_deref(),
                 settings.source.subresource_integrity,
+                base,
             )
             .await
             .map_err(|e| format!("target \"{}\": {e}", target.name))?;
@@ -2718,6 +2734,7 @@ async fn build_targets(
             }
         };
         let built = build(BuildConfig {
+            base: base.to_string(),
             jsx: settings.source.jsx.clone(),
             tsconfig: settings.source.tsconfig.clone(),
             import_policy: settings.source.import_policy.clone(),
@@ -2854,6 +2871,7 @@ async fn build_targets(
             sourcemap: selected
                 .iter()
                 .any(|target| writes_maps(sourcemap_for(target, false).as_deref())),
+            base: Some(base.to_string()),
             ..crate::contract::Site::default()
         };
         finish(&host.passes(&site), &finished, &settings.source.root)
@@ -3232,6 +3250,7 @@ mod tests {
         std::fs::write(dir.join("index.html"), "<!DOCTYPE html>").expect("write");
 
         let config = BuildConfig {
+            base: "/".to_string(),
             jsx: crate::transform::JsxSettings::default(),
             tsconfig: None,
             import_policy: None,

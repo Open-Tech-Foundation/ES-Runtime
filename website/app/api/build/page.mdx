@@ -54,7 +54,7 @@ serve(output[0].code);      // never written to disk
 | `platform` | `"neutral" \| "browser" \| "node"` | Which environment the output runs in; decides `exports` conditions. Default `neutral`, which is what this runtime is. |
 | `resolve` | `{ alias, extensions, conditionNames, mainFields }` | Resolution. `conditionNames` is **appended** to the platform's, `mainFields` replaces them. |
 | `define` | `Record<string, string>` | Compile-time replacements. Wins over `mode`'s for the same name. |
-| `mode` | `"development" \| "production"` | Compiles [`import.meta.env`](/esdev/build/project#importmetaenv) in, as `esdev build` does: `MODE`, `DEV`, `PROD`, and `PUBLIC_*` from `.env` in `cwd`, then the environment. Read as the program: needs `--allow-read` for the file and `--allow-env` for the variables — a scoped `--allow-env=PUBLIC_API_URL` compiles in only that name. Omitted, nothing is compiled in. |
+| `mode` | `"development" \| "production"` | Compiles [`import.meta.env`](/esdev/build/project#importmetaenv) in, as `esdev build` does: `MODE`, `DEV`, `PROD`, `BASE_URL` (`"/"`), and `PUBLIC_*` from `.env` in `cwd`, then the environment. Read as the program: needs `--allow-read` for the file and `--allow-env` for the variables — a scoped `--allow-env=PUBLIC_API_URL` compiles in only that name. Omitted, nothing is compiled in. |
 | `plugins` | `PluginOption[]` | Plugins, nested lists of them, or promises of either; `null`, `undefined` and `false` are skipped. See below. |
 | `minify`, `treeshake` | `boolean` | |
 | `cwd` | `string` | Where the build runs. Defaults to the entry module's directory. |

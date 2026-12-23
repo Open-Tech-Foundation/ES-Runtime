@@ -63,6 +63,13 @@ pub struct Source {
     pub import_policy: Option<PathBuf>,
     /// Whether a release HTML build writes `integrity` attributes (D193).
     pub subresource_integrity: bool,
+    /// The path a release build is served under (D300).
+    #[serde(default = "root_base")]
+    pub base: String,
+}
+
+fn root_base() -> String {
+    "/".to_string()
 }
 
 /// A root `jsconfig.json` with no `tsconfig.json` beside it: what TypeScript's
@@ -115,6 +122,7 @@ impl Settings {
                 tsconfig: jsconfig(&project.dir),
                 import_policy: project.import_policy,
                 subresource_integrity: project.subresource_integrity,
+                base: project.base,
                 root: project.dir.clone(),
                 jsx: project.jsx,
                 alias: project.alias,
@@ -133,6 +141,7 @@ impl Settings {
             source: Source {
                 tsconfig: jsconfig(&root),
                 root,
+                base: root_base(),
                 ..Source::default()
             },
             targets: Vec::new(),
@@ -396,6 +405,7 @@ fn test_import_meta_env(root: &std::path::Path) -> Result<String, String> {
     object.insert("MODE".to_string(), "test".into());
     object.insert("DEV".to_string(), true.into());
     object.insert("PROD".to_string(), false.into());
+    object.insert("BASE_URL".to_string(), "/".into());
     Ok(serde_json::Value::Object(object).to_string())
 }
 

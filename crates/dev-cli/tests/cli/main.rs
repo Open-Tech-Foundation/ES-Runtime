@@ -551,6 +551,7 @@ mod alias_env;
 mod assets;
 mod bench;
 mod build;
+mod build_base;
 mod build_cjs;
 mod build_dts;
 mod build_lib;

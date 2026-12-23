@@ -155,9 +155,19 @@ fn misrooted(url: &str, root: &Path, assets: &[String]) -> Option<String> {
     if relative.is_empty() || !root.join(relative).is_file() {
         return None;
     }
+    (!is_copied(url, root, assets)).then(|| relative.to_string())
+}
+
+/// Whether the rooted `url` names a file `assets` puts in the output.
+fn is_copied(url: &str, root: &Path, assets: &[String]) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let relative = path.trim_start_matches('/');
+    if relative.is_empty() {
+        return false;
+    }
     // A file asset lands at the output root under its own *name*; a directory
     // asset lands as its contents, so a path inside it is a path from the root.
-    let copied = assets.iter().any(|asset| {
+    assets.iter().any(|asset| {
         let from = root.join(asset);
         if from.is_dir() {
             from.join(relative).exists()
@@ -167,8 +177,7 @@ fn misrooted(url: &str, root: &Path, assets: &[String]) -> Option<String> {
                 .is_some_and(|name| name == std::ffi::OsStr::new(relative))
                 && from.is_file()
         }
-    });
-    (!copied).then(|| relative.to_string())
+    })
 }
 
 /// The attribute a tag carries a reference in, and what that reference is.
@@ -243,7 +252,7 @@ fn discover(html: &str) -> Vec<Reference> {
 /// bytes are not the ones built. A tag that already carries `integrity` is
 /// left as its author wrote it, and so is one naming another origin, which the
 /// build did not write and cannot hash.
-pub fn with_integrity(html: &str, out_dir: &Path) -> Result<String, String> {
+pub fn with_integrity(html: &str, out_dir: &Path, served_under: &str) -> Result<String, String> {
     use base64::Engine as _;
     use sha2::{Digest, Sha384};
 
@@ -283,7 +292,8 @@ pub fn with_integrity(html: &str, out_dir: &Path) -> Result<String, String> {
         if path.starts_with("//") || path.contains(':') || path.is_empty() {
             continue;
         }
-        let file = out_dir.join(path.trim_start_matches('/'));
+        let within = path.strip_prefix(served_under).unwrap_or(path);
+        let file = out_dir.join(within.trim_start_matches('/'));
         let Ok(bytes) = std::fs::read(&file) else {
             continue;
         };
@@ -684,6 +694,7 @@ fn stylesheet(
     minify: bool,
     sources: &mut usize,
     written: &mut usize,
+    served_under: &str,
 ) -> Result<Vec<u8>, String> {
     let bundled = crate::css::build_source(path, source, minify)?;
     // The import policy holds a linked stylesheet as it holds the scripts: an
@@ -730,7 +741,10 @@ fn stylesheet(
             .map_err(|e| format!("cannot write {name}: {e}"))?;
         // Rooted, like every other URL this build writes, so it resolves the
         // same from a page at `/` and a page at `/posts/1`.
-        code = code.replace(&referenced.placeholder, &format!("/{ASSET_DIR}/{name}"));
+        code = code.replace(
+            &referenced.placeholder,
+            &format!("{served_under}{ASSET_DIR}/{name}"),
+        );
     }
 
     Ok(code.into_bytes())
@@ -760,6 +774,8 @@ pub async fn build(
     tsconfig: Option<std::path::PathBuf>,
     import_policy: Option<&Path>,
     subresource_integrity: bool,
+    // `build.base` (D300): what every URL this writes starts with.
+    served_under: &str,
 ) -> Result<(String, Vec<crate::contract::Output>), String> {
     let hash = dev.is_none();
     let entry = root.join(&target.entry);
@@ -808,6 +824,12 @@ pub async fn build(
                      serves it as it is.",
                     target.entry, reference.url,
                 ));
+            }
+            // A file this build puts at the output root moves with it. Any
+            // other rooted URL is the deployment's own, and stays as written.
+            if served_under != "/" && is_copied(&reference.url, root, copied_assets) {
+                let url = format!("{served_under}{}", reference.url.trim_start_matches('/'));
+                rewritten.push((reference, url));
             }
             continue;
         }
@@ -866,6 +888,7 @@ pub async fn build(
                             minify,
                             &mut styled,
                             &mut pulled_in,
+                            served_under,
                         )?,
                         path.with_extension("css"),
                     )
@@ -890,7 +913,7 @@ pub async fn build(
                     .map_err(|e| format!("cannot create {}: {e}", assets.display()))?;
                 std::fs::write(assets.join(&name), &bytes)
                     .map_err(|e| format!("cannot write {name}: {e}"))?;
-                rewritten.push((reference, format!("/{ASSET_DIR}/{name}")));
+                rewritten.push((reference, format!("{served_under}{ASSET_DIR}/{name}")));
             }
         }
     }
@@ -937,6 +960,7 @@ pub async fn build(
             jsx_settings.clone(),
             tsconfig.clone(),
             import_policy,
+            served_under,
             plugins,
         )
         .await?
@@ -964,7 +988,7 @@ pub async fn build(
                     .and_then(|s| s.to_str())
                     == Some(name.as_str())
         }) {
-            rewritten.push((reference, format!("/{ASSET_DIR}/{filename}")));
+            rewritten.push((reference, format!("{served_under}{ASSET_DIR}/{filename}")));
         }
     }
 
@@ -998,7 +1022,10 @@ pub async fn build(
                     .map_err(|e| format!("cannot create {}: {e}", assets.display()))?;
                 std::fs::write(assets.join(&name), &bytes)
                     .map_err(|e| format!("cannot write {name}: {e}"))?;
-                code = code.replace(&referenced.placeholder, &format!("/{ASSET_DIR}/{name}"));
+                code = code.replace(
+                    &referenced.placeholder,
+                    &format!("{served_under}{ASSET_DIR}/{name}"),
+                );
                 pulled_in += 1;
             }
             parts.push(code);
@@ -1015,7 +1042,7 @@ pub async fn build(
             .map_err(|e| format!("cannot write {name}: {e}"))?;
         styled += 1;
 
-        let link = format!("<link rel=\"stylesheet\" href=\"/{ASSET_DIR}/{name}\">");
+        let link = format!("<link rel=\"stylesheet\" href=\"{served_under}{ASSET_DIR}/{name}\">");
         match head_end(&document) {
             Some(at) => document.insert_str(at, &link),
             // A document with no `</head>` is one the browser will still give a
@@ -1065,7 +1092,7 @@ pub async fn build(
     // wrote is covered too. A release build only: the dev loop rewrites files
     // under a page that has already loaded them.
     if subresource_integrity && dev.is_none() {
-        document = with_integrity(&document, out_dir)?;
+        document = with_integrity(&document, out_dir, served_under)?;
     }
 
     if let Some(dev) = dev {
@@ -1776,7 +1803,7 @@ mod tests {
             r#"<script src="/assets/missing.js"></script>"#,
             r#"<script>var s = '<script src="/assets/a.js">';</script>"#,
         );
-        let written = with_integrity(html, &out).unwrap();
+        let written = with_integrity(html, &out, "/").unwrap();
         assert!(
             written.contains(&format!(r#"src="/assets/a.js" integrity="{a}"></script>"#)),
             "{written}"

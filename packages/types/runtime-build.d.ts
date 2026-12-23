@@ -99,8 +99,13 @@ declare module "runtime:build" {
      */
     readonly sourcemap: boolean;
     /**
+     * The path the output is served under: `build.base` in a release build,
+     * otherwise `/`. It starts and ends with a slash.
+     */
+    readonly base: string;
+    /**
      * On an `html` hook that is not ordered `pre`: what the build produced,
-     * with `fileName` relative to the output directory — the URL is `/` + it.
+     * with `fileName` relative to the output directory — the URL is `base` + it.
      * What a `modulepreload` for the chunks an entry imports is written from.
      */
     readonly bundle?: BundledFile[];

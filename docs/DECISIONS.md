@@ -5930,3 +5930,21 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Compared:** Vitest's watch mode also searches the module graph and reruns only the related tests.
 
 **Rejected:** rerunning failed files with every change, which makes one unrelated failure part of every save; `f` runs them.
+
+---
+
+### D300 — `build.base`: a release build served under a path · *Accepted (2026-12-23)*
+
+**Context:** every URL a build wrote started at `/`, so a site could not be deployed at `example.com/docs/` without rewriting its output.
+
+**Decision:**
+
+- **One key for the project, not one for each target.** A server target renders the URLs of the files its browser target wrote, and the two must agree.
+- **A path with a slash at both ends,** of characters that need no escaping, since it is written into HTML, CSS and JavaScript. Anything else is refused with the reason.
+- **What the build writes, and what it copies.** A rooted URL in the document gets the base when `public/` or `assets` holds that file. Any other is the deployment's own.
+- **Release builds only.** The dev loop serves from `/`, and `BASE_URL` says so there, so code that reads it works in both.
+- **`esdev preview` serves under it,** with a 404 beside it, because a URL that forgot the base is what a preview is for.
+
+**Compared:** Vite's `base` is also one key for the project, exposed as `import.meta.env.BASE_URL`. It applies to its dev server too, and takes a full URL or a relative base.
+
+**Rejected for now:** a full URL, for assets on another origin, and a relative base. Neither has been asked for, and both change what a server target may assume.

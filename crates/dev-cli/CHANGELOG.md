@@ -28,6 +28,10 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Added
 
+- **`build.base` serves a release build under a path (D300),** such as `/docs/`.
+  Every URL `esdev build` writes starts with it, `import.meta.env.BASE_URL` and a
+  plugin's `ctx.base` say what it is, and `esdev preview` serves the site there.
+
 - **A failed comparison shows what differs,** a line at a time, for objects,
   arrays, collections and text of several lines. The stack under it no longer
   lists the test runner's own frames.

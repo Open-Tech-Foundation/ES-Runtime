@@ -150,6 +150,9 @@ mod build {
                 object(keys::TARGET, target, "One thing the project builds."),
                 "Named outputs; `esdev build --target=<name>` builds one.",
             ),
+            "base" => string(
+                "The path a release build is served under, with a slash at both ends: `/docs/`. Default `/`.",
+            ),
             "importPolicy" => string("The dependency policy file every build is held to (D193)."),
             "subresourceIntegrity" => {
                 boolean("Add `integrity` to the tags a release HTML build writes.")

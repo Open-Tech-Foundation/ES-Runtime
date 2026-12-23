@@ -102,7 +102,11 @@ const SUFFIX_QUERY: &str = r"\?(?:[^#]*&)?(raw|url)(?:[=&#]|$)";
 /// [`crate::cssmodules::Collected`] is: a hook has nowhere to return something
 /// the bundle does not contain.
 #[derive(Debug, Default, Clone)]
-pub struct Emitted(Arc<Mutex<Vec<Asset>>>);
+pub struct Emitted {
+    files: Arc<Mutex<Vec<Asset>>>,
+    /// The path the output is served under, when it is not `/` (D300).
+    base: Option<String>,
+}
 
 /// One file a module imported.
 #[derive(Debug, Clone)]
@@ -118,8 +122,21 @@ impl Emitted {
         Self::default()
     }
 
+    /// Files served under `base`, a path with a slash at both ends.
+    pub fn under(base: &str) -> Self {
+        Self {
+            base: Some(base.to_string()),
+            ..Self::default()
+        }
+    }
+
+    /// The URL the file called `name` is served at.
+    fn url(&self, name: &str) -> String {
+        format!("{}{ASSET_DIR}/{name}", self.base.as_deref().unwrap_or("/"))
+    }
+
     fn record(&self, asset: Asset) {
-        if let Ok(mut held) = self.0.lock()
+        if let Ok(mut held) = self.files.lock()
             && !held.iter().any(|existing| existing.name == asset.name)
         {
             held.push(asset);
@@ -128,7 +145,10 @@ impl Emitted {
 
     /// Everything recorded so far.
     pub fn take(&self) -> Vec<Asset> {
-        self.0.lock().map(|held| held.clone()).unwrap_or_default()
+        self.files
+            .lock()
+            .map(|held| held.clone())
+            .unwrap_or_default()
     }
 
     /// Writes each recorded asset into `dir`, and reports how many.
@@ -291,7 +311,7 @@ impl contract::Pass for Assets {
                 // produces a string rather than a syntax error.
                 code: format!(
                     "export default {};\n",
-                    serde_json::Value::String(format!("/{ASSET_DIR}/{name}"))
+                    serde_json::Value::String(emitted.url(&name))
                 ),
                 module_type: Some("js".to_string()),
                 map: None,

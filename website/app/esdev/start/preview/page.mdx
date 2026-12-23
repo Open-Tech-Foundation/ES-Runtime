@@ -23,6 +23,9 @@ top-level `404.html` as the page when it has one. Responses support `ETag` and
 `Last-Modified` revalidation (`304`) and HTTP range requests (`206`, or `416`
 when a range cannot be satisfied).
 
+A project with a [`build.base`](/esdev/build/project#serving-under-a-path) is
+served under it, and `/` redirects there.
+
 ## Single-page apps
 
 A client-side router needs every route to load `index.html`. Pass `--spa` so

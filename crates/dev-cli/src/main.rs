@@ -1395,6 +1395,7 @@ fn parse_build(args: impl Iterator<Item = String>) -> Result<BuildRequest, Strin
     let settings = settings::Settings::load(None)?.with_alias(&alias);
     Ok(BuildRequest::Single(Box::new(build::EntryBuild {
         config: BuildConfig {
+            base: settings.source.base.clone(),
             jsx: settings.source.jsx.clone(),
             tsconfig: settings.source.tsconfig.clone(),
             import_policy: settings.source.import_policy.clone(),

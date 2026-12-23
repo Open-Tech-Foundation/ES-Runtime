@@ -280,13 +280,16 @@ pub struct Site {
     /// the module is about to run and its stack traces are mapped. A pass that
     /// returns none either way is not wrong, only unmapped.
     pub sourcemap: bool,
+    /// The path the output is served under, with a slash at both ends (D300).
+    /// `None` is `/`.
+    pub base: Option<String>,
 }
 
 impl Site {
-    /// The facts as the hook's context carries them. `hot` and `sourcemap` are
-    /// always present; the rest only when known, so a plugin reads absence, not `null`.
+    /// The facts as the hook's context carries them. `hot`, `sourcemap` and
+    /// `base` are always present; the rest only when known, so a plugin reads absence, not `null`.
     pub fn meta(&self) -> Vec<(String, Value)> {
-        let mut meta = Vec::with_capacity(5);
+        let mut meta = Vec::with_capacity(6);
         if let Some(command) = self.command {
             meta.push(("command".to_string(), Value::String(command.to_string())));
         }
@@ -298,6 +301,8 @@ impl Site {
         }
         meta.push(("hot".to_string(), Value::Bool(self.hot)));
         meta.push(("sourcemap".to_string(), Value::Bool(self.sourcemap)));
+        let base = self.base.as_deref().unwrap_or("/");
+        meta.push(("base".to_string(), Value::String(base.to_string())));
         meta
     }
 }

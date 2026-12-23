@@ -63,6 +63,9 @@ pub struct Project {
     /// Whether a release HTML build writes `integrity` attributes
     /// (`build.subresourceIntegrity`, D193).
     pub subresource_integrity: bool,
+    /// The path a release build is served under (`build.base`, D300): `/`, or
+    /// one that starts and ends with a slash.
+    pub base: String,
     /// The build targets, in name order.
     ///
     /// Sorted rather than left in the order they were written, because a JSON
@@ -475,7 +478,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "jsx",
 ];
 
-const BUILD_KEYS: &[&str] = &["targets", "importPolicy", "subresourceIntegrity"];
+const BUILD_KEYS: &[&str] = &["targets", "base", "importPolicy", "subresourceIntegrity"];
 const RESOLVE_KEYS: &[&str] = &["alias"];
 const DEV_KEYS: &[&str] = &["servers", "watch", "outDir", "targets", "allowedHosts"];
 const DEV_WATCH_KEYS: &[&str] = &["targets", "paths"];
@@ -726,6 +729,16 @@ pub fn parse(text: &str, dir: PathBuf, name: &str) -> Result<Option<Project>, St
             ));
         }
     };
+    let base = match build.and_then(|build| build.get("base")) {
+        None => "/".to_string(),
+        Some(Value::String(path)) if is_base(path) => path.clone(),
+        Some(_) => {
+            return Err(format!(
+                "{name}: `build.base` is the path the built site is served under, with a \
+                 slash at both ends: \"/docs/\""
+            ));
+        }
+    };
     // SRI on the tags a release HTML build writes (D193). Opt-in: a CDN that
     // rewrites files breaks it.
     let subresource_integrity = match build.and_then(|build| build.get("subresourceIntegrity")) {
@@ -740,6 +753,7 @@ pub fn parse(text: &str, dir: PathBuf, name: &str) -> Result<Option<Project>, St
     Ok(Some(Project {
         import_policy,
         subresource_integrity,
+        base,
         dir,
         targets,
         start,
@@ -2194,6 +2208,24 @@ fn known_keys(
     Ok(())
 }
 
+/// Whether `path` can be `build.base`: segments of characters a URL path takes
+/// as they are, between slashes. It is written into HTML, CSS and JavaScript,
+/// and none of them has to escape it.
+fn is_base(path: &str) -> bool {
+    path == "/"
+        || path
+            .strip_prefix('/')
+            .and_then(|path| path.strip_suffix('/'))
+            .is_some_and(|path| {
+                path.split('/').all(|part| {
+                    !matches!(part, "" | "." | "..")
+                        && part
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
+                })
+            })
+}
+
 /// The closest candidate to `word`, if one is close enough to be a typo of it.
 pub(crate) fn nearest<'a>(word: &str, candidates: &[&'a str]) -> Option<&'a str> {
     candidates
@@ -3245,6 +3277,29 @@ mod tests {
         let err = read(r#"{ "build": { "targets": { }"#).expect_err("refused");
         assert!(err.contains("not valid JSON"), "{err}");
         assert!(err.contains("read as data"), "{err}");
+    }
+
+    #[test]
+    fn a_base_is_a_path_between_slashes() {
+        for good in ["/", "/docs/", "/a/b-1.2/"] {
+            assert!(is_base(good), "{good}");
+        }
+        for bad in [
+            "",
+            "docs",
+            "/docs",
+            "docs/",
+            "//",
+            "/a//b/",
+            "/../",
+            "/a b/",
+            "/\"/",
+            "https://x/",
+        ] {
+            assert!(!is_base(bad), "{bad}");
+        }
+        let err = read(r#"{ "build": { "base": "docs", "targets": { "a": { "entry": "a.js", "out": "o.js" } } } }"#).expect_err("refused");
+        assert!(err.contains("slash at both ends"), "{err}");
     }
 
     /// Comments and trailing commas, as tsconfig.json takes them.

@@ -27,6 +27,8 @@ interface ImportMetaEnv {
   readonly DEV: boolean;
   /** `true` in a release build. */
   readonly PROD: boolean;
+  /** Where the site is served from: `build.base` in a release build, otherwise `/`. */
+  readonly BASE_URL: string;
   /** A `PUBLIC_*` variable the build was given, or `undefined`. */
   readonly [name: `PUBLIC_${string}`]: string | undefined;
 }

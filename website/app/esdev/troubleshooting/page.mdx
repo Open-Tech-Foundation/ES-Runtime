@@ -1,0 +1,101 @@
+---
+title: Troubleshooting
+description: Common problems with the dev loop, tests and builds, and what to do about each.
+---
+
+# Troubleshooting
+
+## The dev loop
+
+### The port is in use
+
+`esdev start` takes a free port when the one in `esdev.json` is busy, and says
+which. With `--port=<n>` it stops instead, because you asked for that one. Find
+what holds a port with `lsof -i :5173`, or `netstat -ano` on Windows.
+
+### "esdev does not answer to the name…"
+
+esdev answers to `localhost`, names under `.localhost` and IP addresses. Add any
+other name, such as a tunnel's, to
+[`dev.allowedHosts`](/esdev/start#which-names-it-answers-to).
+
+### Nothing answers from a container, a phone or another machine
+
+esdev listens on `localhost` only. Run `esdev start --host`, and open the
+**Network** address it prints. In a container, map the port as well.
+
+### The page does not update when a file is saved
+
+- **The page reloads instead of updating in place.** The line under the update
+  says why. Usually no module [accepts the change](/esdev/start/hmr).
+- **Behind a proxy,** updates use a WebSocket on the page's own address, so the
+  proxy has to pass WebSocket upgrades.
+- **The page comes from your own server in a container.** esdev sends updates on
+  a separate port that it chooses, which the container does not map. Refresh by
+  hand, or run `esdev start` outside the container.
+- **Saves are not noticed at all.** Network folders and some container mounts do
+  not report changes. Keep the source on a local disk.
+
+### The page needs HTTPS
+
+Browsers treat `http://localhost` as secure, so service workers, passkeys and
+the clipboard work there without a certificate. `esdev start` has no HTTPS of
+its own. For another device or a real host name, put a tunnel or a proxy with a
+certificate in front, and add its name to `dev.allowedHosts`.
+
+## Tests
+
+### A run never ends
+
+A test that is waiting for something that never happens holds its file. Set a
+limit, and the report names the test:
+
+```sh
+esdev test --timeout=5000
+```
+
+Timers and servers left open by a test that has finished do not hold it. See
+[A file that does not end](/esdev/test/running#a-file-that-does-not-end).
+
+### Snapshots fail in CI and pass locally
+
+A new snapshot is written locally and refused in CI, which esdev recognises by
+the `CI` variable. Commit the snapshot files. If your shell sets `CI=1`, a local
+run behaves like CI too.
+
+### `document is not defined`
+
+The file was run without a DOM. Use `--dom`, or name the files in `test.dom`. See
+[DOM testing](/esdev/test/dom).
+
+### A type error in a test is not reported
+
+`esdev test` does not check types. Run `esdev test --typecheck`, and make sure
+`tsconfig.json` includes the test files.
+
+## Builds
+
+### "cannot find package"
+
+The package is not in `node_modules`. Install it, and run esdev from the folder
+that has the `package.json`.
+
+### A script in `index.html` is refused or missing
+
+Write `./src/main.ts`. A path that starts with `/` is left as it is, for files
+the deployment serves.
+
+### Assets are missing when the site is not at the root of its domain
+
+Set [`build.base`](/esdev/build/project#serving-under-a-path) to the path the
+site is served under.
+
+### It works in `esdev` and fails in `esrun`
+
+`esdev` allows everything and `esrun` allows nothing by default. The error names
+the permission. `esdev --trace-permissions` prints
+[the whole line](/esdev/permissions).
+
+### `Cannot find module` for a file a plugin handles
+
+Only the type checker is complaining. [Declare the module](/esdev/typescript#modules-a-plugin-provides).

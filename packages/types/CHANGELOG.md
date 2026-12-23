@@ -16,6 +16,8 @@ itself.
 ### Added
 
 - `sourcemap` on `PluginContext`: whether a `map` a hook returns is used.
+- `base` on `PluginContext`, and `BASE_URL` on `import.meta.env`: the path a build
+  is served under.
 
 ## [0.27.0] - 2026-12-22
 

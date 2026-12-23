@@ -1572,6 +1572,7 @@ mod tests {
                 root: PathBuf::from("/p"),
                 import_policy: Some(PathBuf::from("/p/import-policy.json")),
                 subresource_integrity: true,
+                base: "/docs/".to_string(),
                 jsx: crate::transform::JsxSettings {
                     function: Some(crate::transform::JsxFunction::InScope {
                         factory: "h".to_string(),

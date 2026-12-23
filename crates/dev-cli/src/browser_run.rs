@@ -518,6 +518,7 @@ impl Job {
             source.tsconfig.clone(),
             // A test page is not shipped (D193).
             None,
+            "/",
             &passes,
         )
         .await?;

@@ -1,0 +1,97 @@
+---
+title: Your first app
+description: Create a small JSON API, change it, test it, build it, and run the build with only the permissions it needs.
+---
+
+# Your first app
+
+This builds a small JSON API from nothing to a running deployment. It needs
+`esdev` and `esrun` ([install](/docs/install)) and a package manager.
+
+## 1. Create it
+
+```sh
+esdev create hello-api --template=api --install
+cd hello-api
+```
+
+`src/server.ts` starts the server, `src/hello.ts` holds the greeting, and
+`esdev.json` says what to build and which port to use.
+
+## 2. Run it
+
+```sh
+npm run dev
+```
+
+Open `http://localhost:3000`. It answers `{"message":"Hello, world!"}`.
+
+Leave it running. esdev rebuilds and restarts the server on every save.
+
+## 3. Add a route
+
+Replace `src/server.ts` with this, and save:
+
+```ts
+import { serve } from "runtime:http";
+import { env, unmask } from "runtime:process";
+import { hello } from "./hello.ts";
+
+const port = Number(unmask(env.PORT ?? "3000"));
+
+const server = serve({ port }, (request) => {
+  const { pathname } = new URL(request.url);
+  const name = pathname.match(/^\/hello\/(\w+)$/)?.[1];
+  if (name) return Response.json(hello(name));
+  return Response.json({ error: "not found" }, { status: 404 });
+});
+
+console.log(`listening on http://localhost:${(await server.addr).port}`);
+```
+
+`http://localhost:3000/hello/ada` now greets Ada, and any other path is a 404.
+
+## 4. Test it
+
+Add a case to `src/hello.test.ts`:
+
+```ts
+test("greets somebody else", () => {
+  expect(hello("ada")).toEqual({ message: "Hello, ada!" });
+});
+```
+
+```sh
+npm test
+```
+
+`npm test -- --watch` keeps the tests running as you edit. When one fails, it
+shows the line and what differed.
+
+## 5. Build it
+
+```sh
+npm run build
+```
+
+This writes `dist/server.js`, one file with everything it imports.
+
+## 6. Run the build
+
+`esrun` runs the build in production. It gives a program no access to the
+machine unless the command line says so:
+
+```sh
+esrun --allow-listen=0.0.0.0:3000 --allow-env=PORT dist/server.js
+```
+
+This program may listen on one port and read one variable, and nothing else.
+`npm start` runs the same line. To find the line for a program of your own, see
+[Tracing permissions](/esdev/permissions).
+
+## Next
+
+- [Deployment](/docs/deployment): containers, systemd and TLS.
+- [The dev loop](/esdev/start): pages, several servers, and a proxy between them.
+- [Writing tests](/esdev/test/writing).
+- [`runtime:http`](/api/http): the server's options.

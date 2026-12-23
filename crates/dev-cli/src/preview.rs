@@ -99,6 +99,15 @@ pub async fn run(config: PreviewConfig) -> Result<(), String> {
         ));
     }
 
+    // `--dir` may name a site this project's settings say nothing about.
+    let real = |dir: &std::path::Path| es_runtime_default_providers::path::canonicalize(dir).ok();
+    let base = match &config.dir {
+        Some(_) if directory(&project).is_ok_and(|own| real(&own) == real(&dir)) => {
+            project.source.base.clone()
+        }
+        Some(_) => "/".to_string(),
+        None => project.source.base.clone(),
+    };
     let (listener, port) = bind(config.port)?;
     // The listener was bound with std, and tokio refuses a blocking socket.
     listener
@@ -123,6 +132,7 @@ pub async fn run(config: PreviewConfig) -> Result<(), String> {
             crate::devserver::Miss::Static
         },
         built,
+        base: base.clone(),
         hosts: crate::devserver::AllowedHosts::new(&project.start.allowed_hosts),
     });
 
@@ -133,7 +143,7 @@ pub async fn run(config: PreviewConfig) -> Result<(), String> {
         "{} {} {}",
         paint.green("preview"),
         paint.dim("→"),
-        paint.cyan(format!("http://localhost:{port}/")),
+        paint.cyan(format!("http://localhost:{port}{base}")),
     );
     eprintln!(
         "{}",

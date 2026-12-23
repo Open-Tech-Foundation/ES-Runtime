@@ -46,7 +46,8 @@ selects the test that imports it as `@/db`.
 
 A test and the source it imports read `import.meta.env` as a bundle does:
 `PUBLIC_*` from `.env`, then the shell, compiled in by esdev. `MODE` is
-`"test"`, `DEV` is `true` and `PROD` is `false`. Anything else, a secret
+`"test"`, `DEV` is `true`, `PROD` is `false` and
+`BASE_URL` is `"/"`. Anything else, a secret
 included, is not there to read. See [`import.meta.env`](/esdev/build/project#importmetaenv).
 
 ## CommonJS packages

@@ -651,7 +651,7 @@ async fn defines(
             None => folded.push((name, value)),
         }
     }
-    let mut all = crate::build::compile_env(folded, dev);
+    let mut all = crate::build::compile_env(folded, dev, "/");
     all.retain(|(name, _)| !own.iter().any(|(mine, _)| mine == name));
     all.extend(own);
     Ok(all)

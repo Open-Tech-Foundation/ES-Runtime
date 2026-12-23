@@ -10,8 +10,10 @@ const NAV = [
     title: "Getting started",
     items: [
       { title: "Overview", path: "/esdev" },
+      { title: "Your first app", path: "/esdev/tutorial" },
       { title: "Starting a project", path: "/esdev/create" },
       { title: "TypeScript setup", path: "/esdev/typescript" },
+      { title: "From Vite, Vitest or Jest", path: "/esdev/migration" },
     ],
   },
   {
@@ -72,6 +74,7 @@ const NAV = [
     items: [
       { title: "Debugging", path: "/esdev/debugging" },
       { title: "Tracing permissions", path: "/esdev/permissions" },
+      { title: "Troubleshooting", path: "/esdev/troubleshooting" },
     ],
   },
 ];

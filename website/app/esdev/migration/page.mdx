@@ -1,0 +1,94 @@
+---
+title: Moving from Vite, Vitest or Jest
+description: What each Vite, Vitest and Jest setting and API becomes in esdev, and what has no equivalent.
+---
+
+# Moving from Vite, Vitest or Jest
+
+To move the application code itself from Node.js, Bun or Deno, see the
+[migration guide](/docs/migration).
+
+## From Vite
+
+`esdev.json` replaces `vite.config.js`. It is data, so settings that were
+computed in JavaScript become fixed values or a [plugin](/esdev/plugins).
+
+`index.html` stays the entry, with one change: write `./src/main.ts`, not
+`/src/main.ts`. A path that starts with `/` is a URL your deployment serves, and
+esdev leaves it alone.
+
+| Vite | esdev |
+| --- | --- |
+| `vite` | `esdev start` |
+| `vite build` | `esdev build` |
+| `vite preview` | `esdev preview`, with `--spa` for a client-side router |
+| `build.outDir` | A [target's](/esdev/build/project#target-options) `outDir` |
+| `base` | [`build.base`](/esdev/build/project#serving-under-a-path), for release builds |
+| `publicDir` | `public/`, or a target's `assets` |
+| `resolve.alias` | [`resolve.alias`](/esdev/build/project#aliases) |
+| `define` | A target's `define` |
+| `server.port` | `dev.servers.web.port` |
+| `server.proxy` | `dev.servers.web.proxy` ([The gateway](/esdev/start#the-gateway-proxy)) |
+| `server.allowedHosts` | `dev.allowedHosts` |
+| `VITE_*` in `import.meta.env` | `PUBLIC_*` ([`import.meta.env`](/esdev/build/project#importmetaenv)) |
+| `import.meta.hot` | The same object ([Hot module replacement](/esdev/start/hmr)) |
+| `*.module.css` | The same ([CSS](/esdev/build/css)) |
+
+These have no equivalent:
+
+- **Vite and Rollup plugins.** esdev has a hook contract of its own. See
+  [Writing a plugin](/esdev/plugins).
+- **`?raw` and `?url` imports.** Importing an image or a font gives its URL
+  without a suffix. For a file as text, use a plugin.
+- **`import.meta.glob`.** Import the files by name, or write a plugin that lists
+  them.
+- **Sass and Less without a plugin.** See
+  [the example](/esdev/build/browser).
+
+## From Vitest or Jest
+
+Test files are found by name, `*.test.*` and `*.spec.*`. Nothing is global, so
+each file imports what it uses:
+
+```diff
+- import { describe, expect, it, vi } from "vitest";
++ import { describe, expect, it, mock, clock } from "runtime:test";
+```
+
+`describe`, `it`, `test`, the hooks and the `expect` matchers keep their names
+and arguments. Mocks and timers move to two objects:
+
+| Vitest (`vi`) and Jest (`jest`) | esdev |
+| --- | --- |
+| `fn()` | `mock.fn()` |
+| `spyOn(object, "method")` | `mock.spyOn(object, "method")` |
+| `vi.mock(path, factory)`, `jest.mock(path, factory)` | `mock.module(path, factory)` ([rules](/esdev/test/mocks#mocking-a-module)) |
+| `vi.importActual(path)`, `jest.requireActual(path)` | `mock.importActual(path)` |
+| `restoreAllMocks()` | `mock.restoreAll()` |
+| `vi.stubGlobal(name, value)` | `mock.global(name, value)` |
+| `vi.stubEnv(name, value)` | `mock.env(name, value)` |
+| `useFakeTimers()`, `useRealTimers()` | `clock.freeze()`, `clock.release()` |
+| `advanceTimersByTime(ms)` | `clock.advance(ms)` |
+| `advanceTimersByTimeAsync(ms)` | `clock.advanceAsync(ms)` |
+| `runAllTimers()` | `clock.runAll()` |
+| `setSystemTime(date)` | `clock.setSystemTime(date)` |
+
+Settings move to `test` in `esdev.json`:
+
+| Vitest or Jest | esdev |
+| --- | --- |
+| `setupFiles`, `setupFilesAfterEach` | `test.setup` |
+| `globalSetup` | `test.globalSetup` |
+| `environment: "jsdom"` | `test.dom`, or `--dom` ([DOM testing](/esdev/test/dom)) |
+| `moduleNameMapper` | `resolve.alias` |
+| `transform` | Not needed for TypeScript and JSX; a plugin for anything else |
+| `-u` | `-u` |
+| `testTimeout` | A test's own `timeout`; `test.timeout` limits a whole file |
+
+Three things behave differently:
+
+- **`esdev test` runs once.** Add `--watch` to keep it running.
+- **Each file is a process.** Relative file paths start from
+  [the test file's folder](/esdev/test/running#relative-paths).
+- **Some snapshots are written more precisely.** See
+  [Snapshots](/esdev/test/snapshots#coming-from-jest-or-vitest).

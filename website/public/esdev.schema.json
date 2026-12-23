@@ -153,6 +153,10 @@
           },
           "description": "Named outputs; `esdev build --target=<name>` builds one."
         },
+        "base": {
+          "type": "string",
+          "description": "The path a release build is served under, with a slash at both ends: `/docs/`. Default `/`."
+        },
         "importPolicy": {
           "type": "string",
           "description": "The dependency policy file every build is held to (D193)."

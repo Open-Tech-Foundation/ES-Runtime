@@ -37,6 +37,29 @@ the file itself, with reasons the schema cannot give.
 every build is held to, and `build.subresourceIntegrity: true` adds
 `integrity` attributes to the tags a release HTML build writes.
 
+### Serving under a path
+
+A site at `https://example.com/docs/` rather than at the root of a domain names
+that path, with a slash at both ends:
+
+```json
+{ "build": { "base": "/docs/", "targets": { ... } } }
+```
+
+`esdev build` starts every URL it writes with it: scripts, stylesheets, their
+`url()`s, imported assets, and the files from `public/` that `index.html` names.
+Other rooted URLs in the document are left as written. Your own code reads the
+path from `import.meta.env.BASE_URL`, for a router's base or a link:
+
+```js
+const router = createRouter({ base: import.meta.env.BASE_URL });
+```
+
+It applies to release builds. `esdev start` serves from `/`, and `BASE_URL` is
+`"/"` there. [`esdev preview`](/esdev/start/preview) serves the release under its
+base. A server you write receives the path in each request, unless the proxy in
+front of it removes it.
+
 `dev.servers` names each service the dev loop runs or serves, on its own port
 — see [What runs](/esdev/start#what-runs-devservers). A top-level
 `permissions` block is rejected: development permissions come from esdev, and
@@ -211,6 +234,7 @@ if (import.meta.env.DEV) { /* development-only code */ }
 | --- | --- |
 | **`PUBLIC_` only** | Everything else stays out of the artifact. A secret is read at run time through [`runtime:process`](/api/process) |
 | **`.env`, then the environment** | A variable exported in the shell beats the file — CI needs that way round |
+| **`BASE_URL`** | [`build.base`](#serving-under-a-path) in a release build, `"/"` otherwise |
 | **`MODE`, `DEV`, `PROD`** | `"development"`/`"production"`, and two booleans, from the build itself; `esdev test` gives `"test"` ([Imports](/esdev/test/imports#importmetaenv)) |
 | **The object too** | `const { PUBLIC_API_URL } = import.meta.env` works; it is replaced whole |
 | **Not in `--lib`** | Which environment the code runs in is the consuming build's to say |
