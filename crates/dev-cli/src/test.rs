@@ -1051,7 +1051,11 @@ pub async fn watch(root: &Path, config: &TestConfig, exe: &Path) -> Result<Watch
                         if burst.contains(&Change::Project) {
                             return Ok(WatchEnd::Restart(keys.map(crate::watch_keys::Keys::handover)));
                         }
-                        break 'idle Pass::Reached(sources(burst));
+                        let changed = worth_a_run(root, config, sources(burst));
+                        if changed.is_empty() {
+                            continue;
+                        }
+                        break 'idle Pass::Reached(changed);
                     }
                     () = &mut stop => return Ok(WatchEnd::Stopped),
                     () = next_resume(&mut resumed) => {
@@ -1121,20 +1125,50 @@ pub fn reached_by(
     tests: Vec<PathBuf>,
     changed: &[PathBuf],
 ) -> Vec<PathBuf> {
+    use crate::related::Doubt;
+
     let setup = config.modules_for_every_file(root);
-    let affected = |changed: &[PathBuf]| {
-        crate::related::affected(root, &config.run.source, &tests, &setup, changed)
-    };
-    let data = changed
-        .iter()
-        .filter(|path| oxc::span::SourceType::from_path(path).is_err());
+    let dom_for = |file: &Path| config.has_document(file);
+    let mut related = crate::related::Related::new(root, &config.run.source, &setup, &dom_for);
+    let data = changed.iter().filter(|path| {
+        crate::watch::is_interesting(path, root) && oxc::span::SourceType::from_path(path).is_err()
+    });
     for path in data {
-        match affected(std::slice::from_ref(path)) {
+        match related.affected(&tests, std::slice::from_ref(path), Doubt::Leave) {
             Ok(files) if !files.is_empty() => {}
             _ => return tests,
         }
     }
-    affected(changed).unwrap_or_else(|_| tests.clone())
+    related
+        .affected(&tests, changed, Doubt::Take)
+        .unwrap_or(tests)
+}
+
+/// Those of `changed` a watching run answers to: every module and data file,
+/// and a file of another kind only when a test is made from it (D301). A test
+/// may write any number of those, and a run for each would never end.
+pub fn worth_a_run(root: &Path, config: &TestConfig, changed: Vec<PathBuf>) -> Vec<PathBuf> {
+    let other = |path: &PathBuf| crate::watch::is_other(path, root);
+    if !changed.iter().any(other) {
+        return changed;
+    }
+    let tests = discover(root, &[]);
+    let setup = config.modules_for_every_file(root);
+    let dom_for = |file: &Path| config.has_document(file);
+    let mut related = crate::related::Related::new(root, &config.run.source, &setup, &dom_for);
+    changed
+        .into_iter()
+        .filter(|path| {
+            !other(path)
+                || related
+                    .affected(
+                        &tests,
+                        std::slice::from_ref(path),
+                        crate::related::Doubt::Leave,
+                    )
+                    .is_ok_and(|files| !files.is_empty())
+        })
+        .collect()
 }
 
 /// The files a burst of changes names, once each. None of it is the project
@@ -1382,6 +1416,11 @@ pub enum WatchEnd {
 }
 
 impl TestConfig {
+    /// Whether `file` runs against a document: esdev's, or a browser's.
+    pub fn has_document(&self, file: &Path) -> bool {
+        self.browser.is_some() || self.run.dom_for(file)
+    }
+
     /// The modules every test file runs with: a change they reach, reaches all.
     pub fn modules_for_every_file(&self, root: &Path) -> Vec<PathBuf> {
         self.run
@@ -1449,7 +1488,9 @@ pub fn change_watcher(
                 .paths
                 .iter()
                 .filter(|path| {
-                    crate::watch::is_interesting(path, &scope) && edits.is_edit(&event.kind, path)
+                    (crate::watch::is_interesting(path, &scope)
+                        || crate::watch::is_other(path, &scope))
+                        && edits.is_edit(&event.kind, path)
                 })
                 .cloned()
                 .collect();

@@ -2166,3 +2166,211 @@ export default {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A plugin that makes up `@routes` from the pages in `app/`, compiles `.page`
+/// files, and swaps a package for its server entry.
+fn routes_project(name: &str) -> PathBuf {
+    let dir = build_dir(name);
+    for folder in ["app", "lib", "node_modules/kit"] {
+        std::fs::create_dir_all(dir.join(folder)).expect("create folder");
+    }
+    write_in(
+        &dir,
+        "routes.mjs",
+        r#"import { file, readDir } from "runtime:fs";
+import { fromFileURL } from "runtime:path";
+const app = fromFileURL(import.meta.resolve("./app")).replaceAll("\\", "/");
+let prefix;
+export default () => ({
+  name: "routes",
+  start: { async handler(ctx) {
+    ctx.warn("started");
+    prefix = (await file(app + "/../prefix.txt").text()).trim();
+    return { dependsOn: ["prefix.txt"] };
+  } },
+  resolve: { filter: { id: ["@routes", "kit"] }, async handler(source, importer, ctx) {
+    if (source === "@routes") return { id: "@routes" };
+    return ctx.resolve("kit/server", importer, { skipSelf: true });
+  } },
+  load: { filter: { id: /^@routes$|\.page$/ }, async handler(id) {
+    if (id.endsWith(".page")) {
+      const [text, other] = (await file(id).text()).trim().split("|");
+      if (text === "broken") throw new Error("a broken page");
+      return { type: "js", code: (other ? `import ${JSON.stringify(other)};` : "") + `export default ${JSON.stringify(text)}` };
+    }
+    const names = (await readDir(app)).map((entry) => entry.name).filter((name) => name.endsWith(".page")).sort();
+    const nav = await file(app + "/nav.txt").text();
+    return {
+      type: "js",
+      code: names.map((name, i) => `import p${i} from ${JSON.stringify(app + "/" + name)};`).join("") +
+        `export const pages = [${names.map((_, i) => "p" + i)}].join(); export const nav = ${JSON.stringify(prefix + nav.trim())};`,
+      dependsOn: [app + "/nav.txt"],
+    };
+  } },
+});
+"#,
+    );
+    write_in(&dir, "esdev.json", r#"{ "plugins": ["./routes.mjs"] }"#);
+    write_in(&dir, "prefix.txt", "at-");
+    write_in(&dir, "app/nav.txt", "nav1");
+    write_in(&dir, "app/a.page", "a1|../lib/deep.js");
+    write_in(&dir, "lib/deep.js", "export const deep = 1;\n");
+    write_in(&dir, "lib/alone.js", "export const alone = 1;\n");
+    write_in(
+        &dir,
+        "node_modules/kit/package.json",
+        r#"{ "name": "kit", "type": "module", "exports": { ".": "./client.js", "./server": "./server.js" } }"#,
+    );
+    write_in(
+        &dir,
+        "node_modules/kit/client.js",
+        "export const kit = 'client';\n",
+    );
+    write_in(
+        &dir,
+        "node_modules/kit/server.js",
+        "export const kit = 'server';\nexport { pages } from '@routes';\n",
+    );
+    write_in(
+        &dir,
+        "routes.test.js",
+        "import { test } from 'runtime:test';\nimport { nav, pages } from '@routes';\n\
+         test('routes', () => console.log('SAW', pages, nav));\n",
+    );
+    write_in(
+        &dir,
+        "kit.test.js",
+        "import { test } from 'runtime:test';\nimport { kit, pages } from 'kit';\n\
+         test('kit', () => console.log('KIT', kit, pages));\n",
+    );
+    write_in(
+        &dir,
+        "plain.test.js",
+        "import { test } from 'runtime:test';\ntest('plain', () => {});\n",
+    );
+    dir
+}
+
+/// `--related` follows what a plugin answers: a module it makes up, what that
+/// imports, a file it compiles, and files it only read (D301). Each selected
+/// nothing, so the run passed without running the test the change broke.
+#[test]
+fn a_change_is_followed_through_the_plugins() {
+    let dir = routes_project("p_plugins_follow");
+    let related = |named: &str| {
+        let out = esdev_in(&dir)
+            .args(["test", "--related", named])
+            .output()
+            .expect("spawn esdev test");
+        assert!(
+            out.status.success(),
+            "{named}: {}{}",
+            stdout(&out),
+            stderr(&out)
+        );
+        let text = stdout(&out);
+        ["routes.test.js", "kit.test.js", "plain.test.js"].map(|file| text.contains(file))
+    };
+    // Through the virtual module — and through a package that imports it.
+    for named in ["app/a.page", "lib/deep.js", "app/nav.txt"] {
+        assert_eq!(related(named), [true, true, false], "{named}");
+    }
+    // What `start` read is read for the whole run.
+    assert_eq!(related("prefix.txt"), [true, true, true]);
+    assert_eq!(related("lib/alone.js"), [false, false, false]);
+    // A page that is gone is in no module a plugin generates now.
+    std::fs::remove_file(dir.join("app/a.page")).expect("remove");
+    assert_eq!(related("app/a.page"), [true, true, false]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A test whose imports a plugin fails on is run rather than left out: what it
+/// would have reached is not known.
+#[test]
+fn a_test_a_plugin_fails_on_is_not_left_out() {
+    let dir = routes_project("p_plugins_follow_broken");
+    write_in(&dir, "app/b.page", "broken");
+    let out = esdev_in(&dir)
+        .args(["test", "--related", "lib/alone.js"])
+        .output()
+        .expect("spawn esdev test");
+    assert!(!out.status.success(), "{}", stdout(&out));
+    let text = format!("{}{}", stdout(&out), stderr(&out));
+    assert!(text.contains("a broken page"), "{text}");
+    assert!(!text.contains("plain.test.js"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `start` runs before the modules load, and `ctx.resolve()` finds a package,
+/// in every kind of unbundled run as in a build (D301).
+#[test]
+fn start_and_ctx_resolve_work_unbundled() {
+    let dir = routes_project("p_plugins_start");
+    write_in(
+        &dir,
+        "app.js",
+        "import { kit } from 'kit';\nimport { nav } from '@routes';\nconsole.log('RAN', kit, nav);\n",
+    );
+    let ran = esdev_in(&dir).arg("app.js").output().expect("spawn esdev");
+    assert!(
+        stdout(&ran).contains("RAN server at-nav1"),
+        "{}{}",
+        stdout(&ran),
+        stderr(&ran)
+    );
+    for mode in [
+        &["test"][..],
+        &["test", "--dom"],
+        &["test", "--isolation=none"],
+    ] {
+        let out = esdev_in(&dir)
+            .args(mode)
+            .output()
+            .expect("spawn esdev test");
+        let text = format!("{}{}", stdout(&out), stderr(&out));
+        assert!(out.status.success(), "{mode:?}: {text}");
+        assert!(text.contains("KIT server a1"), "{mode:?}: {text}");
+        assert!(text.contains("SAW a1 at-nav1"), "{mode:?}: {text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Another plugin's `resolve` is asked too, and two that both skip themselves
+/// do not ask each other for ever. One that forgets to skip is told.
+#[test]
+fn ctx_resolve_asks_the_other_plugins_unbundled() {
+    let dir = build_dir("p_plugins_resolve_chain");
+    write_in(
+        &dir,
+        "chain.mjs",
+        "const ask = (name) => ({ name, resolve: { filter: { id: 'thing' }, \
+           handler: (source, importer, ctx) => ctx.resolve(source, importer, { skipSelf: true }) } });\n\
+         export default () => [ask('one'), ask('two'), { name: 'three', resolve: { order: 'post', \
+           filter: { id: 'thing' }, handler: () => ({ id: 'made-up' }) }, \
+           load: { filter: { id: 'made-up' }, handler: () => ({ code: 'export default 7', type: 'js' }) } }];\n\
+         export const forgets = () => ({ name: 'forgets', resolve: { filter: { id: 'thing' }, \
+           handler: (source, importer, ctx) => ctx.resolve(source, importer) } });\n",
+    );
+    write_in(
+        &dir,
+        "app.js",
+        "import thing from 'thing';\nconsole.log('GOT', thing);\n",
+    );
+    write_in(&dir, "esdev.json", r#"{ "plugins": ["./chain.mjs"] }"#);
+    let out = esdev_in(&dir).arg("app.js").output().expect("spawn esdev");
+    assert!(
+        stdout(&out).contains("GOT 7"),
+        "{}{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    write_in(
+        &dir,
+        "esdev.json",
+        r#"{ "plugins": [{ "module": "./chain.mjs", "export": "forgets" }] }"#,
+    );
+    let out = esdev_in(&dir).arg("app.js").output().expect("spawn esdev");
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("skipSelf: true"), "{}", stderr(&out));
+    let _ = std::fs::remove_dir_all(&dir);
+}

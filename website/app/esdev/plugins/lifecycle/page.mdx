@@ -76,8 +76,10 @@ rather than shifting the signature.
 
 ## start: before each build
 
-`start` runs once per target, at the beginning of every build of it. Under
-`esdev build` that is once. Under `esdev start` it runs again on every rebuild
+`start` runs once per target, at the beginning of every build of it, and before
+the first module loads under `esdev test` and `esdev <file>`, which build
+nothing. `esdev test` gives each file a process of its own, so it runs once for
+each. Under `esdev build` that is once. Under `esdev start` it runs again on every rebuild
 a save causes, a hot swap included. The plugin is loaded once for the whole
 loop, so state a plugin keeps survives from one build to the next; reset
 anything that belongs to a single build here.
@@ -106,7 +108,7 @@ Its context is the one every hook gets, with no module in hand:
 | `ctx.target` | The target being built |
 | `ctx.hot` | `true` in a hot dev build |
 | `ctx.sourcemap` | Whether the build writes source maps |
-| `ctx.resolve()`, `ctx.emit()` | As in any hook ([context](/esdev/plugins/context)) |
+| `ctx.resolve()`, `ctx.emit()` | As in any hook ([context](/esdev/plugins/context)). `emit()` throws under `esdev test` and `esdev <file>`: check `ctx.command` first |
 | `ctx.warn()`, `ctx.info()`, `ctx.debug()`, `ctx.error()` | Report, or fail the build |
 
 `dependsOn` names files the build does not import but the plugin read; a change
@@ -157,7 +159,7 @@ html: {
 script or stylesheet it adds is built exactly as if the author had written it.
 Unordered and `"post"` see the **written** document, with `ctx.bundle` listing
 what the build produced; `fileName` is relative to the output directory, so a
-file's URL is `/` + it:
+file's URL is `ctx.base` + it:
 
 ```js
 html: {
@@ -165,7 +167,7 @@ html: {
     tags: ctx.bundle
       .filter((file) => file.type === "chunk" && file.isEntry)
       .flatMap((file) => file.imports)
-      .map((file) => ({ tag: "link", attrs: { rel: "modulepreload", href: `/${file}` } })),
+      .map((file) => ({ tag: "link", attrs: { rel: "modulepreload", href: ctx.base + file } })),
   }),
 }
 ```

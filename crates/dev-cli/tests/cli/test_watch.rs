@@ -945,6 +945,69 @@ fn test_watch_runs_the_files_a_change_reaches() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A watched change is followed through a plugin: the page behind a module it
+/// makes up, in a file type only it knows, and a page added since (D301). A
+/// file no test is made from starts nothing, or a test that writes one would
+/// run for ever.
+#[test]
+fn test_watch_follows_a_change_through_a_plugin() {
+    let dir = build_dir("t_watch_plugin");
+    std::fs::create_dir_all(dir.join("app")).expect("create folder");
+    write_in(
+        &dir,
+        "routes.mjs",
+        r#"import { file, readDir } from "runtime:fs";
+import { fromFileURL } from "runtime:path";
+const app = fromFileURL(import.meta.resolve("./app")).replaceAll("\\", "/");
+export default () => ({
+  name: "routes",
+  resolve: { filter: { id: "@routes" }, handler: () => ({ id: "@routes" }) },
+  load: { filter: { id: /^@routes$|\.page$/ }, async handler(id) {
+    if (id !== "@routes") return { type: "js", code: `export default ${JSON.stringify((await file(id).text()).trim())}` };
+    const names = (await readDir(app)).map((entry) => entry.name).sort();
+    return { type: "js", code: names.map((name, i) => `import p${i} from ${JSON.stringify(app + "/" + name)};`).join("") + `export default [${names.map((_, i) => "p" + i)}].join();` };
+  } },
+});
+"#,
+    );
+    write_in(&dir, "esdev.json", r#"{ "plugins": ["./routes.mjs"] }"#);
+    write_in(&dir, "app/a.page", "a1");
+    write_in(
+        &dir,
+        "one.test.js",
+        "import { test } from \"runtime:test\";\nimport { write } from \"runtime:fs\";\n\
+         import pages from \"@routes\";\n\
+         test(\"one\", async () => { await write(\"run.log\", String(Math.random())); console.log(\"SAW\", pages); });\n",
+    );
+    write_in(
+        &dir,
+        "two.test.js",
+        "import { test } from \"runtime:test\";\ntest(\"two\", () => {});\n",
+    );
+    let mut watch = KeyedWatch::start(&dir, "plugin");
+    let run = watch.next_run();
+    assert!(
+        run.contains("SAW a1") && run.contains("two.test.js"),
+        "{run}"
+    );
+
+    write_in(&dir, "app/a.page", "a22");
+    let run = watch.next_run();
+    assert!(
+        run.contains("SAW a22") && !run.contains("two.test.js"),
+        "{run}"
+    );
+
+    // Had `run.log` started a run, it would be this one.
+    write_in(&dir, "app/b.page", "b1");
+    let run = watch.next_run();
+    assert!(run.contains("SAW a22,b1"), "{run}");
+    let err = watch.stderr();
+    assert!(!err.contains("run.log"), "{err}");
+    watch.quit();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Vitest's watch keys: `f` reruns what failed, `t` and `p` filter, `a`
 /// clears the filters, `r` reruns as filtered, Escape leaves a filter as it
 /// was, `h` explains, `q` quits.

@@ -18,11 +18,10 @@
 //!
 //! # What does not cross
 //!
-//! `start`, `end` and `bundle` describe a bundle, and there is none. A hook's
-//! `ctx.emit()` fails, because nothing is written. `ctx.resolve()` finds a
-//! relative or absolute path the way a bundler would and answers `null` for a
-//! package: the loader's own resolution is not reachable from the plugin
-//! isolate's side.
+//! `end` and `bundle` describe a bundle, and there is none. A hook's
+//! `ctx.emit()` fails, because nothing is written. What a plugin prepares in
+//! `start` is what its other hooks answer from, so that one does run: once,
+//! before the first module loads (D301).
 //!
 //! # Why it blocks
 //!
@@ -44,6 +43,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use es_runtime_cli_common::SourceResolver;
 use es_runtime_cli_common::run::{ModuleHooks, SourceTransform};
 
 use crate::contract::{self, Hook};
@@ -56,11 +56,17 @@ pub const VIRTUAL: &str = "esdev-virtual:";
 pub struct Pipeline {
     /// esdev's own passes first, then the project's plugins, as a build
     /// installs them. Each hook orders them by its own `order`.
-    passes: Vec<Arc<dyn contract::Pass>>,
+    passes: Passes,
+    /// Each pass's context, in the order of `passes`: `ctx.resolve()` has to
+    /// know who is asking, for `skipSelf`.
+    contexts: Vec<Arc<dyn contract::Context>>,
     /// What compiles the module once the passes are done with it.
     then: Arc<dyn SourceTransform>,
-    ctx: Arc<dyn contract::Context>,
     root: PathBuf,
+    /// Whether the modules run against a document.
+    pub dom: bool,
+    /// What the plugins' `start` said the whole run is read from.
+    pub depends_on: Vec<PathBuf>,
     /// What a `load` answered, for the `transform` of the same module: the
     /// type it said the code is, and the map that starts the chain.
     loaded: Mutex<HashMap<String, Loaded>>,
@@ -69,6 +75,26 @@ pub struct Pipeline {
 struct Loaded {
     module_type: Option<String>,
     map: Option<String>,
+}
+
+type Passes = Arc<[Arc<dyn contract::Pass>]>;
+
+/// A module after every pass that wanted it.
+struct Passed {
+    code: String,
+    kind: String,
+    /// `None` when a pass changed the module without a map.
+    maps: Option<Vec<String>>,
+    depends_on: Vec<String>,
+}
+
+/// A module as the passes leave it, for a reader that runs nothing.
+pub struct Read {
+    pub code: String,
+    /// What the code is now: `"js"`, `"tsx"`, `"css"`, …
+    pub kind: String,
+    /// The files the passes read for it that nothing imports.
+    pub depends_on: Vec<PathBuf>,
 }
 
 /// The pipeline every unbundled run in this project loads through: the
@@ -80,6 +106,25 @@ pub async fn pipeline(
     source: &crate::settings::Source,
     site: &contract::Site,
     then: Arc<dyn SourceTransform>,
+) -> Result<Arc<Pipeline>, String> {
+    assemble(source, site, then, false).await
+}
+
+/// The same pipeline for a question about the modules rather than a run of
+/// them ([`crate::related`]): what a plugin logs is left for the run to say.
+pub async fn silent(
+    source: &crate::settings::Source,
+    site: &contract::Site,
+) -> Result<Arc<Pipeline>, String> {
+    let then = Arc::new(crate::transform::TypeStripper::new());
+    assemble(source, site, then, true).await
+}
+
+async fn assemble(
+    source: &crate::settings::Source,
+    site: &contract::Site,
+    then: Arc<dyn SourceTransform>,
+    quiet: bool,
 ) -> Result<Arc<Pipeline>, String> {
     let mut passes: Vec<Arc<dyn contract::Pass>> = vec![
         // What they collect is dropped: nothing is written by a run, and a
@@ -94,7 +139,14 @@ pub async fn pipeline(
     if let Some(host) = crate::plugins::host(source).await? {
         passes.extend(host.passes(site));
     }
-    Ok(Arc::new(Pipeline::new(passes, &source.root, then)))
+    let resolution = source.resolution();
+    let resolver = SourceResolver::with_linked(&source.root, resolution.linked)
+        .ok()
+        .map(|resolver| resolver.with_alias(resolution.alias));
+    let mut pipeline = Pipeline::new(passes, &source.root, then, resolver, quiet);
+    pipeline.dom = site.platform == Some("browser");
+    pipeline.start().await?;
+    Ok(Arc::new(pipeline))
 }
 
 impl Pipeline {
@@ -102,18 +154,101 @@ impl Pipeline {
         passes: Vec<Arc<dyn contract::Pass>>,
         root: &Path,
         then: Arc<dyn SourceTransform>,
+        resolver: Option<SourceResolver>,
+        quiet: bool,
     ) -> Pipeline {
+        let passes: Passes = passes.into();
+        let base = RunContext {
+            quiet,
+            resolver: resolver.map(Arc::new),
+            passes: passes.clone(),
+            ..RunContext::new(root, EMIT_IN_A_RUN)
+        };
+        let contexts = (0..passes.len())
+            .map(|me| Arc::new(base.asked_by(me, None)) as Arc<dyn contract::Context>)
+            .collect();
         Pipeline {
             passes,
+            contexts,
             then,
-            ctx: run_context(root),
             root: root.to_path_buf(),
+            dom: false,
+            depends_on: Vec::new(),
             loaded: Mutex::new(HashMap::new()),
         }
     }
 
-    fn ordered(&self, hook: Hook) -> Vec<&Arc<dyn contract::Pass>> {
-        ordered(&self.passes, hook)
+    /// Tells the passes the run is starting.
+    async fn start(&mut self) -> Result<(), String> {
+        let mut files = Vec::new();
+        for (pass, ctx) in self.ordered(Hook::Start) {
+            files.extend(
+                pass.start(ctx)
+                    .await
+                    .map_err(|e| format!("[plugin {}] start\n{e}", pass.name()))?,
+            );
+        }
+        self.depends_on = self.absolute(files);
+        Ok(())
+    }
+
+    fn absolute(&self, files: Vec<String>) -> Vec<PathBuf> {
+        files.into_iter().map(|file| self.root.join(file)).collect()
+    }
+
+    fn ordered(
+        &self,
+        hook: Hook,
+    ) -> impl Iterator<Item = (&Arc<dyn contract::Pass>, &Arc<dyn contract::Context>)> {
+        order_of(&self.passes, hook)
+            .into_iter()
+            .map(|at| (&self.passes[at], &self.contexts[at]))
+    }
+
+    /// The first answer a `load` gives for the module `id`.
+    fn ask_load(&self, id: &str) -> Result<Option<contract::ModuleResult>, String> {
+        for (pass, ctx) in self.ordered(Hook::Load) {
+            if !Self::admits(pass, Hook::Load, id, None) {
+                continue;
+            }
+            let answer = wait(pass.load(id, ctx))
+                .map_err(|e| format!("[plugin {}] {id}\n{e}", pass.name()))?;
+            if answer.is_some() {
+                return Ok(answer);
+            }
+        }
+        Ok(None)
+    }
+
+    /// The module at `specifier` (a URL, or a virtual module's) as a run would
+    /// hand it to the compiler. `None` for one that is not the passes' to see,
+    /// and for a file that is not text.
+    pub fn read(&self, specifier: &str) -> Result<Option<Read>, String> {
+        let Some(id) = Self::pass_id(specifier) else {
+            return Ok(None);
+        };
+        let (code, loaded, mut files) = match self.ask_load(&id)? {
+            Some(answer) => (
+                answer.code,
+                Some(Loaded {
+                    module_type: answer.module_type,
+                    map: None,
+                }),
+                answer.depends_on,
+            ),
+            None if specifier.starts_with(VIRTUAL) => return Err(unanswered(&id)),
+            None => match std::fs::read_to_string(&id) {
+                Ok(text) => (text, None, Vec::new()),
+                Err(_) => return Ok(None),
+            },
+        };
+        let passed = self.through_passes(&id, code, loaded)?;
+        files.extend(passed.depends_on);
+        Ok(Some(Read {
+            code: passed.code,
+            kind: passed.kind,
+            depends_on: self.absolute(files),
+        }))
     }
 
     fn admits(pass: &Arc<dyn contract::Pass>, hook: Hook, id: &str, code: Option<&str>) -> bool {
@@ -133,21 +268,23 @@ impl Pipeline {
         &self,
         id: &str,
         mut source: String,
-    ) -> Result<(String, String, Option<Vec<String>>), String> {
-        let loaded = self.loaded.lock().ok().and_then(|mut held| held.remove(id));
+        loaded: Option<Loaded>,
+    ) -> Result<Passed, String> {
+        let mut depends_on = Vec::new();
         let mut module_type = loaded
             .as_ref()
             .and_then(|loaded| loaded.module_type.clone())
             .unwrap_or_else(|| module_type(id));
         let mut maps: Option<Vec<String>> =
             Some(loaded.and_then(|loaded| loaded.map).into_iter().collect());
-        for pass in self.ordered(Hook::Transform) {
+        for (pass, ctx) in self.ordered(Hook::Transform) {
             if !Self::admits(pass, Hook::Transform, id, Some(&source)) {
                 continue;
             }
-            let answer = wait(pass.transform(&source, id, &module_type, &self.ctx))
+            let answer = wait(pass.transform(&source, id, &module_type, ctx))
                 .map_err(|e| format!("[plugin {}] {id}\n{e}", pass.name()))?;
             if let Some(result) = answer {
+                depends_on.extend(result.depends_on);
                 if result.code != source {
                     match (&mut maps, result.map) {
                         (Some(maps), Some(map)) => maps.push(map),
@@ -160,7 +297,12 @@ impl Pipeline {
                 }
             }
         }
-        Ok((source, module_type, maps))
+        Ok(Passed {
+            code: source,
+            kind: module_type,
+            maps,
+            depends_on,
+        })
     }
 
     /// The id a pass names a module by: a path for a file, the id a `resolve`
@@ -190,17 +332,13 @@ impl ModuleHooks for Pipeline {
             return Ok(None);
         }
         let importer = Self::pass_id(referrer);
-        for pass in self.ordered(Hook::Resolve) {
+        for (pass, ctx) in self.ordered(Hook::Resolve) {
             if !Self::admits(pass, Hook::Resolve, specifier, None) {
                 continue;
             }
-            let answer = wait(pass.resolve(
-                specifier,
-                importer.as_deref(),
-                referrer.is_empty(),
-                &self.ctx,
-            ))
-            .map_err(|e| format!("[plugin {}] {specifier}\n{e}", pass.name()))?;
+            let answer =
+                wait(pass.resolve(specifier, importer.as_deref(), referrer.is_empty(), ctx))
+                    .map_err(|e| format!("[plugin {}] {specifier}\n{e}", pass.name()))?;
             let contract::Resolved::To {
                 id,
                 external,
@@ -245,30 +383,20 @@ impl ModuleHooks for Pipeline {
         let Some(id) = Self::pass_id(specifier) else {
             return Ok(None);
         };
-        for pass in self.ordered(Hook::Load) {
-            if !Self::admits(pass, Hook::Load, &id, None) {
-                continue;
+        if let Some(result) = self.ask_load(&id)? {
+            if let Ok(mut held) = self.loaded.lock() {
+                held.insert(
+                    id,
+                    Loaded {
+                        module_type: result.module_type,
+                        map: result.map,
+                    },
+                );
             }
-            let answer = wait(pass.load(&id, &self.ctx))
-                .map_err(|e| format!("[plugin {}] {id}\n{e}", pass.name()))?;
-            if let Some(result) = answer {
-                if let Ok(mut held) = self.loaded.lock() {
-                    held.insert(
-                        id,
-                        Loaded {
-                            module_type: result.module_type,
-                            map: result.map,
-                        },
-                    );
-                }
-                return Ok(Some(result.code));
-            }
+            return Ok(Some(result.code));
         }
         if virtual_module {
-            return Err(format!(
-                "{id} was resolved by a plugin as a module with no file, and no plugin's \
-                 `load` answered for it"
-            ));
+            return Err(unanswered(&id));
         }
         Ok(None)
     }
@@ -298,7 +426,17 @@ impl SourceTransform for Pipeline {
         let Some(id) = Self::pass_id(specifier) else {
             return self.then.transform(specifier, source);
         };
-        let (source, kind, maps) = self.through_passes(&id, source)?;
+        let loaded = self
+            .loaded
+            .lock()
+            .ok()
+            .and_then(|mut held| held.remove(&id));
+        let Passed {
+            code: source,
+            kind,
+            maps,
+            ..
+        } = self.through_passes(&id, source, loaded)?;
         // What the passes say the code now is, when that is not what the name
         // says: a plugin that compiled `widget.component` to JSX, or turned a
         // `.jsx` into plain JavaScript. The compiler goes by it, as the
@@ -333,36 +471,50 @@ impl SourceTransform for Pipeline {
 /// The passes that declared `hook`, in the order a build calls them: `pre`,
 /// then unordered, then `post`, each in the order they were installed.
 fn ordered(passes: &[Arc<dyn contract::Pass>], hook: Hook) -> Vec<&Arc<dyn contract::Pass>> {
-    let mut passes: Vec<_> = passes
-        .iter()
-        .filter(|pass| pass.hooks().get(hook).is_some())
+    order_of(passes, hook)
+        .into_iter()
+        .map(|at| &passes[at])
+        .collect()
+}
+
+/// [`ordered`], as places in `passes`.
+fn order_of(passes: &[Arc<dyn contract::Pass>], hook: Hook) -> Vec<usize> {
+    let mut places: Vec<usize> = (0..passes.len())
+        .filter(|at| passes[*at].hooks().get(hook).is_some())
         .collect();
-    passes.sort_by_key(|pass| match pass.hooks().get(hook).map(|h| h.order) {
+    places.sort_by_key(|at| match passes[*at].hooks().get(hook).map(|h| h.order) {
         Some(contract::Order::Pre) => 0,
         Some(contract::Order::Post) => 2,
         _ => 1,
     });
-    passes
+    places
 }
+
+/// What a virtual module nobody loads is reported as.
+fn unanswered(id: &str) -> String {
+    format!(
+        "{id} was resolved by a plugin as a module with no file, and no plugin's \
+         `load` answered for it"
+    )
+}
+
+const EMIT_IN_A_RUN: &str = "ctx.emit() adds to a build's output, and a run unbundled writes none — \
+     this hook cannot emit under esdev test or esdev <file>";
 
 /// A hook context for a file esdev reads itself, outside any bundle: it can
 /// find a file for `ctx.resolve()` and cannot emit.
 pub fn run_context(root: &Path) -> Arc<dyn contract::Context> {
-    Arc::new(RunContext {
-        dir: root.to_path_buf(),
-        emit_refused: "ctx.emit() adds to a build's output, and a run unbundled writes none — \
-             this hook cannot emit under esdev test or esdev <file>",
-    })
+    Arc::new(RunContext::new(root, EMIT_IN_A_RUN))
 }
 
 /// A `finish` hook's context (D153): the bundles are written, so there is no
 /// build left to emit into. The hook writes into a target's `outDir` instead.
 pub fn finish_context(root: &Path) -> Arc<dyn contract::Context> {
-    Arc::new(RunContext {
-        dir: root.to_path_buf(),
-        emit_refused: "ctx.emit() adds to a build in flight, and every bundle is written \
+    Arc::new(RunContext::new(
+        root,
+        "ctx.emit() adds to a build in flight, and every bundle is written \
              by the time `finish` runs — write the file into a target's outDir instead",
-    })
+    ))
 }
 
 /// A file's code after the plugins' `load` and `transform`, and the type it
@@ -463,10 +615,83 @@ fn module_type(id: &str) -> String {
 ///
 /// A run is not a build: nothing is bundled, so there is no graph to add an
 /// entry to and no output to put an asset beside.
+#[derive(Clone)]
 struct RunContext {
     dir: PathBuf,
     /// Why `ctx.emit()` cannot work here.
     emit_refused: &'static str,
+    /// How the run itself finds what is imported.
+    resolver: Option<Arc<SourceResolver>>,
+    /// Who else `ctx.resolve()` asks, before the run's own resolution.
+    passes: Passes,
+    /// The pass this context belongs to, as its place in `passes`.
+    me: Option<usize>,
+    /// The questions `skipSelf` was said of on the way here, each with the
+    /// pass that said it: two plugins that both skip themselves would
+    /// otherwise ask each other for ever.
+    skipped: Vec<(usize, String, Option<String>)>,
+    /// How many `ctx.resolve()` calls are waiting on this one.
+    depth: usize,
+    /// Whether what a plugin logs is dropped.
+    quiet: bool,
+}
+
+/// How deep `ctx.resolve()` may nest before it is a plugin calling itself.
+const RESOLVE_DEPTH: usize = 64;
+
+impl RunContext {
+    fn new(root: &Path, emit_refused: &'static str) -> RunContext {
+        RunContext {
+            dir: root.to_path_buf(),
+            emit_refused,
+            resolver: SourceResolver::new(root).ok().map(Arc::new),
+            passes: Vec::new().into(),
+            me: None,
+            skipped: Vec::new(),
+            depth: 0,
+            quiet: false,
+        }
+    }
+
+    /// This context for the pass at `me`: from the run, or `within` a
+    /// question already being asked.
+    fn asked_by(&self, me: usize, within: Option<Vec<(usize, String, Option<String>)>>) -> Self {
+        RunContext {
+            me: Some(me),
+            depth: self.depth + usize::from(within.is_some()),
+            skipped: within.unwrap_or_default(),
+            ..self.clone()
+        }
+    }
+
+    /// What the run's own loader finds, as a bundler would name it.
+    fn find(&self, specifier: &str, importer: Option<&str>) -> Option<contract::ResolvedId> {
+        // The runtime's own modules are in no file and in no bundle.
+        if specifier.starts_with("runtime:") {
+            return Some(contract::ResolvedId {
+                id: specifier.to_string(),
+                external: true,
+            });
+        }
+        if let Some(found) = resolve_file(specifier, importer) {
+            return Some(found);
+        }
+        // From the project's own directory when nothing on disk is asking.
+        let referrer = importer
+            .map(Path::new)
+            .filter(|importer| importer.is_absolute())
+            .map_or_else(|| self.dir.join("[virtual]"), Path::to_path_buf);
+        let referrer = es_runtime_default_providers::path::file_url(referrer)?;
+        let url = self
+            .resolver
+            .as_ref()?
+            .resolve(specifier, referrer.as_str())?;
+        let path = es_runtime_default_providers::path::file_path(&url::Url::parse(&url).ok()?)?;
+        Some(contract::ResolvedId {
+            id: path.to_string_lossy().into_owned(),
+            external: false,
+        })
+    }
 }
 
 impl contract::Context for RunContext {
@@ -474,9 +699,40 @@ impl contract::Context for RunContext {
         &'a self,
         specifier: &'a str,
         importer: Option<&'a str>,
-        _skip_self: bool,
+        skip_self: bool,
     ) -> contract::Answer<'a, Option<contract::ResolvedId>> {
-        Box::pin(async move { Ok(resolve_file(specifier, importer)) })
+        Box::pin(async move {
+            if self.depth >= RESOLVE_DEPTH {
+                return Err(format!(
+                    "ctx.resolve({specifier:?}) keeps asking itself — pass \
+                     {{ skipSelf: true }} when a resolve hook calls it"
+                ));
+            }
+            let mut skipped = self.skipped.clone();
+            if let (true, Some(me)) = (skip_self, self.me) {
+                skipped.push((me, specifier.to_string(), importer.map(str::to_string)));
+            }
+            for at in order_of(&self.passes, Hook::Resolve) {
+                let pass = &self.passes[at];
+                let skip = skipped.iter().any(|(who, what, from)| {
+                    *who == at && what == specifier && from.as_deref() == importer
+                });
+                if skip || !Pipeline::admits(pass, Hook::Resolve, specifier, None) {
+                    continue;
+                }
+                let ctx: Arc<dyn contract::Context> =
+                    Arc::new(self.asked_by(at, Some(skipped.clone())));
+                if let contract::Resolved::To { id, external, .. } =
+                    pass.resolve(specifier, importer, false, &ctx).await?
+                {
+                    return Ok(Some(contract::ResolvedId {
+                        id,
+                        external: external != contract::External::No,
+                    }));
+                }
+            }
+            Ok(self.find(specifier, importer))
+        })
     }
 
     fn emit(&self, _emit: contract::Emit) -> Result<String, String> {
@@ -484,6 +740,9 @@ impl contract::Context for RunContext {
     }
 
     fn log(&self, level: &str, plugin: &str, message: String) {
+        if self.quiet {
+            return;
+        }
         crate::bundler::plugin_log(level, Some(plugin), &message);
     }
 
@@ -495,8 +754,8 @@ impl contract::Context for RunContext {
 }
 
 /// A relative or absolute specifier, as the file it names — with the
-/// extensions and `index` files a bundler would try. A package is left
-/// unresolved: `None` is an answer a plugin already has to handle.
+/// extensions and `index` files a bundler would try. A package is the
+/// resolver's to find ([`RunContext::find`]).
 fn resolve_file(specifier: &str, importer: Option<&str>) -> Option<contract::ResolvedId> {
     const EXTENSIONS: [&str; 6] = ["ts", "tsx", "mts", "js", "jsx", "mjs"];
     let base = if specifier.starts_with('/') {
@@ -541,8 +800,8 @@ mod tests {
         assert_eq!(module_type("/a/b.mdx"), "mdx");
     }
 
-    /// `ctx.resolve()` in a run finds what a bundler would, and leaves a
-    /// package for the plugin's own fallback.
+    /// A path is found with the extensions a bundler would try; a package is
+    /// not a path.
     #[test]
     fn a_run_resolves_files_the_way_a_bundler_would() {
         let dir =

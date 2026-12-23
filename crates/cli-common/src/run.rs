@@ -1678,13 +1678,7 @@ pub struct SourceResolver {
 impl SourceResolver {
     /// A resolver for the project at `root`.
     pub fn new(root: &std::path::Path) -> Result<Self, String> {
-        let inner = NodeModuleLoader::with_base_and_root(root, root)
-            .map_err(|e| format!("module loader: {e}"))?;
-        Ok(Self {
-            loader: Arc::new(BundlerStyleLoader {
-                inner: Arc::new(inner),
-            }),
-        })
+        Self::with_linked(root, Vec::new())
     }
 
     /// The same resolver, with `alias` applied first — as a run that has one
@@ -1698,6 +1692,22 @@ impl SourceResolver {
                 alias,
             }),
         }
+    }
+
+    /// A resolver for the project at `root` that also admits the packages it
+    /// links from outside itself, as a run given the same list does.
+    pub fn with_linked(
+        root: &std::path::Path,
+        linked: Vec<std::path::PathBuf>,
+    ) -> Result<Self, String> {
+        let inner = NodeModuleLoader::with_base_and_root(root, root)
+            .map_err(|e| format!("module loader: {e}"))?
+            .with_linked_packages(linked);
+        Ok(Self {
+            loader: Arc::new(BundlerStyleLoader {
+                inner: Arc::new(inner),
+            }),
+        })
     }
 
     /// The URL `specifier` names when imported from the module at `referrer`

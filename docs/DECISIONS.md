@@ -5948,3 +5948,24 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Compared:** Vite's `base` is also one key for the project, exposed as `import.meta.env.BASE_URL`. It applies to its dev server too, and takes a full URL or a relative base.
 
 **Rejected for now:** a full URL, for assets on another origin, and a relative base. Neither has been asked for, and both change what a server target may assume.
+
+---
+
+### D301 — A run without a bundle asks the plugins what a build would · *Accepted (2026-12-23)*
+
+**Context:** three answers a plugin gives were lost outside a bundle. `--related`, `--changed` and the watch (D299) read imports from the source, so a page behind a generated route table reached no test, and the run passed having run nothing. `ctx.resolve()` answered `null` for a package, so a plugin that swaps a package's entry got the other one, silently. `start` never ran, so what a plugin prepared there was missing.
+
+**Decision:**
+
+- **The import graph asks the plugins** `resolve`, `load` and `transform`, through the pipeline a run loads by. A virtual module, a file only a plugin compiles and a `dependsOn` are followed. Without plugins nothing changes: files are read as written, and the walk stops at `node_modules`.
+- **In doubt, the test runs.** A plugin that fails on a module, or a deleted file with a virtual module in reach, selects the test.
+- **What was compiled is kept** between saves, by the time and size of the file and of what it depends on. A virtual module is asked for every time, since a new file can change it.
+- **`ctx.resolve()` asks the other plugins, then the run's own loader.** `skipSelf` is remembered down the chain, and a plugin that keeps asking itself is refused with that hint.
+- **`start` runs once in each process, before the first module loads.** `end` and `bundle` still describe a bundle, and `emit()` is still refused.
+- **The test watch looks at files of any kind, and runs only for one a test is made from.** A test that writes a log would otherwise start its own next run.
+
+**Compared:** Vite's dev server calls its plugins' `buildStart` when it starts, and `resolveId`, `load` and `transform` for each module it serves, with no bundle. Vitest runs tests through the same plugins.
+
+**Rejected:** recording what each test file loaded. It knows nothing before the first run, which is when CI asks, and a file added since is in no record.
+
+**Consequences:** `--related` and `--changed` start the plugins in a project that has some, and compile what the tests import. A plugin that calls `ctx.emit()` in `start` without checking `ctx.command` now fails its tests, and is told why.

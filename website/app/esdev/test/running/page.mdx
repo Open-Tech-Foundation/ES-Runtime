@@ -233,8 +233,13 @@ src/price.ts changed; running 2 of 31 test files
 
 A change runs every test file when the imports cannot answer: `package.json`, a
 lockfile, `tsconfig.json`, a [setup module](/esdev/test/configuration), a plugin,
-or a data file that no module imports and a test may read. Files left out of a
+or a JSON file that no module imports and a test may read. Files left out of a
 run keep the result they had, and `f` still finds the ones that failed.
+
+In a project with [plugins](/esdev/plugins), the imports are followed through
+them: a module a plugin makes up, a file only it can compile, and a file it
+names in [`dependsOn`](/esdev/plugins/dependencies). `--related` and `--changed`
+follow them too.
 
 On a terminal, keys change what it runs:
 

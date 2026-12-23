@@ -2524,10 +2524,10 @@ async fn run_browser_tests(config: &TestConfig) -> ExitCode {
             report(total, failed);
         }
         eprintln!("{}", paint.dim("watching for changes — ^C to stop"));
-        tokio::select! {
-            change = watch::coalesce(&mut changes) => match change {
+        changed = tokio::select! {
+            change = next_change(&root, config, &mut changes) => match change {
                 None => break,
-                Some(burst) if burst.contains(&test::Change::Project) => {
+                Some(test::Change::Project) => {
                     close(open).await;
                     let Ok(exe) = std::env::current_exe() else {
                         eprintln!("error: cannot find the esdev binary");
@@ -2535,14 +2535,32 @@ async fn run_browser_tests(config: &TestConfig) -> ExitCode {
                     };
                     return restart_watch(&exe, config, None).await;
                 }
-                Some(burst) => changed = Some(test::sources(burst)),
+                Some(test::Change::Source(files)) => Some(files),
             },
             () = watch::stopped() => break,
-        }
+        };
         println!();
     }
     close(open).await;
     ExitCode::SUCCESS
+}
+
+/// The next change a browser watch answers to; `None` once nothing is watched.
+async fn next_change(
+    root: &std::path::Path,
+    config: &TestConfig,
+    changes: &mut tokio::sync::mpsc::UnboundedReceiver<test::Change>,
+) -> Option<test::Change> {
+    loop {
+        let burst = watch::coalesce(changes).await?;
+        if burst.contains(&test::Change::Project) {
+            return Some(test::Change::Project);
+        }
+        let files = test::worth_a_run(root, config, test::sources(burst));
+        if !files.is_empty() {
+            return Some(test::Change::Source(files));
+        }
+    }
 }
 
 /// Starts a watching run again, from scratch, after its project file changed:
@@ -3298,7 +3316,14 @@ fn select_test_files(
             ),
         };
         let setup = config.modules_for_every_file(root);
-        files = related::affected(root, &config.run.source, &files, &setup, &changed)?;
+        files = related::affected(
+            root,
+            &config.run.source,
+            &files,
+            &setup,
+            &changed,
+            &|file| config.has_document(file),
+        )?;
         if announce {
             let label = match by {
                 test::AffectedBy::Changed(_) => "changed",

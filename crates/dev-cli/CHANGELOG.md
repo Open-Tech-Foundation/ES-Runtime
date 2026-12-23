@@ -45,6 +45,11 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Changed
 
+- **A plugin's `start` hook runs under `esdev test` and `esdev <file>` (D301),**
+  once in each process, before the first module loads. It ran only in a build.
+  **A plugin that calls `ctx.emit()` in `start` fails there;** check
+  `ctx.command` first.
+
 - **`esdev test --watch` runs the test files a change reaches (D299),** where it
   ran all of them on every save. `a` still runs everything.
 
@@ -98,6 +103,17 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   `esrun`'s.
 
 ### Fixed
+
+- **`esdev test --related` and `--changed` follow imports through plugins
+  (D301).** A page behind a module a plugin generates, or a file a plugin named
+  in `dependsOn`, reached no test, and the run passed without running any.
+
+- **`ctx.resolve()` finds packages under `esdev test` and `esdev <file>`,** and
+  asks the other plugins, as in a build. It answered `null`, so a plugin that
+  chose a package's entry silently got another.
+
+- **`esdev test --watch` runs for a file of any kind a test is made from,** such
+  as an `.mdx` page a plugin compiles or a stylesheet a test imports.
 
 - **Quieter output.** A restart no longer announces that it is draining requests
   when there are none, a failed build in `esdev start` no longer explains its

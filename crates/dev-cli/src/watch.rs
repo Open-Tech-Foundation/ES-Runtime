@@ -427,6 +427,22 @@ pub fn is_asset(path: &Path, root: &Path) -> bool {
     is_watchable(path, root, ASSET_EXTENSIONS)
 }
 
+/// Whether a changed path is a file of any other kind: not one a run answers
+/// to for its name, only for being something a module was made from — a page a
+/// plugin compiles, the text it read (D301).
+pub fn is_other(path: &Path, root: &Path) -> bool {
+    let hidden = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .components()
+        .any(|part| part.as_os_str() == ".git");
+    path.extension().is_some()
+        && !hidden
+        && !is_interesting(path, root)
+        && in_project(path, root)
+        && !path.is_dir()
+}
+
 /// Whether a change is inside the project, outside esdev's staging directory,
 /// and in a file of a kind worth acting on. Project-specific exclusions belong
 /// in `.gitignore`.
@@ -438,8 +454,17 @@ pub fn is_asset(path: &Path, root: &Path) -> bool {
 /// symptom is a watcher that runs and reports and never reacts to anything.
 /// Found exactly that way.
 fn is_watchable(path: &Path, root: &Path, extensions: &[&str]) -> bool {
+    in_project(path, root)
+        && path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| extensions.contains(&ext.to_ascii_lowercase().as_str()))
+}
+
+/// Whether a path is the project's, rather than something esdev writes.
+fn in_project(path: &Path, root: &Path) -> bool {
     let relative = path.strip_prefix(root).unwrap_or(path);
-    if relative.components().any(|c| {
+    !relative.components().any(|c| {
         let name = c.as_os_str().to_string_lossy();
         // The staging directory a build writes into carries a pid, so it is
         // matched by its prefix. Without this the dev loop watches its own
@@ -449,12 +474,7 @@ fn is_watchable(path: &Path, root: &Path, extensions: &[&str]) -> bool {
             // packages it converted — which a run reading them must not
             // restart for.
             || name == ".esdev"
-    }) {
-        return false;
-    }
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| extensions.contains(&ext.to_ascii_lowercase().as_str()))
+    })
 }
 
 /// Resolves when the process is asked to stop: ^C, or `SIGTERM` on Unix —
@@ -644,6 +664,12 @@ mod tests {
         assert!(!is_interesting(Path::new("/p/README.md"), root));
         assert!(!is_interesting(Path::new("/p/logo.png"), root));
         assert!(!is_interesting(Path::new("/p/no-extension"), root));
+        // Any other file may be what a plugin makes a module from; what git
+        // and esdev write is nobody's source.
+        assert!(is_other(Path::new("/p/app/page.mdx"), root));
+        assert!(!is_other(Path::new("/p/src/app.ts"), root));
+        assert!(!is_other(Path::new("/p/.git/index.lock"), root));
+        assert!(!is_other(Path::new("/p/.esdev/shot.txt"), root));
 
         // A build has more inputs than a run does.
         assert!(is_asset(Path::new("/p/index.html"), root));
