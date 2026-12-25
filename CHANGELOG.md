@@ -13,6 +13,14 @@ until the API freeze (SPEC §14).
 
 ### Added
 
+- **A skill for AI coding agents, and a button that hands them the start.** The
+  site serves `skills/es-runtime/SKILL.md` (Agent Skills format) with the rules
+  agents tend to get wrong: esdev to develop and esrun to deploy, ES modules
+  only, no `node:` built-ins, explicit permission flags. The landing page's
+  **Copy prompt for AI agent** button copies a short prompt that points an agent
+  at the skill and `llms.txt`, and tells it to ask before installing anything.
+  A test checks that every page and flag they name exists.
+
 - **`runtime:queue`, a task queue with no service to run beside it (D305,
   experimental).** Name handlers with `defineTask()`, serve them from a process
   of their own with `TaskQueue.serve()`, and add to it from an application over

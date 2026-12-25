@@ -6,7 +6,7 @@
   "packageManager": "pnpm@12.4.1",
   "scripts": {
     "start": "esdev start",
-    "build": "esdev build --minify && cp ../install.sh dist/install.sh && cp ../install.ps1 dist/install.ps1",
+    "build": "esdev build --minify && cp ../install.sh dist/install.sh && cp ../install.ps1 dist/install.ps1 && mkdir -p dist/skills/es-runtime && cp ../skills/es-runtime/SKILL.md dist/skills/es-runtime/SKILL.md",
     "preview": "esdev preview"
   },
   "dependencies": {
