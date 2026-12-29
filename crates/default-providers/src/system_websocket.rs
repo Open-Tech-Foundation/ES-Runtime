@@ -11,8 +11,8 @@
 //! TLS for `wss:` reuses the rustls / `tokio-rustls` stack from `runtime:net`
 //! (the `aws-lc-rs` provider, `webpki-roots` trust anchors, DECISIONS D28): we
 //! complete the TLS handshake ourselves. Both opening handshakes — the
-//! client's request and its `101`, and the standalone server's answer — are on
-//! `es-runtime-http`'s HTTP/1.1 codec.
+//! client's request and its `101`, and the standalone server's answer — are OTF
+//! HTTP's (`otf_http_client::open_websocket`, `otf_http_server::accept_websocket`).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

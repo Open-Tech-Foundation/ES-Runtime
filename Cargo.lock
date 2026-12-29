@@ -1392,7 +1392,6 @@ dependencies = [
  "dunce",
  "es-runtime",
  "es-runtime-common",
- "es-runtime-http",
  "es-runtime-providers",
  "flate2",
  "futures-core",
@@ -1405,6 +1404,7 @@ dependencies = [
  "otf-compress 0.4.0",
  "otf-http-client",
  "otf-http-net",
+ "otf-http-proto",
  "otf-http-server",
  "otf-http-ws",
  "rcgen",
@@ -1486,13 +1486,6 @@ dependencies = [
  "thiserror",
  "tracing",
  "v8",
-]
-
-[[package]]
-name = "es-runtime-http"
-version = "0.52.0"
-dependencies = [
- "serde_json",
 ]
 
 [[package]]

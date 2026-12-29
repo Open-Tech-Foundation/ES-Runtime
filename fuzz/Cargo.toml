@@ -27,9 +27,6 @@ features = ["fuzzing"]
 [dependencies.es-runtime-json]
 path = "../crates/json"
 
-[dependencies.es-runtime-http]
-path = "../crates/http"
-
 [dependencies.es-runtime-default-providers]
 path = "../crates/default-providers"
 features = ["fuzzing"]
@@ -155,48 +152,6 @@ path = "fuzz_targets/pdf.rs"
 test = false
 doc = false
 bench = false
-
-[[bin]]
-name = "http_h1_request"
-path = "fuzz_targets/http_h1_request.rs"
-test = false
-doc = false
-
-[[bin]]
-name = "http_h1_chunked"
-path = "fuzz_targets/http_h1_chunked.rs"
-test = false
-doc = false
-
-[[bin]]
-name = "http_h1_response"
-path = "fuzz_targets/http_h1_response.rs"
-test = false
-doc = false
-
-[[bin]]
-name = "hpack"
-path = "fuzz_targets/hpack.rs"
-test = false
-doc = false
-
-[[bin]]
-name = "h2_frame"
-path = "fuzz_targets/h2_frame.rs"
-test = false
-doc = false
-
-[[bin]]
-name = "h2_server"
-path = "fuzz_targets/h2_server.rs"
-test = false
-doc = false
-
-[[bin]]
-name = "ws_frame"
-path = "fuzz_targets/ws_frame.rs"
-test = false
-doc = false
 
 [[bin]]
 name = "ops"

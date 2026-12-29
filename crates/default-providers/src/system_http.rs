@@ -1,6 +1,7 @@
 //! OS-backed [`HttpServerProvider`] — the HTTP/1.1 and HTTP/2 server for
-//! `runtime:http`, on our own protocol code (DECISIONS D217): `h1_conn` and
-//! `h2_conn` drive `es-runtime-http`'s sans-I/O cores on tokio.
+//! `runtime:http`, on OTF HTTP's `otf-http-server` (DECISIONS D217); this
+//! module listens, holds the limits, and turns its requests into the
+//! provider's ([`crate::server_conn`]).
 //!
 //! Each accepted connection is served on its own spawned task. The connection
 //! parses each request and hands `(request, oneshot)` to a per-server channel,
@@ -260,7 +261,7 @@ fn info_of(local: Option<SocketAddr>) -> SocketInfo {
 }
 
 /// `authority` if it is exactly a host and an optional port
-/// ([`is_authority`](es_runtime_http::fields::is_authority)).
+/// ([`is_authority`](otf_http_proto::fields::is_authority)).
 ///
 /// The authority is spliced into the URL the guest routes on, so anything more
 /// is a forgery: `Host: evil.com@real.host` is a URL whose *hostname* is
@@ -268,7 +269,7 @@ fn info_of(local: Option<SocketAddr>) -> SocketInfo {
 /// every log line the application writes — and `Host: h/admin?` turns
 /// `GET /public` into a request for `/admin`.
 pub(crate) fn valid_authority(authority: &str) -> Option<String> {
-    es_runtime_http::fields::is_authority(authority).then(|| authority.to_owned())
+    otf_http_proto::fields::is_authority(authority).then(|| authority.to_owned())
 }
 
 /// The URL a served request carries, as the WHATWG URL parser serializes it.

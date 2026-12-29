@@ -953,7 +953,7 @@ dependencies = [
 
 [[package]]
 name = "es-runtime"
-version = "0.51.0"
+version = "0.52.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -982,7 +982,7 @@ dependencies = [
  "ml-dsa",
  "ml-kem",
  "otf-2d-engine-draw",
- "otf-compress",
+ "otf-compress 0.4.0",
  "otf-fonts-bundled",
  "otf-fonts-core",
  "otf-pdf",
@@ -1016,11 +1016,11 @@ dependencies = [
 
 [[package]]
 name = "es-runtime-bson"
-version = "0.51.0"
+version = "0.52.0"
 
 [[package]]
 name = "es-runtime-common"
-version = "0.51.0"
+version = "0.52.0"
 dependencies = [
  "thiserror",
  "tracing",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "es-runtime-default-providers"
-version = "0.51.0"
+version = "0.52.0"
 dependencies = [
  "async-compression",
  "base64",
@@ -1037,12 +1037,16 @@ dependencies = [
  "dunce",
  "es-runtime",
  "es-runtime-common",
- "es-runtime-http",
  "es-runtime-providers",
  "futures-core",
  "futures-util",
  "getrandom 0.4.4",
  "globset",
+ "otf-http-client",
+ "otf-http-net",
+ "otf-http-proto",
+ "otf-http-server",
+ "otf-http-ws",
  "rustix 1.1.6",
  "rustls",
  "serde",
@@ -1064,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "es-runtime-engine"
-version = "0.51.0"
+version = "0.52.0"
 dependencies = [
  "es-runtime-bson",
  "es-runtime-common",
@@ -1083,25 +1087,20 @@ dependencies = [
  "branches",
  "es-runtime",
  "es-runtime-default-providers",
- "es-runtime-http",
  "es-runtime-json",
  "libfuzzer-sys",
 ]
 
 [[package]]
-name = "es-runtime-http"
-version = "0.51.0"
-
-[[package]]
 name = "es-runtime-json"
-version = "0.51.0"
+version = "0.52.0"
 dependencies = [
  "unicode-ident",
 ]
 
 [[package]]
 name = "es-runtime-providers"
-version = "0.51.0"
+version = "0.52.0"
 dependencies = [
  "es-runtime-common",
  "futures-core",
@@ -2189,8 +2188,16 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4fd6ebd219587a8678e7c9bc25e2bba2c26162bdb92cbdd0e853129c9bacd965"
 dependencies = [
- "brotli",
  "brotli-decompressor",
+]
+
+[[package]]
+name = "otf-compress"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b30e24eadf8e9f33c6dfcb34ae77ea1e7581cf4926b737c26c7c1c9c9bcd8baf"
+dependencies = [
+ "brotli",
 ]
 
 [[package]]
@@ -2250,6 +2257,57 @@ dependencies = [
 ]
 
 [[package]]
+name = "otf-http-client"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "otf-compress 0.4.0",
+ "otf-http-net",
+ "otf-http-proto",
+ "otf-http-ws",
+ "tokio",
+]
+
+[[package]]
+name = "otf-http-net"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "rustls",
+ "socket2",
+ "tokio",
+ "tokio-rustls",
+ "webpki-roots",
+]
+
+[[package]]
+name = "otf-http-proto"
+version = "0.1.0"
+
+[[package]]
+name = "otf-http-server"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "otf-http-net",
+ "otf-http-proto",
+ "otf-http-ws",
+ "tokio",
+]
+
+[[package]]
+name = "otf-http-ws"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "bytes",
+ "otf-http-proto",
+ "tokio",
+]
+
+[[package]]
 name = "otf-pdf"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2304,7 +2362,7 @@ dependencies = [
  "aes",
  "cbc",
  "md-5",
- "otf-compress",
+ "otf-compress 0.3.0",
  "rc4",
  "sha2",
 ]
@@ -2377,7 +2435,7 @@ version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c5d3b49938418c2d62e00f3e4126e34b9f30f46b832ce475117fefaf6591f1d4"
 dependencies = [
- "otf-compress",
+ "otf-compress 0.3.0",
  "otf-pixels-core",
  "otf-pixels-ops",
 ]
@@ -2406,7 +2464,7 @@ version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "778d69cd0f8a89f316a8a689f868057ee827e08894e904fd3cb2e87d93381de7"
 dependencies = [
- "otf-compress",
+ "otf-compress 0.3.0",
  "otf-pixels-core",
  "otf-pixels-ops",
 ]
@@ -2426,7 +2484,7 @@ version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f45b40bec44839a232c685b5c9e9103c75147a49e30f3edefa7bbdc5581007ba"
 dependencies = [
- "otf-compress",
+ "otf-compress 0.3.0",
  "otf-pixels-core",
 ]
 
