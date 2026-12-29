@@ -231,7 +231,7 @@ blake3 = "1.8.9"
 # xxHash) of runtime:hashing (Open-Tech-Foundation/Compress): safe Rust,
 # `unsafe` forbidden. Brotli encoding wraps the Dropbox crate, behind
 # `brotli-encode`.
-otf-compress = { version = "0.3.0", features = ["brotli-encode", "std"] }
+otf-compress = { version = "0.4.0", features = ["brotli-encode", "std"] }
 # esdev's upgrade checks; goes when esdev moves to otf-compress.
 crc32fast = "1.5.6"
 # Password hashing. `getrandom` is off on all three: a salt is drawn by the JS

@@ -1,49 +1,38 @@
-//! The outbound HTTP client (DECISIONS.md D198): every HTTP request either
-//! binary makes — `fetch`, the telemetry exporter, `upgrade`, `esdev create`'s
-//! registry lookups — goes through [`HttpClient`].
+//! The outbound HTTP client behind `fetch`, the `--otel` exporter and `esdev`'s
+//! downloads (D197, D198, D205).
 //!
-//! The policy is here; `select` picks the connection a request goes on, and
-//! `h1` and `h2` carry it — ES-Runtime's own (D217, D218), as are the types
-//! between them ([`types`]) — and DNS, TCP and Happy Eyeballs are
-//! `tcp_connect`. HTTP/3 will be one more module beside `h1` and `h2`.
-//! TLS is tokio-rustls over the process trust store (D197).
-//! What is written here is what a client decides rather than parses: which
-//! redirects to follow and what to strip on the way, which content-codings to
-//! decode, and how long a connection may take.
+//! The protocols, the pool, redirects, content decoding and the proxy are
+//! `otf-http-client`'s. What stays here is the runtime's policy: URLs are
+//! parsed with the one parser the runtime has, every redirect hop is checked
+//! against the host allowlist, a `User-Agent` is sent, and failures carry the
+//! runtime's error codes.
 
-pub(crate) mod h1;
-pub(crate) mod h2;
-pub(crate) mod select;
-pub mod types;
-
-use es_runtime_providers::TlsFacts;
-use std::pin::Pin;
-use std::sync::Arc;
-use std::task::{Context, Poll};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use bytes::Bytes;
 use es_runtime_common::ErrorCode;
-use es_runtime_providers::{ByteStream, ProviderError};
-use futures_util::{Stream, StreamExt, TryStreamExt};
-
-pub use crate::client::types::{
-    HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Version, header,
-};
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::net::TcpStream;
-use tokio_rustls::TlsConnector;
-use tokio_rustls::client::TlsStream;
-use tokio_rustls::rustls::pki_types::ServerName;
+use es_runtime_providers::{ByteStream, ProviderError, TlsFacts};
+use futures_util::StreamExt;
+use otf_http_client::net::{Connector, Resolver};
+use otf_http_client::{Codings, Decision, ErrorKind, Request, Target};
 use url::Url;
 
-use crate::client::select::{Exchange, Frame, Origin, Pool, Response, ResponseStream};
-use crate::proxy::{BoxWire, Proxies, ProxyError};
-use crate::{HostAllowlist, TrustStore};
+pub use otf_http_client::{
+    HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Version, header,
+};
+
+use crate::{HostAllowlist, Proxies, TrustStore};
+
+/// The request and response types, as `otf-http-client` has them.
+pub mod types {
+    pub use otf_http_client::{
+        HeaderMap, HeaderName, HeaderValue, InvalidHttp, Method, StatusCode, Version, header,
+    };
+}
 
 /// The Fetch specification's redirect cap ("request's redirect count" is
 /// compared against 20 in HTTP-redirect fetch).
-pub const MAX_REDIRECTS: usize = 20;
+pub const MAX_REDIRECTS: usize = otf_http_client::MAX_REDIRECTS;
 
 /// The default `User-Agent`, matching `navigator.userAgent` so a server sees
 /// the identity the guest reports. A request that sets its own overrides it.
@@ -61,10 +50,11 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// TCP keepalive on pooled connections, so a peer that vanished without a FIN
 /// is noticed instead of leaving a dead socket to be handed to a later request.
-const TCP_KEEPALIVE: Duration = Duration::from_secs(60);
+pub(crate) const TCP_KEEPALIVE: Duration = Duration::from_secs(60);
 
-/// The most a decoder hands over at once, so a highly compressible body is
-/// expanded a bounded piece at a time rather than all at once.
+/// The most a decoder hands over at once (the library's buffer), so a highly
+/// compressible body is expanded a bounded piece at a time.
+#[cfg(test)]
 const DECODED_CHUNK: usize = 64 * 1024;
 
 /// What a request carries, before the client adds its own headers.
@@ -73,7 +63,7 @@ pub enum Body {
     Empty,
     /// A buffered body: sent with `Content-Length`, and resent when a `307` or
     /// `308` asks for it.
-    Bytes(Bytes),
+    Bytes(bytes::Bytes),
     /// A streamed body: sent chunked, and never resent — a redirect that would
     /// need it again is an error.
     Stream(ByteStream),
@@ -167,14 +157,11 @@ impl Inbound {
 /// The outbound HTTP client. Cheap to clone: the pool is shared.
 #[derive(Clone)]
 pub struct HttpClient {
-    connector: Connector,
-    pool: Pool,
-    /// What [`with_proxy`](Self::with_proxy) rebuilds the pool from.
-    config: Arc<tokio_rustls::rustls::ClientConfig>,
-    proxy_tls: TlsConnector,
+    client: otf_http_client::Client,
+    /// What [`with_proxy`](Self::with_proxy) rebuilds the client from.
+    tls: tokio_rustls::rustls::ClientConfig,
+    proxy_tls: tokio_rustls::rustls::ClientConfig,
     timeout: Duration,
-    /// The outbound proxy (D205), consulted per target.
-    proxies: Option<Arc<Proxies>>,
 }
 
 impl std::fmt::Debug for HttpClient {
@@ -198,23 +185,34 @@ impl HttpClient {
         ca: &[u8],
         identity: &es_runtime_providers::ClientIdentity,
     ) -> Result<Self, ProviderError> {
-        let config = trust.client_config_for(ca, identity, &["h2", "http/1.1"])?;
-        Ok(Self::from_config(
-            Arc::new(config),
-            proxy_tls(trust),
-            CONNECT_TIMEOUT,
-            None,
-        ))
+        let tls = trust.client_config_for(ca, identity, &[])?;
+        Ok(Self::build(tls, trust.client_config(&[]), CONNECT_TIMEOUT))
     }
 
     /// As [`new`](Self::new), with a different connect deadline.
     pub fn with_connect_timeout(trust: &TrustStore, timeout: Duration) -> Self {
-        Self::from_config(
-            Arc::new(trust.client_config(&["h2", "http/1.1"])),
-            proxy_tls(trust),
+        Self::build(trust.client_config(&[]), trust.client_config(&[]), timeout)
+    }
+
+    fn build(
+        tls: tokio_rustls::rustls::ClientConfig,
+        proxy_tls: tokio_rustls::rustls::ClientConfig,
+        timeout: Duration,
+    ) -> Self {
+        let connector = Connector::new(Resolver::System)
+            .with_timeout(timeout)
+            .with_keepalive(TCP_KEEPALIVE);
+        let limits = otf_http_client::Limits {
+            connect: timeout,
+            ..otf_http_client::Limits::default()
+        };
+        let client = otf_http_client::Client::new(connector, tls.clone()).with_limits(limits);
+        HttpClient {
+            client,
+            tls,
+            proxy_tls,
             timeout,
-            None,
-        )
+        }
     }
 
     /// This client, sending through `proxies` (D205): a `http:` target is
@@ -222,252 +220,138 @@ impl HttpClient {
     /// fresh pool, since a pooled connection is direct or proxied for good.
     #[must_use]
     pub fn with_proxy(self, proxies: Option<Arc<Proxies>>) -> Self {
-        Self::from_config(self.config, self.proxy_tls, self.timeout, proxies)
-    }
-
-    fn from_config(
-        config: Arc<tokio_rustls::rustls::ClientConfig>,
-        proxy_tls: TlsConnector,
-        timeout: Duration,
-        proxies: Option<Arc<Proxies>>,
-    ) -> Self {
-        let tls = TlsConnector::from(config.clone());
-        let connector = Connector {
-            tls,
-            timeout,
-            proxies: proxies.clone(),
-            proxy_tls: proxy_tls.clone(),
-        };
-        HttpClient {
-            connector,
-            pool: Pool::default(),
-            config,
-            proxy_tls,
-            timeout,
-            proxies,
+        let fresh = Self::build(self.tls, self.proxy_tls, self.timeout);
+        match proxies {
+            Some(proxies) => HttpClient {
+                client: fresh
+                    .client
+                    .with_proxies(proxies.net().clone(), fresh.proxy_tls.clone()),
+                ..fresh
+            },
+            None => fresh,
         }
-    }
-
-    /// The `Proxy-Authorization` a forwarded request to `url` carries: set
-    /// when `url` is `http:`, goes through a proxy, and the proxy URL had
-    /// credentials. A tunnelled request carries it on the `CONNECT` instead.
-    fn forward_authorization(&self, url: &Url) -> Option<HeaderValue> {
-        let proxies = self.proxies.as_ref()?;
-        if url.scheme() != "http" {
-            return None;
-        }
-        let port = url.port_or_known_default()?;
-        let server = proxies.for_target("http", url.host_str()?, port)?;
-        server.authorization()?.parse::<HeaderValue>().ok()
     }
 
     /// Sends `request`, following redirects as it asks, and resolves once the
     /// final response's headers arrive.
     pub async fn send(&self, request: Outbound) -> Result<Inbound, ProviderError> {
         let Outbound {
-            mut method,
-            mut url,
+            method,
+            url,
             headers,
             body,
             redirects,
             allow,
             decompress,
         } = request;
-        let mut headers = header_map(&headers)?;
-        let mut body = body;
-        let mut hops = 0usize;
         if !matches!(url.scheme(), "http" | "https") {
             return Err(ProviderError::Other(format!(
                 "a {}: URL cannot be fetched over HTTP",
                 url.scheme()
             )));
         }
-        loop {
-            if let Some(allow) = &allow {
-                let action = if hops == 0 { "fetch" } else { "fetch redirect" };
-                allow.check_url(&url, action)?;
-            }
-            let (this_body, resend) = match body {
-                Body::Empty => (Body::Empty, Body::Empty),
-                Body::Bytes(bytes) => (Body::Bytes(bytes.clone()), Body::Bytes(bytes)),
-                Body::Stream(stream) => (Body::Stream(stream), Body::Empty),
-            };
-            let streamed = matches!(this_body, Body::Stream(_));
-            // Per hop: a redirect may move between a proxied and a direct
-            // target, or between schemes.
-            let hop_headers = match self.forward_authorization(&url) {
-                Some(auth) => {
-                    let mut with = headers.clone();
-                    with.insert(header::PROXY_AUTHORIZATION, auth);
-                    std::borrow::Cow::Owned(with)
+        if let Some(allow) = &allow {
+            allow.check_url(&url, "fetch")?;
+        }
+        let mut headers = header_map(&headers)?;
+        if !headers.contains_key(header::USER_AGENT) {
+            headers.insert(header::USER_AGENT, HeaderValue::from_static(USER_AGENT));
+        }
+        let mut outgoing = Request::new(method, target(&url)?);
+        outgoing.headers = headers;
+        outgoing.body = match body {
+            Body::Empty => otf_http_client::Body::Empty,
+            Body::Bytes(bytes) => otf_http_client::Body::Bytes(bytes),
+            Body::Stream(stream) => otf_http_client::Body::Stream(Box::pin(stream.map(|chunk| {
+                chunk
+                    .map(bytes::Bytes::from)
+                    .map_err(|e| Box::new(e) as otf_http_client::BoxError)
+            }))),
+        };
+        if !decompress {
+            outgoing.codings = Codings::NONE;
+        }
+        // Where the request is now, and why a redirect was refused: the check
+        // runs inside the library, and its errors carry our codes.
+        let at = Arc::new(Mutex::new(url));
+        let refused: Arc<Mutex<Option<ProviderError>>> = Arc::default();
+        if redirects == Redirects::Follow {
+            let (at, refused) = (at.clone(), refused.clone());
+            outgoing = outgoing.with_redirects(move |redirect| {
+                let mut current = at.lock().unwrap_or_else(|e| e.into_inner());
+                let next = next_url(&current, redirect.location).and_then(|next| {
+                    if let Some(allow) = &allow {
+                        allow.check_url(&next, "fetch redirect")?;
+                    }
+                    Ok(next)
+                });
+                match next.and_then(|next| target(&next).map(|t| (next, t))) {
+                    Ok((next, target)) => {
+                        *current = next;
+                        Decision::Follow(target)
+                    }
+                    Err(e) => {
+                        let message = e.to_string();
+                        *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
+                        Decision::Refuse(message)
+                    }
                 }
-                None => std::borrow::Cow::Borrowed(&headers),
-            };
-            let response = self
-                .exchange(
-                    &method,
-                    &url,
-                    request_headers(&hop_headers, decompress),
-                    this_body,
-                )
-                .await?;
-            let status = response.status;
-            let location = response.headers.get(header::LOCATION).cloned();
-            let follow = redirects == Redirects::Follow && is_redirect(status);
-            let Some(location) = location.filter(|_| follow) else {
-                return Ok(inbound(&method, url, hops > 0, response, decompress));
-            };
-            if hops == MAX_REDIRECTS {
-                return Err(ProviderError::Coded {
-                    code: ErrorCode::TooManyRedirects,
-                    message: format!("too many redirects (more than {MAX_REDIRECTS})"),
+            });
+        }
+        let response = match self.client.send(outgoing).await {
+            Ok(response) => response,
+            Err(e) => {
+                let saved = refused.lock().unwrap_or_else(|e| e.into_inner()).take();
+                return Err(match saved {
+                    Some(saved) if e.kind() == ErrorKind::Denied => saved,
+                    _ => client_error(&e),
                 });
             }
-            let next = next_url(&url, &location)?;
-            // Fetch, HTTP-redirect fetch step 12: a 303 becomes GET (HEAD
-            // stays HEAD), and so does a 301 or 302 for a POST.
-            let to_get = (status == StatusCode::SEE_OTHER && method != Method::HEAD)
-                || (matches!(status, StatusCode::MOVED_PERMANENTLY | StatusCode::FOUND)
-                    && method == Method::POST);
-            if to_get {
-                method = Method::GET;
-                body = Body::Empty;
-                for name in REQUEST_BODY_HEADERS {
-                    headers.remove(name);
-                }
-            } else if streamed {
-                // Step 11: a body that was streamed is gone, and resending an
-                // empty one in its place would be a different request.
-                return Err(ProviderError::Other(
-                    "a redirect asked for the request body again, and a streamed body \
-                     cannot be sent twice"
-                        .to_string(),
-                ));
-            } else {
-                body = resend;
-            }
-            if !same_origin(&url, &next) {
-                for name in CROSS_ORIGIN_HEADERS {
-                    headers.remove(name);
-                }
-            }
-            drop(response);
-            url = next;
-            hops += 1;
-        }
-    }
-}
-
-/// Headers that describe a request body, removed with it (Fetch's
-/// "request-body-header name").
-const REQUEST_BODY_HEADERS: [HeaderName; 5] = [
-    header::CONTENT_ENCODING,
-    header::CONTENT_LANGUAGE,
-    header::CONTENT_LOCATION,
-    header::CONTENT_TYPE,
-    header::CONTENT_LENGTH,
-];
-
-/// Credentials that never follow a redirect to another origin.
-const CROSS_ORIGIN_HEADERS: [HeaderName; 5] = [
-    header::AUTHORIZATION,
-    header::COOKIE,
-    HeaderName::from_static("cookie2"),
-    header::PROXY_AUTHORIZATION,
-    header::WWW_AUTHENTICATE,
-];
-
-impl HttpClient {
-    /// One request to `url`'s origin, on a pooled or new connection.
-    async fn exchange(
-        &self,
-        method: &Method,
-        url: &Url,
-        headers: HeaderMap,
-        body: Body,
-    ) -> Result<Response, ProviderError> {
-        let secure = url.scheme() == "https";
-        let host = url
-            .host_str()
-            .ok_or_else(|| ProviderError::Other("the URL has no host".to_string()))?;
-        let port = url
-            .port_or_known_default()
-            .unwrap_or(if secure { 443 } else { 80 });
-        let bare_host = host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_string();
-        // A plain `http:` request through a proxy is forwarded: the proxy is
-        // sent the absolute URL. Anything else is sent in origin form.
-        let forwarded = !secure
-            && self
-                .proxies
-                .as_ref()
-                .is_some_and(|p| p.for_target("http", &bare_host, port).is_some());
-        let mut target_url = url.clone();
-        target_url.set_fragment(None);
-        let origin_form = match target_url.query() {
-            Some(q) => format!("{}?{q}", target_url.path()),
-            None => target_url.path().to_string(),
         };
-        let target = if forwarded {
-            target_url.as_str().to_string()
-        } else {
-            origin_form
-        };
-        let authority = match url.port() {
-            Some(p) => format!("{host}:{p}"),
-            None => host.to_string(),
-        };
-        let origin = Origin {
-            secure,
-            host: bare_host.clone(),
-            port,
-        };
-        let connector = self.connector.clone();
-        crate::client::select::send(
-            &self.pool,
-            &origin,
-            Exchange {
-                method,
-                target: &target,
-                host: &authority,
-                headers: &headers,
-            },
+        let url = at.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let otf_http_client::Response {
+            status,
+            version,
+            redirects,
+            headers,
+            mut body,
+            tls,
+            ..
+        } = response;
+        let (trailer_tx, trailers) = tokio::sync::oneshot::channel();
+        let pending = body.trailers();
+        tokio::spawn(async move {
+            let map = pending.await;
+            let _ = trailer_tx.send(pairs(&map));
+        });
+        let body: ByteStream = Box::pin(body.map(|chunk| {
+            chunk
+                .map(|bytes| bytes.to_vec())
+                .map_err(|e| body_error(&e))
+        }));
+        Ok(Inbound {
+            status,
+            version,
+            url,
+            redirected: redirects > 0,
+            headers,
             body,
-            || {
-                let connector = connector.clone();
-                let host = bare_host.clone();
-                async move {
-                    connector
-                        .connect(secure, host, port)
-                        .await
-                        .map_err(|e| ProviderError::Coded {
-                            code: e.code,
-                            message: format!("request failed: {}", e.message),
-                        })
-                }
-            },
-        )
-        .await
+            trailers,
+            tls: tls.map(|facts| Arc::new(crate::tls_facts::from_net((*facts).clone()))),
+        })
     }
 }
 
-fn is_redirect(status: StatusCode) -> bool {
-    matches!(
-        status,
-        StatusCode::MOVED_PERMANENTLY
-            | StatusCode::FOUND
-            | StatusCode::SEE_OTHER
-            | StatusCode::TEMPORARY_REDIRECT
-            | StatusCode::PERMANENT_REDIRECT
-    )
-}
-
-fn same_origin(a: &Url, b: &Url) -> bool {
-    a.scheme() == b.scheme()
-        && a.host_str() == b.host_str()
-        && a.port_or_known_default() == b.port_or_known_default()
+/// The library's target for `url`: its parts, fragment left behind.
+fn target(url: &Url) -> Result<Target, ProviderError> {
+    let host = url
+        .host_str()
+        .ok_or_else(|| ProviderError::Other("the URL has no host".to_string()))?;
+    let path = match url.query() {
+        Some(query) => format!("{}?{query}", url.path()),
+        None => url.path().to_string(),
+    };
+    Target::new(url.scheme(), host, url.port(), &path).map_err(|e| client_error(&e))
 }
 
 /// The URL a `Location` names, resolved against the current one.
@@ -491,6 +375,13 @@ fn next_url(current: &Url, location: &HeaderValue) -> Result<Url, ProviderError>
     Ok(next)
 }
 
+#[cfg(test)]
+fn same_origin(a: &Url, b: &Url) -> bool {
+    a.scheme() == b.scheme()
+        && a.host_str() == b.host_str()
+        && a.port_or_known_default() == b.port_or_known_default()
+}
+
 fn header_map(pairs: &[(String, String)]) -> Result<HeaderMap, ProviderError> {
     let mut map = HeaderMap::with_capacity(pairs.len());
     for (name, value) in pairs {
@@ -504,367 +395,72 @@ fn header_map(pairs: &[(String, String)]) -> Result<HeaderMap, ProviderError> {
     Ok(map)
 }
 
-/// The request's headers with the ones this client adds.
-fn request_headers(headers: &HeaderMap, decompress: bool) -> HeaderMap {
-    let mut out = headers.clone();
-    if !out.contains_key(header::USER_AGENT) {
-        out.insert(header::USER_AGENT, HeaderValue::from_static(USER_AGENT));
-    }
-    // A range of a compressed representation is not a range of the resource,
-    // so a ranged request asks for the identity coding (Fetch, HTTP-network-or-
-    // cache fetch). Saying nothing would not do: a request without
-    // `Accept-Encoding` accepts any coding (RFC 9110 §12.5.3). Nor does a
-    // request that will not decode invite a coding. A request that names its
-    // own codings keeps them.
-    if !out.contains_key(header::ACCEPT_ENCODING) {
-        let codings = if !decompress || out.contains_key(header::RANGE) {
-            "identity"
-        } else {
-            "gzip, br, deflate"
-        };
-        out.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(codings));
-    }
-    // Trailers are welcome. A conformant HTTP/1.1 server sends a trailer
-    // section only to a client that asked for one (RFC 9110 §10.1.4), and
-    // `trailers` is the one value HTTP/2 allows (RFC 9113 §8.2.2).
-    out.insert(header::TE, HeaderValue::from_static("trailers"));
-    out
-}
-
-/// The content-codings this client decodes.
-#[derive(Clone, Copy)]
-enum Coding {
-    Gzip,
-    Brotli,
-    Deflate,
-}
-
-/// The coding to decode `headers`' body with, if it is one coding this client
-/// implements. A list of codings, or one it does not know, passes through.
-fn coding(method: &Method, status: StatusCode, headers: &HeaderMap) -> Option<Coding> {
-    if *method == Method::HEAD
-        || status == StatusCode::NO_CONTENT
-        || status == StatusCode::NOT_MODIFIED
-    {
-        return None;
-    }
-    let mut values = headers.get_all(header::CONTENT_ENCODING);
-    let value = values.next()?;
-    if values.next().is_some() {
-        return None;
-    }
-    match value.to_str().ok()?.trim().to_ascii_lowercase().as_str() {
-        "gzip" | "x-gzip" => Some(Coding::Gzip),
-        "br" => Some(Coding::Brotli),
-        "deflate" => Some(Coding::Deflate),
-        _ => None,
-    }
-}
-
-fn inbound(
-    method: &Method,
-    url: Url,
-    redirected: bool,
-    response: Response,
-    decompress: bool,
-) -> Inbound {
-    let Response {
-        status,
-        version,
-        mut headers,
-        body: incoming,
-        tls,
-    } = response;
-    let (trailer_tx, trailers) = tokio::sync::oneshot::channel();
-    let raw = frames(incoming, trailer_tx);
-    let coding = coding(method, status, &headers).filter(|_| decompress);
-    let body: ByteStream = match coding {
-        Some(coding) => {
-            headers.remove(header::CONTENT_ENCODING);
-            headers.remove(header::CONTENT_LENGTH);
-            decoded(raw, coding)
-        }
-        None => Box::pin(raw.map(|chunk| chunk.map(|bytes| bytes.to_vec()).map_err(body_error))),
-    };
-    Inbound {
-        status,
-        version,
-        url,
-        redirected,
-        headers,
-        body,
-        trailers,
-        tls,
-    }
-}
-
-/// The body's data, with its trailer block handed to `trailer_tx` when it
-/// arrives. The sender is dropped when the body ends, so the receiver settles
-/// either way.
-fn frames(
-    mut incoming: ResponseStream,
-    trailer_tx: tokio::sync::oneshot::Sender<Vec<(String, String)>>,
-) -> impl Stream<Item = std::io::Result<Bytes>> + Send + Unpin + 'static {
-    let mut trailer_tx = Some(trailer_tx);
-    futures_util::stream::poll_fn(move |cx| {
-        loop {
-            return match incoming.as_mut().poll_next(cx) {
-                Poll::Pending => Poll::Pending,
-                Poll::Ready(None) => {
-                    trailer_tx.take();
-                    Poll::Ready(None)
-                }
-                Poll::Ready(Some(Err(e))) => Poll::Ready(Some(Err(std::io::Error::other(e)))),
-                Poll::Ready(Some(Ok(Frame::Data(bytes)))) => Poll::Ready(Some(Ok(bytes))),
-                Poll::Ready(Some(Ok(Frame::Trailers(map)))) => {
-                    if let Some(tx) = trailer_tx.take() {
-                        let _ = tx.send(pairs(&map));
-                    }
-                    continue;
-                }
-            };
-        }
-    })
-}
-
-/// `raw` decoded with `coding`, at most [`DECODED_CHUNK`] bytes at a time. An
-/// empty body stays empty rather than failing as a truncated stream.
-fn decoded(
-    raw: impl Stream<Item = std::io::Result<Bytes>> + Send + Unpin + 'static,
-    coding: Coding,
-) -> ByteStream {
-    use async_compression::tokio::bufread::{BrotliDecoder, GzipDecoder, ZlibDecoder};
-    use tokio_util::io::{ReaderStream, StreamReader};
-
-    type Chunks = Pin<Box<dyn Stream<Item = std::io::Result<Bytes>> + Send>>;
-    let stream = futures_util::stream::once(async move {
-        let mut raw = raw;
-        let Some(first) = raw.next().await else {
-            return Box::pin(futures_util::stream::empty()) as Chunks;
-        };
-        let reader = StreamReader::new(futures_util::stream::once(async { first }).chain(raw));
-        match coding {
-            Coding::Gzip => Box::pin(ReaderStream::with_capacity(
-                GzipDecoder::new(reader),
-                DECODED_CHUNK,
-            )) as Chunks,
-            Coding::Brotli => Box::pin(ReaderStream::with_capacity(
-                BrotliDecoder::new(reader),
-                DECODED_CHUNK,
-            )),
-            Coding::Deflate => Box::pin(ReaderStream::with_capacity(
-                ZlibDecoder::new(reader),
-                DECODED_CHUNK,
-            )),
-        }
-    })
-    .flatten();
-    Box::pin(stream.map_ok(|bytes| bytes.to_vec()).map_err(body_error))
-}
-
-fn body_error(e: std::io::Error) -> ProviderError {
-    ProviderError::Other(format!("body: {e}"))
-}
-
 fn pairs(map: &HeaderMap) -> Vec<(String, String)> {
     map.iter()
         .map(|(n, v)| (n.as_str().to_string(), v.to_str().unwrap_or("").to_string()))
         .collect()
 }
 
-/// A failure to connect, with the code it is reported under.
-#[derive(Debug)]
-struct ConnectError {
-    code: ErrorCode,
-    message: String,
-}
-
-impl std::fmt::Display for ConnectError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
+fn body_error(e: &otf_http_client::Error) -> ProviderError {
+    match e.kind() {
+        ErrorKind::Closed => ProviderError::Coded {
+            code: ErrorCode::ConnectionReset,
+            message: format!("body: {e}"),
+        },
+        _ => ProviderError::Other(format!("body: {e}")),
     }
 }
 
-impl std::error::Error for ConnectError {}
-
-impl From<ProxyError> for ConnectError {
-    fn from(e: ProxyError) -> Self {
-        ConnectError {
-            code: e.code,
-            message: e.message,
+/// The runtime's error for a failed request: its code from the kind, and the
+/// library's message, which never holds a path, a query or a credential.
+pub(crate) fn client_error(e: &otf_http_client::Error) -> ProviderError {
+    let code = match e.kind() {
+        ErrorKind::Resolve => ErrorCode::Dns,
+        ErrorKind::Connect => e
+            .io_kind()
+            .map_or(ErrorCode::ConnectionRefused, ErrorCode::from_io_kind),
+        ErrorKind::Denied => ErrorCode::PermissionDenied,
+        ErrorKind::Tls => ErrorCode::Tls,
+        ErrorKind::Proxy => ErrorCode::ProxyTunnel,
+        ErrorKind::Protocol => ErrorCode::Protocol,
+        ErrorKind::Closed => ErrorCode::ConnectionReset,
+        ErrorKind::TooManyRedirects => ErrorCode::TooManyRedirects,
+        ErrorKind::Limit if e.io_kind() == Some(std::io::ErrorKind::TimedOut) => {
+            ErrorCode::TimedOut
         }
-    }
+        ErrorKind::Limit | ErrorKind::Request => {
+            return ProviderError::Other(format!("request failed: {e}"));
+        }
+        _ => ErrorCode::Io,
+    };
+    // A failure to reach the server says so; one on the way says what happened.
+    let message = match e.kind() {
+        ErrorKind::Resolve | ErrorKind::Connect | ErrorKind::Tls | ErrorKind::Proxy => {
+            format!("request failed: {e}")
+        }
+        _ => e.to_string(),
+    };
+    ProviderError::Coded { code, message }
 }
 
-/// The connector to an `https://` proxy: the process trust store, no ALPN —
-/// the proxy is spoken to over HTTP/1.1, whatever the target negotiates.
-fn proxy_tls(trust: &TrustStore) -> TlsConnector {
-    TlsConnector::from(Arc::new(trust.client_config(&[])))
-}
-
-/// DNS and TCP through [`crate::tcp_connect`], TLS through the trust store,
-/// all within one deadline.
-#[derive(Clone)]
-struct Connector {
-    tls: TlsConnector,
-    timeout: Duration,
-    proxies: Option<Arc<Proxies>>,
-    proxy_tls: TlsConnector,
-}
-
-impl Connector {
-    /// A connection to `host:port`, TLS when `secure`, through the proxy when
-    /// one applies — DNS, TCP and TLS within the one deadline.
-    async fn connect(&self, secure: bool, host: String, port: u16) -> Result<Conn, ConnectError> {
-        let tls = self.tls.clone();
-        let proxies = self.proxies.clone();
-        let proxy_tls = self.proxy_tls.clone();
-        let connect = async move {
-            let via = proxies
-                .as_ref()
-                .and_then(|p| p.for_target(if secure { "https" } else { "http" }, &host, port));
-            if let Some(server) = via {
-                if !secure {
-                    // Forwarded: the request goes to the proxy in absolute form.
-                    let wire = server.connect(&proxy_tls).await?;
-                    return Ok(Conn::Proxied(Box::new(wire), false, None));
-                }
-                let wire = server.tunnel(&proxy_tls, &host, port).await?;
-                let name = ServerName::try_from(host).map_err(|_| ConnectError {
-                    code: ErrorCode::Tls,
-                    message: "the host is not a name TLS can verify".to_string(),
-                })?;
-                let stream = tls.connect(name, wire).await.map_err(|e| ConnectError {
-                    code: ErrorCode::Tls,
-                    message: format!("TLS: {e}"),
-                })?;
-                let h2 = stream.get_ref().1.alpn_protocol() == Some(b"h2");
-                let facts = crate::tls_facts::tls_facts(stream.get_ref().1);
-                let wire: BoxWire = Box::new(stream);
-                return Ok(Conn::Proxied(Box::new(wire), h2, facts));
-            }
-            let tcp = crate::tcp_connect::connect(&host, port, TCP_KEEPALIVE)
-                .await
-                .map_err(|e| ConnectError {
-                    code: e.code,
-                    message: e.message,
-                })?;
-            if !secure {
-                return Ok(Conn::Plain(tcp));
-            }
-            let name = ServerName::try_from(host).map_err(|_| ConnectError {
-                code: ErrorCode::Tls,
-                message: "the host is not a name TLS can verify".to_string(),
-            })?;
-            let stream = tls.connect(name, tcp).await.map_err(|e| ConnectError {
-                code: ErrorCode::Tls,
-                message: format!("TLS: {e}"),
-            })?;
-            let h2 = stream.get_ref().1.alpn_protocol() == Some(b"h2");
-            Ok(Conn::Tls(Box::new(stream), h2))
-        };
-        tokio::time::timeout(self.timeout, connect)
-            .await
-            .map_err(|_| ConnectError {
-                code: ErrorCode::TimedOut,
-                message: format!("no connection within {}s", self.timeout.as_secs()),
-            })?
-    }
-}
-
-/// A connection, plain or TLS, direct or through a proxy.
-pub(crate) enum Conn {
-    Plain(TcpStream),
-    /// The stream, and whether ALPN chose HTTP/2. Boxed: a TLS session is a
-    /// kilobyte, and the pool holds many plain connections too.
-    Tls(Box<TlsStream<TcpStream>>, bool),
-    /// Through the proxy (D205): the stream, whether ALPN chose HTTP/2, and
-    /// what the TLS handshake to the target agreed (D281) — read before the
-    /// stream was boxed, since a boxed wire no longer says. Whether a request
-    /// on it is forwarded or tunnelled is the request's scheme, decided in
-    /// `exchange`.
-    Proxied(Box<BoxWire>, bool, Option<Arc<TlsFacts>>),
-}
-
-impl Conn {
-    /// What the TLS handshake to the target agreed (D281); `None` for
-    /// cleartext, including a request forwarded through a proxy over TLS,
-    /// whose TLS protects the hop to the proxy and not the request.
-    pub(crate) fn tls(&self) -> Option<Arc<TlsFacts>> {
-        match self {
-            Conn::Plain(_) => None,
-            Conn::Tls(stream, _) => crate::tls_facts::tls_facts(stream.get_ref().1),
-            Conn::Proxied(_, _, facts) => facts.clone(),
-        }
-    }
-
-    /// Whether ALPN chose HTTP/2 for this connection.
-    pub(crate) fn is_h2(&self) -> bool {
-        matches!(self, Conn::Tls(_, true) | Conn::Proxied(_, true, _))
-    }
-}
-
-impl AsyncRead for Conn {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<std::io::Result<()>> {
-        match self.get_mut() {
-            Conn::Plain(io) => Pin::new(io).poll_read(cx, buf),
-            Conn::Tls(io, _) => Pin::new(io.as_mut()).poll_read(cx, buf),
-            Conn::Proxied(io, ..) => Pin::new(io.as_mut()).poll_read(cx, buf),
-        }
-    }
-}
-
-impl AsyncWrite for Conn {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<std::io::Result<usize>> {
-        match self.get_mut() {
-            Conn::Plain(io) => Pin::new(io).poll_write(cx, buf),
-            Conn::Tls(io, _) => Pin::new(io.as_mut()).poll_write(cx, buf),
-            Conn::Proxied(io, ..) => Pin::new(io.as_mut()).poll_write(cx, buf),
-        }
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        match self.get_mut() {
-            Conn::Plain(io) => Pin::new(io).poll_flush(cx),
-            Conn::Tls(io, _) => Pin::new(io.as_mut()).poll_flush(cx),
-            Conn::Proxied(io, ..) => Pin::new(io.as_mut()).poll_flush(cx),
-        }
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
-        match self.get_mut() {
-            Conn::Plain(io) => Pin::new(io).poll_shutdown(cx),
-            Conn::Tls(io, _) => Pin::new(io.as_mut()).poll_shutdown(cx),
-            Conn::Proxied(io, ..) => Pin::new(io.as_mut()).poll_shutdown(cx),
-        }
-    }
-
-    fn is_write_vectored(&self) -> bool {
-        match self {
-            Conn::Plain(io) => io.is_write_vectored(),
-            Conn::Tls(io, _) => io.is_write_vectored(),
-            Conn::Proxied(io, ..) => io.is_write_vectored(),
-        }
-    }
-
-    fn poll_write_vectored(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        bufs: &[std::io::IoSlice<'_>],
-    ) -> Poll<std::io::Result<usize>> {
-        match self.get_mut() {
-            Conn::Plain(io) => Pin::new(io).poll_write_vectored(cx, bufs),
-            Conn::Tls(io, _) => Pin::new(io.as_mut()).poll_write_vectored(cx, bufs),
-            Conn::Proxied(io, ..) => Pin::new(io.as_mut()).poll_write_vectored(cx, bufs),
-        }
+/// The runtime's error for a failed connection from `otf-http-net`.
+pub(crate) fn net_error(e: &otf_http_client::net::Error) -> ProviderError {
+    use otf_http_client::net::ErrorKind as K;
+    let code = match e.kind() {
+        K::Resolve => ErrorCode::Dns,
+        K::Connect => e
+            .io_kind()
+            .map_or(ErrorCode::ConnectionRefused, ErrorCode::from_io_kind),
+        K::Denied => ErrorCode::PermissionDenied,
+        K::Tls => ErrorCode::Tls,
+        K::Proxy => ErrorCode::ProxyTunnel,
+        K::Protocol => ErrorCode::Protocol,
+        K::Limit if e.io_kind() == Some(std::io::ErrorKind::TimedOut) => ErrorCode::TimedOut,
+        _ => ErrorCode::Io,
+    };
+    ProviderError::Coded {
+        code,
+        message: e.to_string(),
     }
 }
 
@@ -1336,6 +932,10 @@ mod tests {
         encoder.finish().unwrap()
     }
 
+    fn zstd(bytes: &[u8]) -> Vec<u8> {
+        otf_compress::zstd::compress(bytes, otf_compress::zstd::Level::default()).unwrap()
+    }
+
     fn brotli(bytes: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         brotli::BrotliCompress(&mut &bytes[..], &mut out, &Default::default()).unwrap();
@@ -1352,13 +952,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_three_codings_are_decoded_and_their_headers_dropped() {
+    async fn the_codings_are_decoded_and_their_headers_dropped() {
         let plain = b"hello, decoded world".repeat(50);
         for (coding, encoded) in [
             ("gzip", gzip(&plain)),
             ("x-gzip", gzip(&plain)),
             ("br", brotli(&plain)),
             ("deflate", zlib(&plain)),
+            ("zstd", zstd(&plain)),
             ("GZip", gzip(&plain)),
         ] {
             let response = served(coding, encoded).await;
@@ -1413,7 +1014,7 @@ mod tests {
     // bytes and the header that describes them arrive together.
     #[tokio::test]
     async fn other_codings_pass_through_untouched() {
-        for coding in ["zstd", "gzip, br", "compress", "identity"] {
+        for coding in ["gzip, br", "compress", "identity"] {
             let response = served(coding, b"raw bytes".to_vec()).await;
             assert_eq!(
                 response.headers.get(header::CONTENT_ENCODING).unwrap(),
@@ -1493,7 +1094,10 @@ mod tests {
 
         let seen = server.seen();
         assert_eq!(seen[0].header("user-agent"), Some(USER_AGENT));
-        assert_eq!(seen[0].header("accept-encoding"), Some("gzip, br, deflate"));
+        assert_eq!(
+            seen[0].header("accept-encoding"),
+            Some("gzip, deflate, br, zstd")
+        );
         assert_eq!(seen[0].header("te"), Some("trailers"));
         assert_eq!(seen[1].header("user-agent"), Some("mine/1"));
         assert_eq!(seen[1].header("accept-encoding"), Some("identity"));

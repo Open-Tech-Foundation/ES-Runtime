@@ -36,7 +36,17 @@ until the API freeze (SPEC §14).
 - **HTTP, TLS and WebSocket run on OTF HTTP's crates** (`otf-http-*`), the stack
   ES-Runtime and the OTF browser now share. TLS (server, client and the trust
   store) comes from `otf-http-net`; `--tls-ca`, `--tls-crl` and
-  `--tls-profile` work as before.
+  `--tls-profile` work as before. `fetch`, the `--otel` exporter and esdev's
+  downloads use `otf-http-client`. What a program can notice:
+  - `fetch` offers and decodes **Zstandard**: `Accept-Encoding` is now
+    `gzip, deflate, br, zstd`.
+  - A decoded response body stops at **1 GiB** with an error; there was no
+    limit. A body is decoded only as it is read, so a decompression bomb costs
+    a bounded amount of memory.
+  - Connecting tries a host's addresses **250 ms apart**, alternating IPv6 and
+    IPv4 (RFC 8305), where one dead address used to hold up the rest of its
+    family.
+  - Idle pooled connections close after 90 s.
 
 - **The headers of `Response.redirect()` and `Response.error()` are read-only,**
   as the Fetch standard says and Node does: `append`, `set` and `delete` throw a

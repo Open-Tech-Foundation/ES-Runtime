@@ -16,6 +16,7 @@ es-runtime-http.workspace = true
 # OTF HTTP: connecting, TLS and the trust store (otf-http-net), the client, the
 # server and WebSocket (D-to-come; HTTP repo D14 to D20).
 otf-http-net.workspace = true
+otf-http-client.workspace = true
 es-runtime.workspace = true
 dunce.workspace = true
 futures-core.workspace = true
@@ -75,6 +76,8 @@ windows-sys = { version = "0.61.2", features = [
 rustix = { workspace = true, features = ["fs", "process", "termios"] }
 
 [dev-dependencies]
+# The zstd bodies the client's decoding tests serve.
+otf-compress.workspace = true
 # A test that calls an op directly puts the op table back on the global (D253).
 es-runtime = { workspace = true, features = ["test-hooks"] }
 # Never shipped: the `hyper` and `hyper-h1` rows of `examples/http_floor.rs`

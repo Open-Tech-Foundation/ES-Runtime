@@ -35,9 +35,9 @@ use tracing::Instrument;
 use crate::accept_backoff::AcceptBackoff;
 use crate::checkout::Checkout;
 use crate::peer_limit::{PeerLimit, PeerSlot};
-use crate::proxy::BoxWire;
 use crate::ws_conn::{Actor, Cmd, accept_key, message_len};
 use es_runtime_common::ErrorCode;
+use otf_http_net::BoxWire;
 use tokio_util::compat::FuturesAsyncReadCompatExt;
 
 /// The send-queue bound a client `connect` gets, since no server's options
@@ -462,19 +462,22 @@ impl WebSocketProvider for SystemWebSocket {
                     .proxies
                     .as_ref()
                     .and_then(|p| p.for_target(parsed.scheme(), &target, port));
+                // The same connector `fetch` has: the system resolver,
+                // Happy Eyeballs, no Nagle, TCP keepalive.
+                let connector = otf_http_net::Connector::new(otf_http_net::Resolver::System)
+                    .with_timeout(crate::client::CONNECT_TIMEOUT)
+                    .with_keepalive(TCP_KEEPALIVE);
                 let wire: BoxWire = match proxy {
                     Some(server) => server
-                        .tunnel(&this.tls_connector(), &target, port)
+                        .tunnel(&connector, &this.tls_connector(), &target, port)
                         .await
-                        .map_err(|e| coded(e.code, e.message))?,
-                    None => {
-                        // The same connector `fetch` has: the system resolver,
-                        // Happy Eyeballs, no Nagle, TCP keepalive.
-                        let tcp = crate::tcp_connect::connect(&target, port, TCP_KEEPALIVE)
+                        .map_err(|e| crate::client::net_error(&e))?,
+                    None => Box::new(
+                        connector
+                            .connect(&target, port)
                             .await
-                            .map_err(|e| coded(e.code, e.message))?;
-                        Box::new(tcp)
-                    }
+                            .map_err(|e| crate::client::net_error(&e))?,
+                    ),
                 };
                 if !secure {
                     return Ok::<(BoxWire, _), ProviderError>((wire, None));
