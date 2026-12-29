@@ -1,13 +1,12 @@
 //! OS-backed [`WebSocketProvider`] — the default transport for the `WebSocket`
 //! global (DECISIONS D29), on `es-runtime-http`'s RFC 6455 framing (D217).
 //!
-//! Each connection is owned by a **spawned actor task** ([`crate::ws_conn`])
-//! that holds the stream and runs a `select!` loop: it forwards inbound text/binary
-//! frames to a channel the `ws_recv` op drains, answers ping with pong itself,
-//! and applies `ws_send`/`ws_close` commands sent over a second channel. This is
-//! the same shape as [`SystemNet`](crate::SystemNet): the I/O is driven by the
-//! reactor via the task, so the ops just send/recv on channels while the runtime
-//! ticks — no owned loop in the runtime (D4).
+//! Each connection is `otf-http-ws`'s, split into a sender and a receiver over a
+//! task that owns the stream: it answers pings, writes what is sent, and closes
+//! with 1013 a peer that has fallen behind its bound. The ops only send and
+//! receive on those handles while the runtime ticks — no owned loop in the
+//! runtime (D4). The task is spawned here, so that a server's connection places
+//! last exactly as long as the connection.
 //!
 //! TLS for `wss:` reuses the rustls / `tokio-rustls` stack from `runtime:net`
 //! (the `aws-lc-rs` provider, `webpki-roots` trust anchors, DECISIONS D28): we
@@ -19,15 +18,15 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use es_runtime_http::ws::Role;
 use es_runtime_providers::{
     BoxFuture, ProviderError, SocketInfo, UpgradedIo, WebSocketInfo, WebSocketProvider, WsIncoming,
     WsLimits, WsMessage, WsServeOptions,
 };
+use otf_http_ws::{Message, Role, WebSocketReceiver, WebSocketSender};
 use tokio::net::TcpListener;
 #[cfg(test)]
 use tokio::net::TcpStream;
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::pki_types::ServerName;
 use tracing::Instrument;
@@ -35,7 +34,7 @@ use tracing::Instrument;
 use crate::accept_backoff::AcceptBackoff;
 use crate::checkout::Checkout;
 use crate::peer_limit::{PeerLimit, PeerSlot};
-use crate::ws_conn::{Actor, Cmd, accept_key, message_len};
+use crate::ws_conn::accept_key;
 use es_runtime_common::ErrorCode;
 use otf_http_net::BoxWire;
 use tokio_util::compat::FuturesAsyncReadCompatExt;
@@ -54,97 +53,29 @@ const DEFAULT_MAX_BUFFERED: u64 = WsLimits::DEFAULT_MAX_BUFFERED_AMOUNT;
 /// The decoder's bounds for a connection's [`WsLimits`]: one cap for a
 /// message and for each of its frames, since a frame cannot be larger than its
 /// message. `None` is no bound.
-fn decoder_limits(limits: &WsLimits) -> es_runtime_http::ws::Limits {
+fn decoder_limits(limits: &WsLimits) -> otf_http_ws::Limits {
     let cap = limits
         .max_message_size
         .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
-    es_runtime_http::ws::Limits {
+    otf_http_ws::Limits {
         max_frame: cap,
         max_message: cap,
     }
 }
 
-/// A connection's channel ends. `inbound_rx` is taken out during a `recv` and
+/// A connection's two handles. The receiver is taken out during a `recv` and
 /// restored after (one outstanding recv per socket, like [`SystemNet`] reads);
-/// `cmd_tx` is cloned to send a command to the actor.
+/// the sender is cloned for each send.
 struct WsSlot {
-    inbound_rx: Option<mpsc::Receiver<WsIncoming>>,
-    cmd_tx: mpsc::Sender<Cmd>,
-    /// Bytes accepted by `send` and not yet written to the sink.
-    ///
-    /// `send()` is fire-and-forget by design — the WebSocket API has no way to
-    /// report a full buffer — so writing faster than a peer reads does not stall
-    /// the guest; it parks one host-side send per message. This is the count
-    /// that makes that visible, and the one [`max_buffered`](Self::max_buffered)
-    /// bounds.
-    buffered: Arc<AtomicU64>,
-    /// The most that may be outstanding before the connection is closed, or
-    /// `None` for no bound.
-    max_buffered: Option<u64>,
-    /// Rung when the bound is passed. A separate signal rather than a `Cmd`,
-    /// because the command channel is exactly what is full at that moment —
-    /// queueing the close behind the backlog it is meant to end would park with
-    /// everything else.
-    overflow: Arc<Notify>,
+    receiver: Option<WebSocketReceiver>,
+    sender: WebSocketSender,
 }
 
-/// What [`WsSlot::queue`] decided about one outbound message.
-enum Queued {
-    /// Counted against the connection's queue; send it and, if that fails,
-    /// return `bytes` to `buffered`.
-    Accepted {
-        tx: mpsc::Sender<Cmd>,
-        bytes: u64,
-        buffered: Arc<AtomicU64>,
-    },
-    /// Past the bound. The connection is being closed; drop the message.
-    Overflowed,
-}
-
-impl WsSlot {
-    /// Counts `msg` against this connection's queue, or rings the overflow
-    /// signal if it would pass the bound.
-    ///
-    /// The reservation happens *before* the message is handed to the command
-    /// channel, because the parked send is the thing being bounded: past the
-    /// channel's 16 slots each `send()` leaves a pending future holding a
-    /// message, and counting only what the channel accepted would count none of
-    /// them.
-    fn queue(&self, msg: &WsMessage) -> Queued {
-        let bytes = message_len(msg);
-        if let Some(max) = self.max_buffered {
-            // Admitted while what is *already* queued is under the bound — the
-            // check Bun's `backpressureLimit` makes — so a connection holds at
-            // most the bound plus one message. The bound is for a peer that
-            // has fallen behind; one large message on an idle connection is
-            // not that, and closing for it would send 1013 "try again later"
-            // for a message that could never go, however often it was tried.
-            //
-            // `fetch_update` rather than load-then-add: two concurrent sends
-            // that each read the same value below the bound would both be
-            // admitted, and the bound would be a suggestion.
-            let admitted =
-                self.buffered
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |held| {
-                        (held < max).then(|| held.saturating_add(bytes))
-                    });
-            if admitted.is_err() {
-                // `notify_one`, not `notify_waiters`: the actor is only
-                // registered on this signal while it is parked in its `select!`,
-                // and the moment the queue overflows is exactly the moment it is
-                // busy draining. `notify_one` leaves a permit behind, so the
-                // next park sees it instead of missing it.
-                self.overflow.notify_one();
-                return Queued::Overflowed;
-            }
-        } else {
-            self.buffered.fetch_add(bytes, Ordering::Relaxed);
-        }
-        Queued::Accepted {
-            tx: self.cmd_tx.clone(),
-            bytes,
-            buffered: self.buffered.clone(),
-        }
+/// The library's message for the program's: the payload is moved, not copied.
+fn outgoing(message: WsMessage) -> Message {
+    match message {
+        WsMessage::Text(text) => Message::Text(text.into()),
+        WsMessage::Binary(bytes) => Message::Binary(bytes.into()),
     }
 }
 
@@ -260,35 +191,36 @@ impl SystemWebSocket {
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
-        let (inbound_tx, inbound_rx) = mpsc::channel::<WsIncoming>(16);
-        let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>(16);
-        let buffered = Arc::new(AtomicU64::new(0));
-        let overflow = Arc::new(Notify::new());
-        let actor = Actor {
-            inbound_tx,
-            cmd_rx,
-            buffered: buffered.clone(),
-            overflow: overflow.clone(),
-        };
+        let socket = otf_http_ws::WebSocket::new(io, leftover, role, decoder_limits(&limits));
+        // No bound is the largest one.
+        let max_buffered = limits.max_buffered_amount.unwrap_or(u64::MAX);
+        let (sender, receiver, connection) = socket.split_undriven(max_buffered);
         tokio::spawn(async move {
-            // Released when this task ends, whichever way it ends — the peer's
-            // close, a broken stream, the guest dropping the socket, or a panic.
+            // Released when the connection ends, whichever way it ends — the
+            // peer's close, a broken stream, the guest dropping the socket, or a
+            // panic.
             let _permit = permit;
             let _peer_slot = peer_slot;
-            crate::ws_conn::run(io, leftover, role, decoder_limits(&limits), actor).await;
+            connection.await;
         });
         WsSlot {
-            inbound_rx: Some(inbound_rx),
-            cmd_tx,
-            buffered,
-            max_buffered: limits.max_buffered_amount,
-            overflow,
+            receiver: Some(receiver),
+            sender,
         }
     }
 }
 
 fn err(e: impl ToString) -> ProviderError {
     ProviderError::Other(e.to_string())
+}
+
+/// A send the connection refused: closed already, or a close no peer may be
+/// sent.
+fn send_error(e: otf_http_ws::Error) -> ProviderError {
+    match e.kind() {
+        otf_http_ws::ErrorKind::Closed => err("WebSocket is closed"),
+        _ => coded(ErrorCode::InvalidArgument, e.to_string()),
+    }
 }
 
 fn coded(code: ErrorCode, message: String) -> ProviderError {
@@ -523,72 +455,41 @@ impl WebSocketProvider for SystemWebSocket {
     fn send(&self, id: u64, message: WsMessage) -> BoxFuture<Result<(), ProviderError>> {
         let conns = self.conns.clone();
         Box::pin(async move {
-            let msg = Arc::new(message);
-            let queued = {
-                let guard = conns.lock().unwrap();
-                match guard.get(&id) {
-                    Some(slot) => slot.queue(&msg),
-                    None => return Err(err("WebSocket is closed")),
-                }
+            let sender = conns.lock().unwrap().get(&id).map(|s| s.sender.clone());
+            let Some(sender) = sender else {
+                return Err(err("WebSocket is closed"));
             };
-            match queued {
-                // Over the bound: the connection is on its way out, so the
-                // message is dropped rather than queued behind the backlog that
-                // caused it. Reported as success — `send()` is fire-and-forget,
-                // and the guest learns what happened from the close event, not
-                // from a rejection it never awaited.
-                Queued::Overflowed => Ok(()),
-                Queued::Accepted {
-                    tx,
-                    bytes,
-                    buffered,
-                } => {
-                    match tx.send(Cmd::Send(msg)).await {
-                        Ok(()) => Ok(()),
-                        Err(_) => {
-                            // The actor is gone, so nothing will decrement this.
-                            buffered.fetch_sub(bytes, Ordering::Relaxed);
-                            Err(err("WebSocket is closed"))
-                        }
-                    }
-                }
-            }
+            // A message dropped for a peer past its bound is not an error:
+            // `send()` is fire-and-forget, and the guest learns what happened
+            // from the close event (1013), not from a rejection it never awaited.
+            sender
+                .send(outgoing(message))
+                .await
+                .map(drop)
+                .map_err(send_error)
         })
     }
 
     fn broadcast(&self, ids: Vec<u64>, message: WsMessage) -> BoxFuture<Result<(), ProviderError>> {
         let conns = self.conns.clone();
         Box::pin(async move {
-            // One message, shared, and a snapshot of the live senders, then
-            // enqueued to every connection concurrently — each clone is a
-            // refcount, and a slow connection awaits its own channel without
-            // blocking the others (no head-of-line stall).
-            let msg = Arc::new(message);
-            // Each connection is admitted or refused on its own count: a fan-out
-            // is a list of sends, and the one peer that has stopped reading is
-            // the one that should be closed for it.
-            let queued: Vec<_> = {
+            // One message, its payload shared by every connection, and a
+            // snapshot of the live senders. Each is sent to concurrently, so a
+            // slow connection waits on its own queue without holding up the
+            // others, and each is admitted or dropped on its own count: the
+            // peer that has stopped reading is the one that is closed for it.
+            let message = outgoing(message);
+            let senders: Vec<_> = {
                 let guard = conns.lock().unwrap();
                 ids.iter()
                     .filter_map(|id| guard.get(id))
-                    .map(|slot| slot.queue(&msg))
+                    .map(|slot| slot.sender.clone())
                     .collect()
             };
-            let sends = queued.into_iter().filter_map(|queued| match queued {
-                Queued::Overflowed => None,
-                Queued::Accepted {
-                    tx,
-                    bytes,
-                    buffered,
-                } => Some({
-                    let msg = msg.clone();
-                    async move {
-                        // Dropped sockets are skipped; their bytes are returned.
-                        if tx.send(Cmd::Send(msg)).await.is_err() {
-                            buffered.fetch_sub(bytes, Ordering::Relaxed);
-                        }
-                    }
-                }),
+            let sends = senders.into_iter().map(|sender| {
+                let message = message.clone();
+                // Sockets that have closed are skipped.
+                async move { drop(sender.send(message).await) }
             });
             futures_util::future::join_all(sends).await;
             Ok(())
@@ -625,34 +526,34 @@ impl WebSocketProvider for SystemWebSocket {
                 .lock()
                 .unwrap()
                 .get_mut(&id)
-                .and_then(|s| s.inbound_rx.take())
+                .and_then(|s| s.receiver.take())
             {
                 Some(rx) => {
                     let back = conns.clone();
                     Checkout::new(rx, move |rx| {
                         if let Some(slot) = back.lock().unwrap().get_mut(&id) {
-                            slot.inbound_rx = Some(rx);
+                            slot.receiver = Some(rx);
                         }
                     })
                 }
                 None => return Ok(None), // closed or already ended
             };
             match rx.get_mut().recv().await {
-                // A close frame is the last thing a connection delivers: the
-                // actor sends it and ends. So the entry goes now, with the
-                // frame, rather than on a later `recv` that sees the channel
-                // closed — the guest's pump stops at the close event and never
-                // makes that call, which left one entry behind for every
-                // connection the peer closed.
-                Some(item @ WsIncoming::Close { .. }) => {
+                Some(Ok(Message::Text(text))) => Ok(Some(WsIncoming::Text(text.into_string()))),
+                Some(Ok(Message::Binary(bytes))) => Ok(Some(WsIncoming::Binary(bytes.into()))),
+                // The last thing a connection delivers, so its entry goes now.
+                Some(Ok(Message::Close { code, reason })) => {
                     rx.keep_out();
                     conns.lock().unwrap().remove(&id);
-                    Ok(Some(item))
+                    Ok(Some(WsIncoming::Close {
+                        // §7.1.5: a close frame without a code reads as 1005.
+                        code: code.unwrap_or(1005),
+                        reason,
+                    }))
                 }
-                Some(item) => Ok(Some(item)),
-                // The actor ended (clean close already delivered, or abnormal):
-                // drop the registry entry and signal end-of-stream.
-                None => {
+                // A broken stream or a protocol violation: the connection was
+                // failed, and ends without a close — 1006 to the guest.
+                Some(Err(_)) | None => {
                     rx.keep_out();
                     conns.lock().unwrap().remove(&id);
                     Ok(None)
@@ -669,11 +570,17 @@ impl WebSocketProvider for SystemWebSocket {
     ) -> BoxFuture<Result<(), ProviderError>> {
         let conns = self.conns.clone();
         Box::pin(async move {
-            let tx = conns.lock().unwrap().get(&id).map(|s| s.cmd_tx.clone());
-            if let Some(tx) = tx {
-                let _ = tx.send(Cmd::Close { code, reason }).await;
+            let sender = conns.lock().unwrap().get(&id).map(|s| s.sender.clone());
+            let Some(sender) = sender else {
+                return Ok(()); // already closed
+            };
+            // A reason with no code is sent with 1000, as the WebSocket
+            // standard closes it.
+            let code = code.or((!reason.is_empty()).then_some(1000));
+            match sender.send(Message::Close { code, reason }).await {
+                Err(e) if e.kind() != otf_http_ws::ErrorKind::Closed => Err(send_error(e)),
+                _ => Ok(()),
             }
-            Ok(())
         })
     }
 
@@ -1815,15 +1722,18 @@ mod bounds_tests {
         let sends = (0..512).map(|_| sys.send(id, WsMessage::Binary(payload.clone())));
         futures_util::future::join_all(sends).await;
 
-        // The connection is gone: `recv` resolves rather than parking forever,
-        // which is what it would do for a healthy but quiet peer.
+        // The connection is gone, and says why: `recv` gives the 1013 it was
+        // closed with, rather than parking forever, which is what it would do
+        // for a healthy but quiet peer.
         let ended = tokio::time::timeout(Duration::from_secs(10), sys.recv(id))
             .await
-            .expect("an overflowing connection must be closed, not held");
-        assert!(
-            ended.is_err() || ended.unwrap().is_none(),
-            "the connection outlived its send queue"
-        );
+            .expect("an overflowing connection must be closed, not held")
+            .unwrap();
+        match ended {
+            Some(WsIncoming::Close { code, .. }) => assert_eq!(code, 1013),
+            Some(_) => panic!("a message, where the close was expected"),
+            None => panic!("ended without saying why"),
+        }
 
         drop(silent);
         sys.close_server(server_id).await.unwrap();

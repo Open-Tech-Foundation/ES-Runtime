@@ -18,6 +18,7 @@ es-runtime-http.workspace = true
 otf-http-net.workspace = true
 otf-http-client.workspace = true
 otf-http-server.workspace = true
+otf-http-ws.workspace = true
 es-runtime.workspace = true
 dunce.workspace = true
 futures-core.workspace = true

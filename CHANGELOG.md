@@ -38,7 +38,8 @@ until the API freeze (SPEC §14).
   store) comes from `otf-http-net`; `--tls-ca`, `--tls-crl` and
   `--tls-profile` work as before. `fetch`, the `--otel` exporter and esdev's
   downloads use `otf-http-client`; `runtime:http`'s HTTP/1.1 and HTTP/2
-  connections are served by `otf-http-server`. What a program can notice:
+  connections are served by `otf-http-server`, and WebSocket connections run
+  on `otf-http-ws`. What a program can notice:
   - `fetch` offers and decodes **Zstandard**: `Accept-Encoding` is now
     `gzip, deflate, br, zstd`.
   - A decoded response body stops at **1 GiB** with an error; there was no
@@ -48,6 +49,9 @@ until the API freeze (SPEC §14).
     IPv4 (RFC 8305), where one dead address used to hold up the rest of its
     family.
   - Idle pooled connections close after 90 s.
+  - A WebSocket closed because its peer fell too far behind now reaches the
+    program as a close event with code **1013**, where it used to end with
+    1006.
 
 - **The headers of `Response.redirect()` and `Response.error()` are read-only,**
   as the Fetch standard says and Node does: `append`, `set` and `delete` throw a
