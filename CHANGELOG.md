@@ -41,7 +41,8 @@ until the API freeze (SPEC §14).
 
 - **`esrun` starts faster, and every process, `Worker` and `Isolate` uses less
   memory (D306).** The built-in JavaScript is embedded without its comments and
-  held at one byte a character instead of two. The common web APIs
+  held at one byte a character instead of two. Each `Worker` and `Isolate` holds
+  about 0.5 MB less. The common web APIs
   (`Response`, `Request`, `Headers`, `URL`) come compiled in the startup
   snapshot instead of being compiled on first use, and `Worker` is set up there
   too.
