@@ -344,10 +344,10 @@ an isolate made safe to move between threads. It was also never faster.
 
 | | |
 | --- | --- |
-| Idle isolate restored from the prelude snapshot | 1.65–1.77 MiB |
-| Idle bare V8 context | 1.19–1.31 MiB |
+| Idle isolate restored from the prelude snapshot | 1.39–1.40 MiB |
+| Idle bare V8 context | 1.27–1.28 MiB |
 | Idle `Worker`, for comparison | about 4 MB, and an OS thread |
-| Restoring one from the snapshot | about 2.9 ms |
+| Restoring one from the snapshot, averaged over 1,000 started at once | about 0.65 ms |
 | One turn, entered and left on its own thread | 1.0 µs |
 | One turn under `Locker`, pinned | 1.5 µs |
 
