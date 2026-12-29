@@ -259,7 +259,7 @@ spells them.
 | Member | Type | Description |
 | --- | --- | --- |
 | `send(data)` | `(string \| Blob \| BufferSource) => void` | Send a text or binary frame. |
-| `close(code?, reason?)` | `(number?, string?) => void` | Begin the closing handshake. |
+| `close(code?, reason?)` | `(number?, string?) => void` | Begin the closing handshake. `code` = 1000–1003, 1007–1014 or 3000–4999, the codes RFC 6455 lets an endpoint send (else InvalidAccessError); `reason` ≤ 123 UTF-8 bytes (else SyntaxError). A refused close leaves the connection open. |
 | `binaryType` | `"blob" \| "arraybuffer"` | How binary messages surface (default `"blob"`). |
 | `on{message,close,error}` | `EventHandler` | Also via `addEventListener` — the client surface, minus the connecting handshake. |
 
@@ -268,7 +268,7 @@ spells them.
 | Error | When |
 | --- | --- |
 | `SyntaxError` | `new WebSocket(url)` with an invalid URL or scheme, or `close(code, reason)` with a reason longer than 123 UTF-8 bytes. |
-| `DOMException` | name `"InvalidAccessError"` — `close(code)` with a code other than 1000 or 3000–4999. |
+| `DOMException` | name `"InvalidAccessError"` — a client's `close(code)` with a code other than 1000 or 3000–4999, or a server connection's with a code outside 1000–1003, 1007–1014 and 3000–4999. |
 | `DOMException` | name `"InvalidStateError"` — `send()` while the socket is still CONNECTING. |
 | `(event)` | A failed connection or a denied Net capability surfaces as an `error` event followed by a `close` (code 1006) — not a thrown exception. |
 

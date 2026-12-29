@@ -22,6 +22,15 @@ const encoder = new TextEncoder();
 // Connection → host socket id, so broadcast() can batch without exposing the id.
 const CONN_ID = new WeakMap();
 
+// The close codes an endpoint may send (RFC 6455 §7.4.1, and the registry's
+// 1012–1014): never 1004–1006 or 1015, which only describe a connection.
+function isSendableCloseCode(code) {
+  return (
+    Number.isInteger(code) &&
+    ((code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999))
+  );
+}
+
 function toBytes(chunk) {
   if (chunk instanceof Uint8Array) return chunk;
   if (typeof chunk === "string") return encoder.encode(chunk);
@@ -126,12 +135,24 @@ class WebSocketConnection extends EventTarget {
   }
 
   close(code, reason) {
+    const text = reason === undefined ? "" : String(reason);
+    // Checked before anything changes, so a refused close leaves the
+    // connection open and usable. A server may send the codes RFC 6455 §7.4
+    // lets an endpoint send (1001 going away, 1011 server error, …), not only
+    // the browser's 1000 and 3000–4999.
+    if (code !== undefined && !isSendableCloseCode(code)) {
+      throw new DOMException(
+        `close: ${code} is not a close code a server may send: use 1000–1003, 1007–1014 or 3000–4999.`,
+        "InvalidAccessError",
+      );
+    }
+    if (encoder.encode(text).length > 123) {
+      throw new DOMException("close: the reason must not be greater than 123 UTF-8 bytes.", "SyntaxError");
+    }
     if (this.#closed) return;
     this.#closed = true;
     const c = code === undefined ? null : code;
-    this.#id
-      .then((id) => ops.ws_close(id, c, reason === undefined ? "" : String(reason)))
-      .catch(() => {});
+    this.#id.then((id) => ops.ws_close(id, c, text)).catch(() => {});
   }
 
   #setHandler(name, value) {

@@ -52,6 +52,10 @@ until the API freeze (SPEC §14).
   - A WebSocket closed because its peer fell too far behind now reaches the
     program as a close event with code **1013**, where it used to end with
     1006.
+  - A `runtime:websocket` connection's `close(code, reason)` refuses a code no
+    endpoint may send (InvalidAccessError) or a reason over 123 bytes
+    (SyntaxError), and the connection stays open. It used to accept them and
+    send nothing.
 
 - **The headers of `Response.redirect()` and `Response.error()` are read-only,**
   as the Fetch standard says and Node does: `append`, `set` and `delete` throw a

@@ -574,6 +574,25 @@ fn a_websocket_close_reports_the_same_code_at_both_ends() {
     }
 }
 
+/// A server's `close(code, reason)` is checked as a browser's is, against the
+/// codes RFC 6455 lets an endpoint send: a refused close throws and leaves the
+/// connection open, and a server-only code such as 1001 goes through.
+#[test]
+fn a_servers_close_refuses_codes_no_endpoint_may_send() {
+    let out = run_file("websocket-server-close-checks.mjs");
+    assert!(out.status.success(), "stderr: {}", stderr(&out));
+    let s = stdout(&out);
+    for expected in [
+        "reserved InvalidAccessError",
+        "abnormal InvalidAccessError",
+        "fraction InvalidAccessError",
+        "long SyntaxError",
+        "client got:still-open close:1001/going away/true",
+    ] {
+        assert!(s.contains(expected), "missing {expected:?} in:\n{s}");
+    }
+}
+
 /// `maxMessageSize` and `maxBufferedAmount` on `upgradeWebSocket` and
 /// `runtime:websocket`'s `serve`: the receive limit closes with 1009 on both
 /// paths, bad values are refused before anything happens, and the send bound
