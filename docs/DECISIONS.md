@@ -6045,3 +6045,25 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Measured as built** (phase 1, `bench/queue/run.sh`, same machine, one run): 52,000 tasks/s added and run with 1,000 callers and 73,000 with 4,000, against about 4,000–4,200 for BullMQ syncing every write and 5,300–5,500 syncing once a second. One caller waiting on each `add()` gets 140/s, the disk's sync rate. **The queue's thread was busy up to 49% of the time at the heaviest load, above the 25% line set here.** It is not yet what limits the rate, so nothing is moved in this phase; what that time is spent on is to be profiled before phase 2, and the part that is worth it moved.
 
 **Phases:** (1) the core: retries, delays, priority, keys, timeouts, cancelling, schedules, limits, pausing. (2) Parent and child tasks, fair sharing, batches. (3) Redis and Valkey stores, and TCP with TLS. (4) Metrics, tracing, a dashboard.
+
+---
+
+### D306 — The embedded JavaScript is compacted at build time, and the snapshot holds what every start compiled · *Accepted (2026-12-30)* · *amends D8, D32*
+
+**Context:** V8 keeps the source of everything it compiles, in the snapshot and in each isolate's heap, and at two bytes a character once one character is outside Latin-1. Almost every prelude file had such a character, nearly always an em dash or an arrow in a comment, so about 350 KB of source, much of it comments, was held as about 700 KB: more than half of the snapshot's isolate data, restored by every process, `Worker` and `Isolate`. Two fragments were also compiled at every start, one of them `worker.js` (40 KB), though only its last line depends on the isolate. And what a program first calls (`Response`, `Headers`, `URL`) was compiled from source in every process, because V8 compiles a function on its first call and the snapshot build called none of them.
+
+**Decision:**
+- **The build drops the comments** of the prelude and the `runtime:` modules, and writes characters outside Latin-1 as escapes (`crates/runtime/build/js_source.rs`). Lines and columns do not move, so a stack trace names the place in the repository's file. A wide character that cannot be escaped fails the build.
+- **`worker.js` and `wasm.js` are in the snapshot, as functions.** `launch.js` calls them in each isolate: only there is it known whether this is a worker, and only there does `WebAssembly` exist (the reason D32 ran `wasm.js` at launch). They are handed over on `__internal.launch`, which is emptied and frozen before they run, so a program cannot call them.
+- **The snapshot build uses the common web APIs once** (`warm-up.js`), so it holds them compiled. The script may leave nothing behind: every process restores the same snapshot, so a random boundary or a host handle in it would be shared by all of them.
+
+**Measured** (a prototype against the same build without it, fastest of 40 interleaved runs, i7-8700K, other work running): an empty script 8.5 → 7.7 ms in the process, one that uses `Response`, `Request`, `URL` and `Headers` 9.8 → 8.2 ms, peak memory 27.6 → 26.3 MB, snapshot 1,419 → 1,126 KB. A bare V8 isolate with nothing of ours takes 4.1 ms of that.
+
+**Rejected:**
+- *Compiling every function into the snapshot.* It grew by a third, and every isolate restores all of it: an empty script was slower than with the warm-up, and one using those APIs was too.
+- *Dropping the bytecode from the snapshot.* No faster to restore; it is a small part.
+- *Minifying names and layout.* The gain left is small, and a stack trace would need a source map.
+- *A parser from npm or crates.io in the build.* `es-runtime` would take a JavaScript toolchain as a build dependency to remove comments. The tokenizer is checked instead: a test in `esdev`, which has a parser, compares every source with its compact form as programs.
+- *Writing the sources in ASCII.* It holds until the next em dash, and keeps the comments in every isolate.
+
+**Consequences:** `toString()` of a built-in function shows no comments. A regular expression directly after `)`, `]` or `}` is not supported in these files. The code cache for a user's own program is a separate matter, not decided here.

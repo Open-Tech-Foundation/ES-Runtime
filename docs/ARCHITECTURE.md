@@ -68,7 +68,7 @@ The bridge between JS and Rust host functionality.
 - **Typed, validated marshaling:** every argument from JS is treated as untrusted — lengths, ranges, and encodings are bounds-checked before use.
 - **Capability check first:** an op performing a side effect verifies the relevant capability *before* dispatch; absence yields a clean JS exception, never a partial effect.
 
-Pure-JS API surface (e.g. `URL`, `TextEncoder`) is shipped as **prelude JS baked into a V8 startup snapshot**; only world-touching behavior becomes an op.
+Pure-JS API surface (e.g. `URL`, `TextEncoder`) is shipped as **prelude JS baked into a V8 startup snapshot**; only world-touching behavior becomes an op. The build embeds it, and the `runtime:` modules, without comments and at one byte a character (D306).
 
 ---
 

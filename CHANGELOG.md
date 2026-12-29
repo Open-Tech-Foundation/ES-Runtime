@@ -39,6 +39,13 @@ until the API freeze (SPEC §14).
   the response instead: `new Response(null, { status: 302, headers: { location,
   … } })`. `request.cookies` still sets cookies on a redirect.
 
+- **`esrun` starts faster, and every process, `Worker` and `Isolate` uses less
+  memory (D306).** The built-in JavaScript is embedded without its comments and
+  held at one byte a character instead of two. The common web APIs
+  (`Response`, `Request`, `Headers`, `URL`) come compiled in the startup
+  snapshot instead of being compiled on first use, and `Worker` is set up there
+  too.
+
 - **A syntax error in a module says where it is:** the message ends with the
   module's URL, line and column.
 

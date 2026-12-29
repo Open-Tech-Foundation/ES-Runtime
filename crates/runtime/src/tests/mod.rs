@@ -985,6 +985,7 @@ mod event_loop;
 mod fetch;
 mod fs;
 mod http_server;
+mod js_source;
 mod modules;
 mod op_boundary;
 mod signals;

@@ -43,6 +43,10 @@
       // there is no document unload to clear them.
       blobURLs: new Map(),
 
+      // What `launch.js` runs in each isolate before any other code, set by
+      // wasm.js and worker.js and emptied by the call.
+      launch: { wasm: null, worker: null },
+
       // Structured clone's host-object seam. V8's serializer knows JS types,
       // not ours — Blob, File, DOMException, MessagePort — so those declare a
       // codec here and tag their prototype with `hostClone`.

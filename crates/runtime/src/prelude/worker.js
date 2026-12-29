@@ -3,7 +3,8 @@
 // Two halves in one fragment, because they are two views of one channel: the
 // `Worker` object a parent holds, and the global scope a worker *is*.
 //
-// Which half installs is decided per launch by `__ops.worker_scope_info()` —
+// The snapshot holds both halves (D306), and which one installs is decided per
+// launch, at the end of this file, by `__ops.worker_scope_info()` —
 // null on the agent driving the process, an object inside a worker. That is the
 // spec's own way of telling the two apart, and the reason there is no
 // `isMainThread`: a worker is recognised by the shape of its global scope, in
@@ -282,7 +283,9 @@
   // two can meet without the prelude importing the module.
   const SECRET_VALUE = Symbol.for("runtime.secret.value");
 
-  const scope = __ops.worker_scope_info();
+  // This agent's worker scope, or null when it drives the process. Read at
+  // launch: the snapshot is restored into both.
+  let scope = null;
 
   // ---- the parent's half: `Worker` ------------------------------------------
 
@@ -956,5 +959,8 @@
   });
   globalThis.Worker = Worker;
 
-  if (scope !== null && scope !== undefined) installWorkerScope(scope);
+  __internal.launch.worker = () => {
+    scope = __ops.worker_scope_info();
+    if (scope !== null && scope !== undefined) installWorkerScope(scope);
+  };
 })();

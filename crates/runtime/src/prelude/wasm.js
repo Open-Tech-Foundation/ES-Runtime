@@ -14,7 +14,10 @@
 //
 //   2. `compileStreaming` / `instantiateStreaming`, which are defined by the
 //      *fetch* integration and so are absent from bare V8.
-(() => {
+//
+// It runs at launch (`launch.js`) rather than when the snapshot is built: an
+// isolate that is building one has no `WebAssembly` to wrap.
+__internal.launch.wasm = () => {
   "use strict";
 
   const WebAssembly = globalThis.WebAssembly;
@@ -105,4 +108,4 @@
       ),
     );
   });
-})();
+};

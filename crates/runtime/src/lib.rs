@@ -709,9 +709,7 @@ impl Runtime {
         for fragment in prelude::source() {
             runtime.engine.eval_internal(&fragment)?;
         }
-        for fragment in prelude::post_snapshot_source() {
-            runtime.engine.eval_internal(fragment)?;
-        }
+        runtime.engine.eval_internal(prelude::launch_source())?;
         runtime.wire_telemetry(&providers);
         if runtime.is_isolate {
             runtime.engine.set_denial_note(ISOLATE_DENIAL);
@@ -880,6 +878,9 @@ impl Runtime {
                 for fragment in prelude::source() {
                     engine.eval_internal(&fragment)?;
                 }
+                engine.eval_internal(prelude::warm_up_source())?;
+                // Nothing may be left waiting: a queued reaction would be lost.
+                engine.run_microtasks();
                 Ok(())
             },
         )?)
@@ -954,11 +955,9 @@ impl Runtime {
         // after this point (an embedder's — `esdev`'s bundler and watcher) is
         // one the snapshot never saw, and gets its shell installed for real.
         runtime.engine.finish_baked_ops();
-        // Except the fragments that cannot be baked — `WebAssembly` exists only
-        // now, in a real isolate, so its wrappers are installed per-launch.
-        for fragment in prelude::post_snapshot_source() {
-            runtime.engine.eval_internal(fragment)?;
-        }
+        // Except the step that cannot be baked: `WebAssembly` exists only now, in
+        // a real isolate, and only now is it known whether this is a worker.
+        runtime.engine.eval_internal(prelude::launch_source())?;
         runtime.wire_telemetry(&providers);
         if runtime.is_isolate {
             runtime.engine.set_denial_note(ISOLATE_DENIAL);

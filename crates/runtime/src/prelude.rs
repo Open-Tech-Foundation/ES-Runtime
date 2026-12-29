@@ -14,10 +14,13 @@ const VERSION_TOKEN: &str = "__ES_RUNTIME_VERSION__";
 /// reads `runtime:prelude/worker.js:12:5`, not a line of `<anonymous>` — the
 /// whole prelude concatenated, where the number pointed at nothing a reader
 /// could find.
+///
+/// What is embedded is the file without its comments, as the build script wrote
+/// it (DECISIONS.md D306); lines and columns are the file's own.
 macro_rules! fragment {
     ($file:literal) => {
         concat!(
-            include_str!(concat!("prelude/", $file)),
+            include_str!(concat!(env!("OUT_DIR"), "/js/prelude/", $file)),
             "\n//# sourceURL=runtime:prelude/",
             $file,
             "\n"
@@ -41,7 +44,7 @@ pub(crate) fn source() -> Vec<String> {
         fragment!("prompt.js"),
         fragment!("globals.js"),
         fragment!("encoding.js"),
-        include_str!("prelude/base64.js"),
+        fragment!("base64.js"),
         fragment!("structured-clone.js"),
         fragment!("url.js"),
         fragment!("urlpattern.js"),
@@ -65,6 +68,10 @@ pub(crate) fn source() -> Vec<String> {
         // Blob, URL, DOMException — all installed above.
         fragment!("websocket.js"),
         fragment!("crypto.js"),
+        // These two define what `launch.js` finishes: half of each depends on
+        // the isolate it runs in.
+        fragment!("wasm.js"),
+        fragment!("worker.js"),
         // Hardening last: every global + host op must already be in place.
         fragment!("harden.js"),
     ]
@@ -73,17 +80,24 @@ pub(crate) fn source() -> Vec<String> {
     .collect()
 }
 
-/// Prelude fragments that must run per-launch rather than being snapshot-baked.
+/// The prelude's last step, run in every isolate and never baked: what depends
+/// on which isolate this is.
 ///
-/// A V8 snapshot-creator isolate does not expose `WebAssembly` on its global, so
-/// `wasm.js` would find nothing to wrap at build time and its work would be
-/// missing from every restored context. It runs after [`source`] — on the fresh
-/// path directly, on the restored path against the deserialized context — where
-/// the namespace and the engine's `__wasm_pending` builtin are both present.
-/// `worker.js` is here for a different reason: which half of it installs
-/// depends on whether *this* isolate is a worker, which the snapshot cannot
-/// know — one blob is restored into both the agent driving the process and
-/// every worker agent. It asks `__ops.worker_scope_info()` at launch instead.
-pub(crate) fn post_snapshot_source() -> [&'static str; 2] {
-    [fragment!("wasm.js"), fragment!("worker.js")]
+/// `wasm.js` wraps the `WebAssembly` namespace, which an isolate that is building
+/// a snapshot does not have. `worker.js` installs a worker's global scope, and
+/// one snapshot is restored into the agent driving the process and into every
+/// worker. Both are defined in the snapshot, as functions on `__internal.launch`;
+/// this calls them and takes them away before any other code runs.
+pub(crate) fn launch_source() -> &'static str {
+    fragment!("launch.js")
+}
+
+/// Ordinary use of the most common web APIs, run while the snapshot is built.
+///
+/// V8 compiles a function when it is first called, and a snapshot keeps what was
+/// compiled. Without this every process compiled `Response`, `Headers` and `URL`
+/// from source on first use. Only for a snapshot: elsewhere it would be the cost
+/// it is there to save.
+pub(crate) fn warm_up_source() -> &'static str {
+    fragment!("warm-up.js")
 }
