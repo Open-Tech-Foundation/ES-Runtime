@@ -119,7 +119,7 @@ pub use system_websocket::SystemWebSocket;
 pub use task::TokioTaskSpawner;
 pub use telemetry::OtlpHttpSink;
 pub use timers::TokioTimers;
-pub use tls_profile::{TlsProfile, set_tls_profile};
+pub use tls_profile::{TlsProfile, parse_tls_profile, set_tls_profile};
 pub use trust::{TrustSource, TrustStore};
 pub use worker::{
     IsolatePool, IsolateProcess, ThreadWorkerHost, WorkerProcess, WorkerRuntimeFactory,

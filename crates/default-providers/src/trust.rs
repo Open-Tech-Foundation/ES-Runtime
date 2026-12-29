@@ -8,17 +8,13 @@
 //! changes it: no environment variable, no operating-system store.
 
 use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use es_runtime_common::ErrorCode;
 use es_runtime_providers::ProviderError;
 use es_runtime_providers::{ClientIdentity, PeerCertificate};
-use tokio_rustls::rustls::client::WebPkiServerVerifier;
-use tokio_rustls::rustls::pki_types::pem::{self, PemObject, SectionKind};
-use tokio_rustls::rustls::pki_types::{
-    CertificateDer, CertificateRevocationListDer, PrivateKeyDer,
-};
+use tokio_rustls::rustls::pki_types::pem::{self, SectionKind};
+use tokio_rustls::rustls::pki_types::{CertificateDer, CertificateRevocationListDer};
 use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
 /// One `--tls-ca` value: the embedded roots, or a PEM file of anchors.
@@ -49,42 +45,22 @@ impl TrustSource {
     }
 }
 
-/// The anchors a TLS client verifies against. Cheap to clone: an `Arc` inside.
-#[derive(Clone)]
-pub struct TrustStore {
-    roots: Arc<RootCertStore>,
-    /// CRLs every client checks servers against (`--tls-crl`, D202).
-    crls: Arc<Vec<CertificateRevocationListDer<'static>>>,
-}
-
-impl Default for TrustStore {
-    fn default() -> Self {
-        Self::bundled()
-    }
-}
+/// The anchors a TLS client verifies against: `otf-http-net`'s
+/// [`TrustStore`](otf_http_net::TrustStore), built from the flags here and
+/// configured under the process's TLS profile. Cheap to clone: an `Arc` inside.
+#[derive(Clone, Default)]
+pub struct TrustStore(otf_http_net::TrustStore);
 
 impl std::fmt::Debug for TrustStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TrustStore")
-            .field("anchors", &self.roots.len())
-            .field("crls", &self.crls.len())
-            .finish()
+        self.0.fmt(f)
     }
 }
 
 impl TrustStore {
     /// The bundled Mozilla roots, built once per process.
     pub fn bundled() -> Self {
-        static BUNDLED: OnceLock<Arc<RootCertStore>> = OnceLock::new();
-        let roots = BUNDLED.get_or_init(|| {
-            let mut store = RootCertStore::empty();
-            store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            Arc::new(store)
-        });
-        Self {
-            roots: roots.clone(),
-            crls: Arc::default(),
-        }
+        Self(otf_http_net::TrustStore::bundled())
     }
 
     /// The store `--tls-ca` describes: the bundled roots when `sources` is
@@ -109,28 +85,28 @@ impl TrustStore {
                 return Err(format!("--tls-ca={} is given twice", source.describe()));
             }
         }
-        let mut store = RootCertStore::empty();
+        let mut files = Vec::new();
         for source in sources {
-            match source {
-                TrustSource::Bundled => {
-                    store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-                }
-                TrustSource::File(path) => {
-                    let flag = format!("--tls-ca={}", path.display());
-                    let bytes =
-                        std::fs::read(path).map_err(|e| format!("{flag}: cannot read it: {e}"))?;
-                    for cert in certificates(&bytes, now).map_err(|e| format!("{flag}: {e}"))? {
-                        store
-                            .add(cert)
-                            .map_err(|_| format!("{flag}: a certificate is not a valid anchor"))?;
-                    }
-                }
+            if let TrustSource::File(path) = source {
+                let flag = format!("--tls-ca={}", path.display());
+                let bytes =
+                    std::fs::read(path).map_err(|e| format!("{flag}: cannot read it: {e}"))?;
+                let certs = certificates(&bytes, now).map_err(|e| format!("{flag}: {e}"))?;
+                files.push((flag, certs));
             }
         }
-        Ok(Self {
-            roots: Arc::new(store),
-            crls: Arc::default(),
-        })
+        let mut store = if sources.contains(&TrustSource::Bundled) {
+            otf_http_net::TrustStore::bundled()
+        } else {
+            otf_http_net::TrustStore::from_certificates([]).map_err(|e| format!("--tls-ca: {e}"))?
+        };
+        for (flag, certs) in files {
+            let pem: String = certs.iter().map(pem_of).collect();
+            store = store
+                .with_ca(pem.as_bytes())
+                .map_err(|_| format!("{flag}: a certificate is not a valid anchor"))?;
+        }
+        Ok(Self(store))
     }
 
     /// This store, checking servers against the CRLs in `files` too
@@ -141,7 +117,7 @@ impl TrustStore {
         self.with_crl_files_at(files, unix_now())
     }
 
-    fn with_crl_files_at(mut self, files: &[PathBuf], now: i64) -> Result<Self, String> {
+    fn with_crl_files_at(self, files: &[PathBuf], now: i64) -> Result<Self, String> {
         let mut crls = Vec::new();
         for (i, path) in files.iter().enumerate() {
             let flag = format!("--tls-crl={}", path.display());
@@ -151,38 +127,39 @@ impl TrustStore {
             let bytes = std::fs::read(path).map_err(|e| format!("{flag}: cannot read it: {e}"))?;
             crls.extend(revocation_lists(&bytes, now).map_err(|e| format!("{flag}: {e}"))?);
         }
-        if !crls.is_empty() {
-            // Built once here so a CRL rustls cannot use stops startup rather
-            // than every handshake.
-            client_config(self.roots.clone(), &crls, &ClientIdentity::default(), &[])
-                .map_err(|e| format!("--tls-crl: {e}"))?;
+        if crls.is_empty() {
+            return Ok(self);
         }
-        self.crls = Arc::new(crls);
-        Ok(self)
+        // Checked here so a CRL rustls cannot use stops startup rather than
+        // every handshake.
+        self.0
+            .with_crls(crls)
+            .map(Self)
+            .map_err(|e| format!("--tls-crl: {e}"))
     }
 
     /// How many anchors the store holds.
     pub fn len(&self) -> usize {
-        self.roots.len()
+        self.0.len()
     }
 
     /// Whether the store holds no anchor (never true of one [`load`](Self::load) built).
     pub fn is_empty(&self) -> bool {
-        self.roots.is_empty()
+        self.0.is_empty()
     }
 
     /// A store trusting exactly `certs` — for tests standing up their own CA.
     pub fn from_certificates(
         certs: impl IntoIterator<Item = CertificateDer<'static>>,
     ) -> Result<Self, String> {
-        let mut store = RootCertStore::empty();
-        for cert in certs {
-            store.add(cert).map_err(|e| e.to_string())?;
-        }
-        Ok(Self {
-            roots: Arc::new(store),
-            crls: Arc::default(),
-        })
+        otf_http_net::TrustStore::from_certificates(certs)
+            .map(Self)
+            .map_err(|e| e.to_string())
+    }
+
+    /// The store `otf-http-net`'s connectors and clients take.
+    pub fn net(&self) -> &otf_http_net::TrustStore {
+        &self.0
     }
 
     /// The anchors for one connection: this store, plus `ca` (PEM) when given.
@@ -191,34 +168,16 @@ impl TrustStore {
     /// "trust this as well", and hostname and chain checks still apply, so a
     /// per-connection `ca` can widen whom a connection trusts but never turn
     /// verification off.
-    pub(crate) fn roots_with(&self, ca: &[u8]) -> Result<Arc<RootCertStore>, ProviderError> {
-        if ca.is_empty() {
-            return Ok(self.roots.clone());
-        }
-        let mut store = (*self.roots).clone();
-        let mut added = 0usize;
-        for cert in CertificateDer::pem_slice_iter(ca) {
-            store.add(cert.map_err(tls_err)?).map_err(tls_err)?;
-            added += 1;
-        }
-        if added == 0 {
-            return Err(tls_err("the supplied CA contains no PEM certificate"));
-        }
-        Ok(Arc::new(store))
+    pub(crate) fn roots_with(&self, ca: &[u8]) -> Result<TrustStore, ProviderError> {
+        self.0.with_ca(ca).map(Self).map_err(tls_err)
     }
 
     /// A client configuration verifying against this store and offering
-    /// `alpn`. The `aws-lc-rs` provider is chosen explicitly: both ring and
-    /// aws-lc-rs are linked, so the process default is ambiguous and
-    /// `ClientConfig::builder()` would panic.
+    /// `alpn`, under the process's TLS profile.
     pub fn client_config(&self, alpn: &[&str]) -> ClientConfig {
-        client_config(
-            self.roots.clone(),
-            &self.crls,
-            &ClientIdentity::default(),
-            alpn,
-        )
-        .expect("the store's CRLs were checked when it was built")
+        self.0
+            .client_config(crate::tls_profile::current(), alpn)
+            .expect("the store's CRLs were checked when it was built")
     }
 
     /// A client configuration for one connection: this store plus `ca`
@@ -229,8 +188,35 @@ impl TrustStore {
         identity: &ClientIdentity,
         alpn: &[&str],
     ) -> Result<ClientConfig, ProviderError> {
-        client_config(self.roots_with(ca)?, &self.crls, identity, alpn)
+        if !identity.is_empty() && (identity.cert.is_empty() || identity.key.is_empty()) {
+            return Err(tls_err("a client certificate needs both cert and key"));
+        }
+        self.roots_with(ca)?
+            .0
+            .client_config_as(crate::tls_profile::current(), &net_identity(identity), alpn)
+            .map_err(tls_err)
     }
+}
+
+/// A program's client certificate, as `otf-http-net` takes it.
+pub(crate) fn net_identity(identity: &ClientIdentity) -> otf_http_net::ClientIdentity {
+    otf_http_net::ClientIdentity {
+        cert: identity.cert.clone(),
+        key: identity.key.clone(),
+    }
+}
+
+/// One certificate as a PEM block, for [`otf_http_net::TrustStore::with_ca`].
+fn pem_of(cert: &CertificateDer<'_>) -> String {
+    use base64::Engine as _;
+    let body = base64::engine::general_purpose::STANDARD.encode(cert.as_ref());
+    let mut pem = String::from("-----BEGIN CERTIFICATE-----\n");
+    for line in body.as_bytes().chunks(64) {
+        pem.push_str(std::str::from_utf8(line).expect("base64 is ASCII"));
+        pem.push('\n');
+    }
+    pem.push_str("-----END CERTIFICATE-----\n");
+    pem
 }
 
 /// The CRLs in a `--tls-crl` file, each checked to be current at `now`.
@@ -452,63 +438,6 @@ fn general_names(mut names: &[u8]) -> String {
         names = next;
     }
     out.join(", ")
-}
-
-/// A client configuration verifying against `roots` (and `crls`, D202),
-/// presenting `identity` when it is not empty (D201), offering `alpn`.
-pub(crate) fn client_config(
-    roots: Arc<RootCertStore>,
-    crls: &[CertificateRevocationListDer<'static>],
-    identity: &ClientIdentity,
-    alpn: &[&str],
-) -> Result<ClientConfig, ProviderError> {
-    client_config_for(crate::tls_profile::current(), roots, crls, identity, alpn)
-}
-
-/// [`client_config`] under an explicit TLS profile (D271).
-pub(crate) fn client_config_for(
-    profile: crate::tls_profile::TlsProfile,
-    roots: Arc<RootCertStore>,
-    crls: &[CertificateRevocationListDer<'static>],
-    identity: &ClientIdentity,
-    alpn: &[&str],
-) -> Result<ClientConfig, ProviderError> {
-    let provider = crate::tls_profile::provider(profile);
-    let builder = ClientConfig::builder_with_provider(provider.clone())
-        .with_protocol_versions(crate::tls_profile::client_versions(profile))
-        .map_err(tls_err)?;
-    let builder = if crls.is_empty() {
-        builder.with_root_certificates(roots)
-    } else {
-        let verifier = WebPkiServerVerifier::builder_with_provider(roots, provider)
-            .with_crls(crls.iter().cloned())
-            // Only issuers with a CRL in the set are checked, so naming a
-            // private CA's list does not refuse every public site; and a list
-            // past its `nextUpdate` refuses what it covers (D202).
-            .allow_unknown_revocation_status()
-            .enforce_revocation_expiration()
-            .build()
-            .map_err(tls_err)?;
-        builder.with_webpki_verifier(verifier)
-    };
-    let mut config = if identity.is_empty() {
-        builder.with_no_client_auth()
-    } else {
-        if identity.cert.is_empty() || identity.key.is_empty() {
-            return Err(tls_err("a client certificate needs both cert and key"));
-        }
-        let chain = CertificateDer::pem_slice_iter(&identity.cert)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(tls_err)?;
-        if chain.is_empty() {
-            return Err(tls_err("the client cert holds no PEM certificate"));
-        }
-        let key = PrivateKeyDer::from_pem_slice(&identity.key).map_err(tls_err)?;
-        // Refuses a key that does not belong to the certificate.
-        builder.with_client_auth_cert(chain, key).map_err(tls_err)?
-    };
-    config.alpn_protocols = alpn.iter().map(|p| p.as_bytes().to_vec()).collect();
-    Ok(config)
 }
 
 fn tls_err(e: impl ToString) -> ProviderError {

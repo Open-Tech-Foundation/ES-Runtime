@@ -1402,6 +1402,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "otf-http-net",
  "rcgen",
  "rustix 1.1.6",
  "rustls",
@@ -3192,6 +3193,18 @@ dependencies = [
  "otf-fonts-core",
  "read-fonts",
  "skera",
+]
+
+[[package]]
+name = "otf-http-net"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "rustls",
+ "socket2",
+ "tokio",
+ "tokio-rustls",
+ "webpki-roots",
 ]
 
 [[package]]

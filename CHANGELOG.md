@@ -33,6 +33,11 @@ until the API freeze (SPEC §14).
 
 ### Changed
 
+- **HTTP, TLS and WebSocket run on OTF HTTP's crates** (`otf-http-*`), the stack
+  ES-Runtime and the OTF browser now share. TLS (server, client and the trust
+  store) comes from `otf-http-net`; `--tls-ca`, `--tls-crl` and
+  `--tls-profile` work as before.
+
 - **The headers of `Response.redirect()` and `Response.error()` are read-only,**
   as the Fetch standard says and Node does: `append`, `set` and `delete` throw a
   `TypeError`. **This can break code that adds a header to a redirect.** Build

@@ -228,7 +228,7 @@ impl RunOptions {
             }
             "--tls-profile" => {
                 self.tls_profile =
-                    es_runtime_default_providers::TlsProfile::parse(require_value(flag, value)?)?;
+                    es_runtime_default_providers::parse_tls_profile(require_value(flag, value)?)?;
             }
             "--tls-crl" => {
                 self.tls_crl.push(require_value(flag, value)?.into());
