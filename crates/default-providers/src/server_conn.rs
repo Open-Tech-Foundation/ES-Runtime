@@ -6,8 +6,8 @@
 //! is the runtime's reading of it: the URL is built from the scheme, the
 //! authority and the bound address (D20 of OTF HTTP), header names are
 //! lower-cased and a value that is not visible ASCII reads as empty, the peer's
-//! certificate is described as Node does, and a `101` the program answers an
-//! upgrade with becomes the upgraded stream.
+//! certificate is described as Node does, and the program's answer goes back
+//! to the library as it is given — no task or channel of its own per request.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -17,12 +17,11 @@ use es_runtime_providers::{
     ProviderError, UpgradedIo,
 };
 use futures_util::StreamExt;
-use otf_http_server::{Body, Connection, Exchange, Response};
-use tokio::sync::{mpsc, oneshot};
+use otf_http_server::{Body, Connection, Disconnected, Exchange, Responder, Response, Upgrade};
 use tokio_util::compat::TokioAsyncReadCompatExt;
 
 use crate::prefixed::Prefixed;
-use crate::system_http::{Pending, PendingUpgrade, served_url, valid_authority};
+use crate::system_http::{served_url, valid_authority};
 
 /// The connection a TLS handshake (or none) produced, as the library takes it.
 pub(crate) fn connection(
@@ -41,38 +40,19 @@ pub(crate) fn connection(
     connection
 }
 
-/// Turns every exchange the library hands over into a [`Pending`] on `tx`,
-/// until either channel closes. `origin` is `scheme://bound-address`, the
-/// authority a request without one is taken to have.
-pub(crate) async fn bridge(
-    mut exchanges: mpsc::Receiver<Exchange>,
-    tx: mpsc::Sender<Pending>,
-    origin: Arc<str>,
-) {
-    while let Some(exchange) = exchanges.recv().await {
-        // A request with nowhere to go — the program stopped taking requests,
-        // as a drain does — is answered at once rather than left to wait.
-        let Ok(permit) = tx.reserve().await else {
-            let _ = exchange
-                .responder
-                .respond(Response::new(503).with_header("connection", "close"));
-            continue;
-        };
-        let Some((pending, answer)) = pending(exchange, &origin) else {
-            continue;
-        };
-        permit.send(pending);
-        tokio::spawn(answer);
-    }
+/// What the server keeps of one handed-over request, each part taken by a
+/// different call in an order none of them controls.
+pub(crate) struct Kept {
+    pub(crate) responder: Responder,
+    pub(crate) disconnected: Disconnected,
+    /// The handshake waiting on its `101`, and the `Sec-WebSocket-Accept` that
+    /// `101` carries; `None` when the request did not ask to be upgraded.
+    pub(crate) upgrade: Option<(Upgrade, String)>,
 }
 
-/// The provider's request for `exchange`, and the task that carries the
-/// program's answer back. `None` when no URL can be made of the request, which
-/// has then been answered 400.
-fn pending(
-    exchange: Exchange,
-    origin: &str,
-) -> Option<(Pending, impl Future<Output = ()> + Send + 'static)> {
+/// The provider's request for `exchange`, and what answers it. `None` when no
+/// URL can be made of the request, which has then been answered 400.
+pub(crate) fn request(exchange: Exchange, origin: &str) -> Option<(HttpServerRequest, Kept)> {
     let Exchange {
         request,
         responder,
@@ -131,58 +111,24 @@ fn pending(
             .as_ref()
             .map(|facts| Arc::new(crate::tls_facts::from_net((**facts).clone()))),
     };
-    let (response_tx, response_rx) = oneshot::channel::<HttpServerResponse>();
-    let (delivered_tx, delivered_rx) = oneshot::channel::<()>();
-    let (upgraded_tx, upgraded_rx) = oneshot::channel::<UpgradedIo>();
-    let pending_upgrade = upgrade.as_ref().map(|upgrade| PendingUpgrade {
-        on: upgraded_rx,
-        accept: upgrade.accept().to_string(),
+    let upgrade = upgrade.map(|upgrade| {
+        let accept = upgrade.accept().to_string();
+        (upgrade, accept)
     });
-    let answer = async move {
-        let response = tokio::select! {
-            response = response_rx => response,
-            true = disconnected => {
-                // The client went away first: dropping `delivered_tx` is how
-                // `request_disconnected` learns it.
-                drop(delivered_tx);
-                return;
-            }
-        };
-        // The program dropped its answer: the library answers 500.
-        let Ok(response) = response else { return };
-        match upgrade {
-            Some(upgrade) if response.status == 101 => {
-                let mut answer = upgrade.response();
-                for (name, value) in response.headers {
-                    if !answer
-                        .headers
-                        .iter()
-                        .any(|(n, _)| n.eq_ignore_ascii_case(&name))
-                    {
-                        answer.headers.push((name, value.into_bytes()));
-                    }
-                }
-                if responder.respond(answer).is_err() {
-                    return;
-                }
-                let _ = delivered_tx.send(());
-                if let Ok(upgraded) = upgrade.stream().await {
-                    let (io, leftover) = upgraded.into_parts();
-                    let stream: UpgradedIo = Box::new(Prefixed::new(io, leftover).compat());
-                    let _ = upgraded_tx.send(stream);
-                }
-            }
-            _ => {
-                if responder.respond(answer_of(response)).is_ok() {
-                    let _ = delivered_tx.send(());
-                }
-            }
-        }
-    };
     Some((
-        (provider_request, response_tx, delivered_rx, pending_upgrade),
-        answer,
+        provider_request,
+        Kept {
+            responder,
+            disconnected,
+            upgrade,
+        },
     ))
+}
+
+/// The upgraded connection, once the `101` is written.
+pub(crate) async fn upgraded(upgrade: Upgrade) -> Result<UpgradedIo, otf_http_server::Error> {
+    let (io, leftover) = upgrade.stream().await?.into_parts();
+    Ok(Box::new(Prefixed::new(io, leftover).compat()))
 }
 
 /// The request's URL: `scheme://authority/path`, the bound address standing in
@@ -205,7 +151,7 @@ fn url(origin: &str, authority: Option<&str>, path: &str) -> Option<String> {
 }
 
 /// The library's response for the program's.
-fn answer_of(response: HttpServerResponse) -> Response {
+pub(crate) fn answer_of(response: HttpServerResponse) -> Response {
     let HttpServerResponse {
         status,
         headers,

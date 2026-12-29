@@ -39,7 +39,7 @@ use es_runtime_providers::{
     BoxFuture, HttpServeOptions, HttpServerProvider, HttpServerRequest, HttpServerResponse,
     HttpTimeouts, ProviderError, SecureContext, SocketInfo, UpgradedIo,
 };
-use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
+use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::AbortHandle;
 use tracing::Instrument;
 
@@ -55,66 +55,34 @@ use {es_runtime_providers::HttpServerBody, futures_util::StreamExt as _, hyper::
 // HTTP/2 header block, 256 streams) are the library's defaults, the values
 // this server had before it moved there.
 
-/// One inbound request, the channel that carries its response back to its
-/// connection, and the half that reports whether the peer outlived the wait
-/// for that response.
-///
-/// The `delivered` receiver is the disconnect signal, read backwards: the
-/// service future *sends* on it once it has the guest's response in hand, and
-/// dropping it without sending is what a dropped connection looks like. So
-/// `Ok(())` means delivered and `Err(_)` means the client went away — no
-/// polling, and nothing to clean up on either path.
-pub(crate) type Pending = (
-    HttpServerRequest,
-    oneshot::Sender<HttpServerResponse>,
-    oneshot::Receiver<()>,
-    Option<PendingUpgrade>,
-);
-
-/// A request that asked to become a WebSocket: the connection's half of the takeover,
-/// and the `Sec-WebSocket-Accept` its `101` has to carry.
-///
-/// Both are captured when the request head is parsed, because both come from
-/// bytes that are gone by the time the guest answers — `on` needs the request
-/// still whole, and the key is a header the guest never sees.
-///
-/// They are then held in **two** maps, because they are consumed by different
-/// calls in an order neither controls: `upgrade` takes the handle, `respond`
-/// reads the key, and whichever runs first must not take the other's half with
-/// it.
-pub(crate) struct PendingUpgrade {
-    pub(crate) on: Upgrade,
-    pub(crate) accept: String,
+/// A server's queue of requests, as the library hands them over, and the
+/// `scheme://bound-address` a request without an authority is taken to name.
+struct Queue {
+    requests: mpsc::Receiver<otf_http_server::Exchange>,
+    origin: Arc<str>,
 }
 
-/// How the upgraded connection arrives once the `101` is written: our
-/// HTTP/1.1 connection hands over the stream itself, together with any bytes
-/// it had already read past the head. (HTTP/2 has no upgrade: RFC 9113 §8.6.)
-pub(crate) type Upgrade = oneshot::Receiver<UpgradedIo>;
-
 /// One handed-over request's parts, each consumed by a different call in an
-/// order none of them controls.
+/// order none of them controls; the entry goes when nothing is left in it.
 struct InFlight {
-    /// Where `respond` sends the answer.
-    sender: Option<oneshot::Sender<HttpServerResponse>>,
-    /// The "was the response delivered?" half, taken by
-    /// [`request_disconnected`](HttpServerProvider::request_disconnected), or
-    /// dropped by `respond` — once the response is sent there is nothing left
+    /// What `respond` answers with.
+    responder: Option<otf_http_server::Responder>,
+    /// Taken by [`request_disconnected`](HttpServerProvider::request_disconnected),
+    /// or dropped by `respond`: once the response is sent there is nothing left
     /// to report a disconnect to.
-    delivered: Option<oneshot::Receiver<()>>,
-    /// The upgrade handle waiting on its `101`: taken by `upgrade`, dropped by
-    /// `respond` when the guest answers with anything else — which is how
-    /// declining an upgrade works, since there is nothing to decline
-    /// explicitly.
-    upgrade: Option<Upgrade>,
-    /// The `Sec-WebSocket-Accept` that `101` must carry.
+    disconnected: Option<otf_http_server::Disconnected>,
+    /// The handshake waiting on its `101`: taken by `upgrade`, dropped by
+    /// `respond` when the program answers with anything else — which is how
+    /// declining an upgrade works.
+    upgrade: Option<otf_http_server::Upgrade>,
+    /// The `Sec-WebSocket-Accept` that `101` must carry, read by `respond`.
     accept: Option<String>,
 }
 
 impl InFlight {
     fn is_spent(&self) -> bool {
-        self.sender.is_none()
-            && self.delivered.is_none()
+        self.responder.is_none()
+            && self.disconnected.is_none()
             && self.upgrade.is_none()
             && self.accept.is_none()
     }
@@ -184,7 +152,7 @@ impl LiveConnections {
 /// into each returned future so the futures stay `'static`.
 #[derive(Clone, Default)]
 pub struct SystemHttpServer {
-    requests: Arc<Mutex<HashMap<u64, mpsc::Receiver<Pending>>>>,
+    requests: Arc<Mutex<HashMap<u64, Queue>>>,
     controls: Arc<Mutex<HashMap<u64, Control>>>,
     /// What the server holds for each request it handed over, keyed by
     /// request id: one entry and one lock, rather than a map per part. Each
@@ -522,13 +490,15 @@ impl HttpServerProvider for SystemHttpServer {
             // Roomy buffer so many connections can have a request queued for the
             // consumer to drain in one batch (see `next_requests`), rather than
             // stalling on backpressure between crossings.
-            let (tx, rx) = mpsc::channel::<Pending>(1024);
             let (exchanges_tx, exchanges) = mpsc::channel(1024);
             let server = otf_http_server::Server::new(
                 server_config(&options.timeouts, options.max_request_body_size),
                 exchanges_tx,
             );
-            tokio::spawn(crate::server_conn::bridge(exchanges, tx, origin));
+            let rx = Queue {
+                requests: exchanges,
+                origin,
+            };
             let live = this.live.clone();
             let handshake_timeout = options.timeouts.handshake;
             let control_server = server.clone();
@@ -737,9 +707,9 @@ impl HttpServerProvider for SystemHttpServer {
                 Some(notify) => tokio::select! {
                     biased;
                     () = notify.notified() => None, // close() asked us to stop
-                    r = rx.get_mut().recv() => r,
+                    r = rx.get_mut().requests.recv() => r,
                 },
-                None => rx.get_mut().recv().await,
+                None => rx.get_mut().requests.recv().await,
             };
             let mut batch = Vec::new();
             if let Some(pending) = first {
@@ -748,12 +718,13 @@ impl HttpServerProvider for SystemHttpServer {
                 // up to `max` — this is the amortization: one await, many
                 // requests handed to the single-threaded consumer per crossing.
                 while batch.len() < max {
-                    match rx.get_mut().try_recv() {
+                    match rx.get_mut().requests.try_recv() {
                         Ok(pending) => batch.push(pending),
                         Err(_) => break, // empty (or disconnected) — stop draining
                     }
                 }
             }
+            let origin = rx.get_mut().origin.clone();
             drop(rx); // returns the receiver to the registry
 
             // Assign a request id to each and stash its response sender. (Empty
@@ -761,17 +732,20 @@ impl HttpServerProvider for SystemHttpServer {
             let mut out = Vec::with_capacity(batch.len());
             if !batch.is_empty() {
                 let mut in_flight = this.in_flight.lock().unwrap();
-                for (req, sender, disconnect, upgrade) in batch {
+                for exchange in batch {
+                    let Some((req, kept)) = crate::server_conn::request(exchange, &origin) else {
+                        continue;
+                    };
                     let rid = this.id();
-                    let (upgrade, accept) = match upgrade {
-                        Some(u) => (Some(u.on), Some(u.accept)),
+                    let (upgrade, accept) = match kept.upgrade {
+                        Some((upgrade, accept)) => (Some(upgrade), Some(accept)),
                         None => (None, None),
                     };
                     in_flight.insert(
                         rid,
                         InFlight {
-                            sender: Some(sender),
-                            delivered: Some(disconnect),
+                            responder: Some(kept.responder),
+                            disconnected: Some(kept.disconnected),
                             upgrade,
                             accept,
                         },
@@ -802,8 +776,8 @@ impl HttpServerProvider for SystemHttpServer {
                 let mut map = in_flight.lock().unwrap();
                 match map.get_mut(&request_id) {
                     Some(entry) => {
-                        let taken = (entry.sender.take(), entry.accept.take());
-                        entry.delivered = None;
+                        let taken = (entry.responder.take(), entry.accept.take());
+                        entry.disconnected = None;
                         if !switching {
                             entry.upgrade = None;
                         }
@@ -831,8 +805,9 @@ impl HttpServerProvider for SystemHttpServer {
                     .headers
                     .push(("sec-websocket-accept".into(), accept));
             }
-            if let Some(sender) = sender {
-                let _ = sender.send(response); // client may have gone away
+            if let Some(responder) = sender {
+                // The client may have gone away.
+                let _ = responder.respond(crate::server_conn::answer_of(response));
             }
             Ok(())
         })
@@ -874,7 +849,9 @@ impl HttpServerProvider for SystemHttpServer {
                 code: ErrorCode::ConnectionReset,
                 message: format!("the connection was not upgraded: {e}"),
             };
-            on.await.map_err(|e| not_upgraded(&e))
+            crate::server_conn::upgraded(on)
+                .await
+                .map_err(|e| not_upgraded(&e))
         })
     }
 
@@ -897,7 +874,7 @@ impl HttpServerProvider for SystemHttpServer {
         // across the await, and only one watcher exists per request.
         let watch = {
             let mut map = self.in_flight.lock().unwrap();
-            let watch = map.get_mut(&request_id).and_then(|e| e.delivered.take());
+            let watch = map.get_mut(&request_id).and_then(|e| e.disconnected.take());
             if map.get(&request_id).is_some_and(InFlight::is_spent) {
                 map.remove(&request_id);
             }
@@ -907,7 +884,7 @@ impl HttpServerProvider for SystemHttpServer {
             match watch {
                 // Err means the service future was dropped without ever getting
                 // a response to hand over — the client is gone.
-                Some(rx) => rx.await.is_err(),
+                Some(disconnected) => disconnected.await,
                 // Unknown id: already responded to, or never ours.
                 None => false,
             }
