@@ -37,14 +37,13 @@ use std::sync::{Arc, Mutex};
 use es_runtime_common::ErrorCode;
 use es_runtime_providers::{
     BoxFuture, HttpServeOptions, HttpServerProvider, HttpServerRequest, HttpServerResponse,
-    HttpTimeouts, PeerCertificate, ProviderError, SecureContext, SocketInfo, UpgradedIo,
+    HttpTimeouts, ProviderError, SecureContext, SocketInfo, UpgradedIo,
 };
-use tokio::sync::{Notify, Semaphore, mpsc, oneshot, watch};
+use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
 use tokio::task::AbortHandle;
 use tracing::Instrument;
 
 use crate::accept_backoff::AcceptBackoff;
-use crate::body_deadline::BodyLimit;
 use crate::checkout::Checkout;
 use crate::peer_limit::PeerLimit;
 
@@ -52,18 +51,9 @@ use crate::peer_limit::PeerLimit;
 #[cfg(test)]
 use {es_runtime_providers::HttpServerBody, futures_util::StreamExt as _, hyper::body::Body as _};
 
-/// The most header fields one HTTP/1.1 request head may carry.
-const MAX_HEADERS: usize = 100;
-
-/// The largest an HTTP/1.1 connection's read buffer may grow. This is the
-/// number that multiplies by the connection count: it is the worst-case memory
-/// a single accepted connection can make the server hold, which is what
-/// [`HttpServeOptions::max_connections`] exists to bound.
-const MAX_H1_BUFFER: usize = 8192 + 4096 * 100;
-
-/// The largest HTTP/2 header block the server will accept, advertised to the
-/// peer in `SETTINGS` so a client learns it before sending one.
-const MAX_H2_HEADER_LIST: u32 = 16 * 1024;
+// The head limits (100 fields, an 8 KiB + 400 KiB HTTP/1.1 buffer, a 16 KiB
+// HTTP/2 header block, 256 streams) are the library's defaults, the values
+// this server had before it moved there.
 
 /// One inbound request, the channel that carries its response back to its
 /// connection, and the half that reports whether the peer outlived the wait
@@ -137,11 +127,10 @@ impl InFlight {
 struct Control {
     acceptor: AbortHandle,
     shutdown: Arc<Notify>,
-    /// Level-triggered "begin a graceful shutdown" flag the live connection
-    /// tasks watch. A `Notify` would not do: it is edge-triggered, so a
-    /// connection accepted a moment before the signal could miss it and then
-    /// hold the process open until its client happened to hang up.
-    draining: watch::Sender<bool>,
+    /// The library's server, whose `drain` puts every live connection into
+    /// graceful shutdown (HTTP/2: GOAWAY) and closes idle ones, including those
+    /// accepted a moment before.
+    server: otf_http_server::Server,
     /// The TLS configuration, replaceable while the server runs (D200).
     /// `None` for a plaintext server.
     tls: Option<crate::tls::ServerTls>,
@@ -272,7 +261,7 @@ impl SystemHttpServer {
                 .remove(id);
             control.acceptor.abort();
             control.shutdown.notify_waiters();
-            let _ = control.draining.send(true);
+            control.server.drain();
         }
         controls.len()
     }
@@ -437,16 +426,6 @@ fn is_dotted_quad(host: &str) -> bool {
 /// Awaits `fut` under an optional deadline, logging and yielding `None` if it
 /// expires. `None` for the duration means no deadline, so a disabled timeout
 /// costs a branch rather than a timer.
-/// Resolves once a drain has begun — at once if it already has, and when the
-/// server that would send one is gone.
-async fn drained(drain: &mut watch::Receiver<bool>) {
-    while !*drain.borrow_and_update() {
-        if drain.changed().await.is_err() {
-            return;
-        }
-    }
-}
-
 async fn with_timeout<F: Future>(
     limit: Option<std::time::Duration>,
     fut: F,
@@ -471,164 +450,22 @@ async fn with_timeout<F: Future>(
     }
 }
 
-/// The HTTP/2 connection preface (RFC 9113 §3.4).
-const H2_PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
-
-/// Reads until the start of the stream decides the protocol: the HTTP/2
-/// preface (`true`) or anything else (`false`). Returns the bytes read, which
-/// belong to whichever protocol is chosen. Reads no more than it must, so an
-/// HTTP/1.1 request is never delayed waiting for 24 bytes it may not have.
-async fn detect_h2<S: tokio::io::AsyncRead + Unpin>(
-    io: &mut S,
-) -> std::io::Result<(bool, Vec<u8>)> {
-    use tokio::io::AsyncReadExt;
-    let mut buf = Vec::with_capacity(8192);
-    loop {
-        let n = io.read_buf(&mut buf).await?;
-        if n == 0 {
-            return Err(std::io::ErrorKind::UnexpectedEof.into());
-        }
-        let seen = buf.len().min(H2_PREFACE.len());
-        if buf[..seen] != H2_PREFACE[..seen] {
-            return Ok((false, buf));
-        }
-        if buf.len() >= H2_PREFACE.len() {
-            return Ok((true, buf));
-        }
-    }
-}
-
-/// What a TLS handshake settled for the connection; empty on cleartext.
-#[derive(Default)]
-struct Negotiated {
-    /// The verified client certificate (D201), when the server requires one.
-    peer_certificate: Option<Arc<PeerCertificate>>,
-    /// The protocol ALPN chose, when the client offered any.
-    alpn: Option<Vec<u8>>,
-    /// What the handshake agreed, for spans (D281).
-    facts: Option<Arc<es_runtime_providers::TlsFacts>>,
-}
-
-/// What every connection a server accepts is held to: its timeouts and the
-/// largest request body it takes (D262). One value, read once per server.
-#[derive(Clone, Copy)]
-struct ConnPolicy {
-    timeouts: HttpTimeouts,
-    max_body: Option<u64>,
-}
-
-/// Generic over the transport so a plain `TcpStream` and a TLS stream share one
-/// path: everything above the socket — the service, the response handoff, the
-/// graceful shutdown — is identical, and duplicating it per scheme is how the
-/// two quietly drift apart.
-async fn serve_connection<S>(
-    io: S,
-    tx: mpsc::Sender<Pending>,
-    origin: Arc<str>,
-    peer: SocketAddr,
-    tls: Negotiated,
-    drain_rx: watch::Receiver<bool>,
-    policy: ConnPolicy,
-) where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
-{
-    let ConnPolicy { timeouts, max_body } = policy;
-    // Formatted once per connection rather than per request: an address does
-    // not change under a connection, and on HTTP/2 one connection can carry
-    // hundreds of requests that would each have re-rendered the same string.
-    // Both of these are constant for the life of the connection, and both used
-    // to be `String`s cloned into every request — two allocations and two copies
-    // per request to reproduce bytes that never change. As `Arc<str>` the clone
-    // is a refcount bump.
-    let peer_host: Arc<str> = Arc::from(peer.ip().to_string().as_str());
-    let peer_port = peer.port();
-    let Negotiated {
-        peer_certificate,
-        alpn,
-        facts,
-    } = tls;
-    // Read once per connection, applied per request: each body gets its own
-    // fresh allowance, because each is a separate thing the peer either sends
-    // or does not.
-    let body_limit = timeouts.body_read.map(|grace| BodyLimit {
-        grace,
-        min_rate: timeouts.body_min_rate,
-    });
-    // The version is the client's choice, not the listener's (D42): ALPN on
-    // TLS, otherwise the HTTP/2 connection preface (h2c by prior knowledge).
-    // Both versions are ours (D217).
-    let (h2, prefix, io) = match alpn.as_deref() {
-        Some(b"h2") => (true, Vec::new(), io),
-        Some(_) => (false, Vec::new(), io),
-        None => {
-            let mut io = io;
-            // The detection read needs its own deadline: it happens before any
-            // protocol timer exists, and a peer that connects and says nothing
-            // would otherwise hold the task and descriptor (D43).
-            //
-            // And it ends with a drain. A connection that has said nothing when
-            // the server begins to stop is idle, and is closed now, as an idle
-            // keep-alive one is: read on, its first request arrived after the
-            // program had stopped taking requests, waited unanswered for the
-            // whole grace, and held the process open with it.
-            let mut drain = drain_rx.clone();
-            let detected = async {
-                tokio::select! {
-                    detected = detect_h2(&mut io) => Some(detected),
-                    () = drained(&mut drain) => None,
-                }
-            };
-            let Some(Some(Ok((h2, prefix)))) =
-                with_timeout(timeouts.handshake, detected, "first byte").await
-            else {
-                return;
-            };
-            (h2, prefix, io)
-        }
-    };
-    if h2 {
-        let ctx = crate::h2_conn::ConnContext {
-            tx,
-            origin,
-            peer_host,
-            peer_port,
-            peer_certificate,
-            tls: facts,
-            drain_rx,
-            keep_alive: timeouts.h2_keep_alive,
-            body_limit,
-            max_body,
-            config: es_runtime_http::h2::conn::Config {
-                max_header_list_size: MAX_H2_HEADER_LIST,
-                // Explicit rather than inherited: an HTTP/2 peer can open
-                // streams far faster than a single-threaded isolate answers
-                // them, and every open stream holds a queued `Pending` plus its
-                // body channel (D42's budget).
-                max_concurrent_streams: 256,
-                ..es_runtime_http::h2::conn::Config::default()
-            },
-        };
-        crate::h2_conn::serve(io, prefix, ctx).await;
-        return;
-    }
-    let ctx = crate::h1_conn::ConnContext {
-        tx,
-        origin,
-        peer_host,
-        peer_port,
-        peer_certificate,
-        tls: facts,
-        drain_rx,
-        header_read: timeouts.header_read,
-        body_limit,
+/// The library's configuration for a server's connections: its timeouts and
+/// the largest request body it takes (D262).
+fn server_config(timeouts: &HttpTimeouts, max_body: Option<u64>) -> otf_http_server::Config {
+    otf_http_server::Config {
+        handshake: timeouts.handshake,
+        head: timeouts.header_read,
+        keep_alive: timeouts.h2_keep_alive,
+        body: timeouts
+            .body_read
+            .map(|grace| otf_http_server::BodyDeadline {
+                grace,
+                min_rate: timeouts.body_min_rate,
+            }),
         max_body,
-        limits: es_runtime_http::h1::Limits {
-            max_head_bytes: MAX_H1_BUFFER,
-            max_fields: MAX_HEADERS,
-            ..es_runtime_http::h1::Limits::default()
-        },
-    };
-    crate::h1_conn::serve(io, prefix, ctx).await;
+        ..otf_http_server::Config::default()
+    }
 }
 
 impl HttpServerProvider for SystemHttpServer {
@@ -686,12 +523,15 @@ impl HttpServerProvider for SystemHttpServer {
             // consumer to drain in one batch (see `next_requests`), rather than
             // stalling on backpressure between crossings.
             let (tx, rx) = mpsc::channel::<Pending>(1024);
-            let (draining, drain_rx) = watch::channel(false);
+            let (exchanges_tx, exchanges) = mpsc::channel(1024);
+            let server = otf_http_server::Server::new(
+                server_config(&options.timeouts, options.max_request_body_size),
+                exchanges_tx,
+            );
+            tokio::spawn(crate::server_conn::bridge(exchanges, tx, origin));
             let live = this.live.clone();
-            let policy = ConnPolicy {
-                timeouts: options.timeouts,
-                max_body: options.max_request_body_size,
-            };
+            let handshake_timeout = options.timeouts.handshake;
+            let control_server = server.clone();
             // One permit per connection the server may serve at once. A permit
             // is taken *before* accepting and released when the connection task
             // ends, so at the cap the acceptor simply stops accepting: excess
@@ -760,10 +600,8 @@ impl HttpServerProvider for SystemHttpServer {
                         },
                     };
                     let _ = stream.set_nodelay(true);
-                    let tx = tx.clone();
-                    let origin = origin.clone();
+                    let server = server.clone();
                     let live = live.clone();
-                    let drain_rx = drain_rx.clone();
                     let tls = tls.clone();
                     live.enter();
                     // One span per connection, not per request: on HTTP/2 a
@@ -794,79 +632,43 @@ impl HttpServerProvider for SystemHttpServer {
                                 Some(site) => {
                                     // The configuration current now (D200).
                                     let acceptor = site.acceptor();
-                                    // A handshake that never finishes is the same
-                                    // hold on a task and a descriptor as one that
-                                    // never starts, and rustls will wait for the
-                                    // peer's next flight indefinitely.
                                     let handshake = with_timeout(
-                                        policy.timeouts.handshake,
+                                        handshake_timeout,
                                         acceptor.accept(stream),
                                         "tls handshake",
                                     )
                                     .await;
                                     match handshake {
                                         Some(Ok(stream)) => {
-                                            // Verified by the handshake, when the
-                                            // server requires one (D201); shared by
-                                            // every request on the connection.
-                                            let peer_certificate = stream
-                                                .get_ref()
-                                                .1
-                                                .peer_certificates()
-                                                .and_then(<[_]>::first)
-                                                .map(|der| {
-                                                    Arc::new(crate::trust::peer_certificate(der))
-                                                });
-                                            // ALPN chose the version, when the
-                                            // client offered one.
-                                            let alpn = stream
-                                                .get_ref()
-                                                .1
-                                                .alpn_protocol()
-                                                .map(<[u8]>::to_vec);
-                                            let facts =
-                                                crate::tls_facts::tls_facts(stream.get_ref().1);
-                                            serve_connection(
-                                                stream,
-                                                tx,
-                                                origin,
+                                            let connection = crate::server_conn::connection(
                                                 peer,
-                                                Negotiated {
-                                                    peer_certificate,
-                                                    alpn,
-                                                    facts,
-                                                },
-                                                drain_rx,
-                                                policy,
-                                            )
-                                            .await;
+                                                Some(stream.get_ref().1),
+                                            );
+                                            if let Err(e) = server.serve(stream, connection).await {
+                                                tracing::debug!(
+                                                    target: "runtime::http",
+                                                    error = %e,
+                                                    "connection ended with an error",
+                                                );
+                                            }
                                         }
-                                        // The one place a TLS misconfiguration is
-                                        // observable. A server whose chain the
-                                        // client rejects, or whose cipher suites
-                                        // it cannot meet, is otherwise
-                                        // indistinguishable from a server nobody
-                                        // is connecting to.
                                         Some(Err(e)) => tracing::debug!(
                                             target: "runtime::http",
                                             error = %e,
                                             "tls handshake failed",
                                         ),
-                                        // Already logged by `with_timeout`.
                                         None => {}
                                     }
                                 }
                                 None => {
-                                    serve_connection(
-                                        stream,
-                                        tx,
-                                        origin,
-                                        peer,
-                                        Negotiated::default(),
-                                        drain_rx,
-                                        policy,
-                                    )
-                                    .await;
+                                    let connection = crate::server_conn::connection(peer, None);
+                                    if let Err(e) = server.serve(stream, connection).await {
+                                        tracing::debug!(
+                                            target: "runtime::http",
+                                            error = %e,
+                                            "connection ended with an error",
+                                        );
+                                    }
                                 }
                             }
                             live.leave();
@@ -884,7 +686,7 @@ impl HttpServerProvider for SystemHttpServer {
                 Control {
                     acceptor,
                     shutdown: Arc::new(Notify::new()),
-                    draining,
+                    server: control_server,
                     tls: site,
                 },
             );

@@ -21,8 +21,6 @@
 #![deny(unsafe_code)]
 
 mod accept_backoff;
-mod body_deadline;
-mod body_size;
 mod broadcast;
 mod checkout;
 pub mod client;
@@ -36,8 +34,6 @@ mod entropy;
 #[cfg(all(test, unix))]
 mod escape_corpus;
 mod esm_resolve;
-mod h1_conn;
-mod h2_conn;
 mod host_allowlist;
 mod jail;
 mod listener;
@@ -53,6 +49,7 @@ mod prefixed;
 mod process;
 pub mod proxy;
 mod refusal;
+mod server_conn;
 mod signals;
 mod stdin;
 mod system_command;

@@ -17,6 +17,7 @@ es-runtime-http.workspace = true
 # server and WebSocket (D-to-come; HTTP repo D14 to D20).
 otf-http-net.workspace = true
 otf-http-client.workspace = true
+otf-http-server.workspace = true
 es-runtime.workspace = true
 dunce.workspace = true
 futures-core.workspace = true

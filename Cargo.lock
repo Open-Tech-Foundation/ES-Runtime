@@ -1405,6 +1405,7 @@ dependencies = [
  "otf-compress 0.4.0",
  "otf-http-client",
  "otf-http-net",
+ "otf-http-server",
  "rcgen",
  "rustix 1.1.6",
  "rustls",
@@ -3233,6 +3234,18 @@ dependencies = [
 [[package]]
 name = "otf-http-proto"
 version = "0.1.0"
+
+[[package]]
+name = "otf-http-server"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "otf-http-net",
+ "otf-http-proto",
+ "otf-http-ws",
+ "tokio",
+]
 
 [[package]]
 name = "otf-http-ws"

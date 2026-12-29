@@ -37,7 +37,8 @@ until the API freeze (SPEC §14).
   ES-Runtime and the OTF browser now share. TLS (server, client and the trust
   store) comes from `otf-http-net`; `--tls-ca`, `--tls-crl` and
   `--tls-profile` work as before. `fetch`, the `--otel` exporter and esdev's
-  downloads use `otf-http-client`. What a program can notice:
+  downloads use `otf-http-client`; `runtime:http`'s HTTP/1.1 and HTTP/2
+  connections are served by `otf-http-server`. What a program can notice:
   - `fetch` offers and decodes **Zstandard**: `Accept-Encoding` is now
     `gzip, deflate, br, zstd`.
   - A decoded response body stops at **1 GiB** with an error; there was no

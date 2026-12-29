@@ -27,9 +27,8 @@ const server = serve({ port: 0 }, (request) => {
     return new Response(request.headers.get("user-agent") ?? "none");
   }
   if (pathname === "/unknown-coding") {
-    // Not actually zstd — the point is that the client leaves alone what it
-    // cannot decode, rather than what it does with valid zstd.
-    return new Response("opaque", { headers: { "content-encoding": "zstd" } });
+    // A coding the client does not know: it leaves the body alone.
+    return new Response("opaque", { headers: { "content-encoding": "x-unknown" } });
   }
   const coding = searchParams.get("coding");
   return new Response(bodies[coding], {
