@@ -343,7 +343,7 @@ impl HttpClient {
 }
 
 /// The library's target for `url`: its parts, fragment left behind.
-fn target(url: &Url) -> Result<Target, ProviderError> {
+pub(crate) fn target(url: &Url) -> Result<Target, ProviderError> {
     let host = url
         .host_str()
         .ok_or_else(|| ProviderError::Other("the URL has no host".to_string()))?;

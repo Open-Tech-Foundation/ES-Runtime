@@ -69,13 +69,28 @@ mod tls_profile;
 mod trace_capture;
 mod trust;
 mod worker;
-mod ws_conn;
 
 /// A WebSocket for the host's own uses (esdev's HMR channel, inspector and
-/// WebDriver BiDi client), on the runtime's RFC 6455 framing (D217).
+/// WebDriver BiDi client), on `otf-http-ws`, as the runtime's own are.
 pub mod websocket {
-    pub use crate::ws_conn::{Message, WebSocket, accept_key, connect};
-    pub use es_runtime_http::ws::Role;
+    pub use otf_http_ws::{Limits, Message, Role, WebSocket, accept_key};
+
+    /// Opens a WebSocket to `url` over `stream`, already connected to its host.
+    ///
+    /// # Errors
+    ///
+    /// When `url` is not a WebSocket URL, or the server refuses the handshake.
+    pub async fn connect<S>(stream: S, url: &str) -> Result<WebSocket<S>, String>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    {
+        let parsed = url::Url::parse(url).map_err(|e| format!("{url}: {e}"))?;
+        let target = crate::client::target(&parsed).map_err(|e| e.to_string())?;
+        otf_http_client::open_websocket(stream, otf_http_client::WebSocketRequest::new(target))
+            .await
+            .map(|opened| opened.socket)
+            .map_err(|e| e.to_string())
+    }
 }
 
 /// The DNS response reader, for `fuzz/` only (DECISIONS D188).

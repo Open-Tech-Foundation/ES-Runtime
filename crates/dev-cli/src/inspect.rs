@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex};
 use std::task::Waker;
 
 use es_runtime_cli_common::InspectorTransport;
-use es_runtime_default_providers::websocket::{Message, Role, WebSocket, accept_key};
+use es_runtime_default_providers::websocket::{Limits, Message, Role, WebSocket, accept_key};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -377,7 +377,7 @@ async fn session(mut stream: TcpStream, shared: &Arc<Shared>, key: &str) {
     if stream.write_all(handshake.as_bytes()).await.is_err() {
         return;
     }
-    let mut socket = WebSocket::new(stream, Vec::new(), Role::Server);
+    let mut socket = WebSocket::new(stream, Vec::new(), Role::Server, Limits::default());
 
     let (outgoing, mut replies) = tokio::sync::mpsc::unbounded_channel::<String>();
     *shared.outgoing.lock().unwrap_or_else(|e| e.into_inner()) = Some(outgoing);
@@ -394,7 +394,7 @@ async fn session(mut stream: TcpStream, shared: &Arc<Shared>, key: &str) {
                         .sender
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .send(Incoming::Message(text));
+                        .send(Incoming::Message(text.into_string()));
                     if sent.is_err() {
                         break;
                     }
@@ -411,7 +411,7 @@ async fn session(mut stream: TcpStream, shared: &Arc<Shared>, key: &str) {
             },
             reply = replies.recv() => match reply {
                 Some(text) => {
-                    if socket.send_text(&text).await.is_err() {
+                    if socket.send(Message::Text(text.into())).await.is_err() {
                         break;
                     }
                 }

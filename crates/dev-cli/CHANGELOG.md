@@ -53,6 +53,10 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Changed
 
+- **The live-reload channel, `esdev inspect` and `esdev test --browser`'s
+  WebDriver BiDi client use `otf-http-ws`,** the WebSocket code the runtime and
+  the OTF browser share. Nothing about them changes for a project.
+
 - **A plugin's `start` hook runs under `esdev test` and `esdev <file>` (D301),**
   once in each process, before the first module loads. It ran only in a build.
   **A plugin that calls `ctx.emit()` in `start` fails there;** check

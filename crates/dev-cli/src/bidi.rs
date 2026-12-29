@@ -97,7 +97,7 @@ impl Client {
                 let text = tokio::select! {
                     command = queue.recv() => {
                         match command {
-                            Some(text) if socket.send_text(&text).await.is_ok() => continue,
+                            Some(text) if socket.send(Message::Text(text.as_str().into())).await.is_ok() => continue,
                             _ => break,
                         }
                     }

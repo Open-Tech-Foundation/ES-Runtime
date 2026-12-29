@@ -34,7 +34,6 @@ use tracing::Instrument;
 use crate::accept_backoff::AcceptBackoff;
 use crate::checkout::Checkout;
 use crate::peer_limit::{PeerLimit, PeerSlot};
-use crate::ws_conn::accept_key;
 use es_runtime_common::ErrorCode;
 use otf_http_net::BoxWire;
 use tokio_util::compat::FuturesAsyncReadCompatExt;
@@ -181,20 +180,17 @@ impl SystemWebSocket {
     /// the long-lived ones. `None` for a client `connect`, which no server's
     /// budget applies to.
     fn spawn<S>(
-        io: S,
-        leftover: Vec<u8>,
-        role: Role,
+        socket: otf_http_ws::WebSocket<S>,
         permit: Option<OwnedSemaphorePermit>,
         peer_slot: Option<PeerSlot>,
-        limits: WsLimits,
+        max_buffered: Option<u64>,
     ) -> WsSlot
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     {
-        let socket = otf_http_ws::WebSocket::new(io, leftover, role, decoder_limits(&limits));
         // No bound is the largest one.
-        let max_buffered = limits.max_buffered_amount.unwrap_or(u64::MAX);
-        let (sender, receiver, connection) = socket.split_undriven(max_buffered);
+        let (sender, receiver, connection) =
+            socket.split_undriven(max_buffered.unwrap_or(u64::MAX));
         tokio::spawn(async move {
             // Released when the connection ends, whichever way it ends — the
             // peer's close, a broken stream, the guest dropping the socket, or a
@@ -230,135 +226,15 @@ fn coded(code: ErrorCode, message: String) -> ProviderError {
 /// TCP keepalive on a client connection, as `fetch` has it.
 const TCP_KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// The opening handshake, client side (RFC 6455 §4.1): the upgrade request,
-/// and a `101` checked the way the RFC says a client must — `Upgrade:
-/// websocket`, `Connection: upgrade`, the accept value derived from our key, a
-/// subprotocol only from those offered, and no extension we did not offer.
-/// Whatever the server sent after its head is handed on with the stream.
-pub(crate) async fn client_handshake<W>(
-    mut wire: W,
-    url: &url::Url,
-    protocols: &[String],
-) -> Result<(W, Vec<u8>, WebSocketInfo), ProviderError>
-where
-    W: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
-{
-    use base64::Engine as _;
-    use es_runtime_http::h1::{
-        Framing, Limits, ParsedResponse, encode_request_head, parse_response,
-    };
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    let mut nonce = [0u8; 16];
-    getrandom::fill(&mut nonce).map_err(|e| err(format!("WebSocket key: {e}")))?;
-    let key = base64::engine::general_purpose::STANDARD.encode(nonce);
-    let target = match url.query() {
-        Some(q) => format!("{}?{q}", url.path()),
-        None => url.path().to_string(),
-    };
-    let host = url.host_str().unwrap_or_default();
-    let authority = match url.port() {
-        Some(p) => format!("{host}:{p}"),
-        None => host.to_string(),
-    };
-    let offered = protocols.join(", ");
-    let mut fields: Vec<(&[u8], &[u8])> = vec![
-        (b"upgrade", b"websocket"),
-        (b"connection", b"Upgrade"),
-        (b"sec-websocket-key", key.as_bytes()),
-        (b"sec-websocket-version", b"13"),
-    ];
-    if !protocols.is_empty() {
-        fields.push((b"sec-websocket-protocol", offered.as_bytes()));
+/// A client handshake the library refused, in the words the program sees.
+fn handshake_error(e: &otf_http_client::Error) -> ProviderError {
+    match e.kind() {
+        otf_http_client::ErrorKind::Closed => coded(
+            ErrorCode::ConnectionReset,
+            format!("the connection closed during the WebSocket handshake: {e}"),
+        ),
+        _ => err(format!("WebSocket handshake refused: {e}")),
     }
-    let mut head = Vec::with_capacity(256);
-    encode_request_head(
-        &mut head,
-        b"GET",
-        target.as_bytes(),
-        authority.as_bytes(),
-        fields,
-        Framing::NoBody,
-    )
-    .map_err(|e| err(format!("WebSocket handshake: {e}")))?;
-    wire.write_all(&head)
-        .await
-        .map_err(|e| coded(ErrorCode::from_io_kind(e.kind()), e.to_string()))?;
-
-    let limits = Limits::default();
-    let mut buf = Vec::with_capacity(1024);
-    let mut parsed = Vec::new();
-    let response = loop {
-        match parse_response(&buf, &limits, &mut parsed, false) {
-            Ok(ParsedResponse::Complete(r)) if r.is_interim() => {
-                buf.drain(..r.len);
-                continue;
-            }
-            Ok(ParsedResponse::Complete(r)) => break r,
-            Ok(ParsedResponse::Partial) => {}
-            Err(e) => return Err(err(format!("WebSocket handshake: {e}"))),
-        }
-        buf.reserve(4096);
-        let n = wire
-            .read_buf(&mut buf)
-            .await
-            .map_err(|e| coded(ErrorCode::from_io_kind(e.kind()), e.to_string()))?;
-        if n == 0 {
-            return Err(coded(
-                ErrorCode::ConnectionReset,
-                "the connection closed during the WebSocket handshake".to_string(),
-            ));
-        }
-    };
-    let field = |name: &[u8]| {
-        parsed
-            .iter()
-            .find(|f| f.name.of(&buf).eq_ignore_ascii_case(name))
-            .map(|f| f.value.of(&buf))
-    };
-    if response.status != 101 {
-        return Err(err(format!(
-            "the server answered the WebSocket handshake with HTTP {}",
-            response.status
-        )));
-    }
-    let refuse = |why: &str| Err(err(format!("WebSocket handshake refused: {why}")));
-    if !field(b"upgrade").is_some_and(|v| v.eq_ignore_ascii_case(b"websocket")) {
-        return refuse("no `Upgrade: websocket` in the 101");
-    }
-    let upgrade_token = field(b"connection").is_some_and(|v| {
-        v.split(|&b| b == b',')
-            .any(|t| es_runtime_http::fields::trim_ows(t).eq_ignore_ascii_case(b"upgrade"))
-    });
-    if !upgrade_token {
-        return refuse("no `Connection: upgrade` in the 101");
-    }
-    let expected = accept_key(key.as_bytes());
-    if field(b"sec-websocket-accept") != Some(expected.as_bytes()) {
-        return refuse("`Sec-WebSocket-Accept` does not match the key sent");
-    }
-    let protocol = field(b"sec-websocket-protocol")
-        .map(|v| String::from_utf8_lossy(v).into_owned())
-        .unwrap_or_default();
-    if !protocol.is_empty() && !protocols.contains(&protocol) {
-        return refuse("the server chose a subprotocol that was not offered");
-    }
-    let extensions = field(b"sec-websocket-extensions")
-        .map(|v| String::from_utf8_lossy(v).into_owned())
-        .unwrap_or_default();
-    if !extensions.is_empty() {
-        return refuse("the server chose an extension that was not offered");
-    }
-    let leftover = buf.split_off(response.len);
-    Ok((
-        wire,
-        leftover,
-        WebSocketInfo {
-            protocol,
-            extensions,
-            tls: None,
-        },
-    ))
 }
 
 impl WebSocketProvider for SystemWebSocket {
@@ -437,15 +313,23 @@ impl WebSocketProvider for SystemWebSocket {
                 })??;
 
             let id = this.id();
-            let (wire, leftover, mut info) = client_handshake(wire, &parsed, &protocols).await?;
-            info.tls = facts;
+            let mut request =
+                otf_http_client::WebSocketRequest::new(crate::client::target(&parsed)?);
+            request.protocols = protocols;
+            request.max_message = decoder_limits(&WsLimits::default()).max_message;
+            let opened = otf_http_client::open_websocket(wire, request)
+                .await
+                .map_err(|e| handshake_error(&e))?;
+            let info = WebSocketInfo {
+                protocol: opened.protocol.unwrap_or_default(),
+                extensions: String::new(),
+                tls: facts,
+            };
             let slot = SystemWebSocket::spawn(
-                wire,
-                leftover,
-                Role::Client,
+                opened.socket,
                 None,
                 None,
-                WsLimits::default(),
+                WsLimits::default().max_buffered_amount,
             );
             this.conns.lock().unwrap().insert(id, slot);
             Ok((id, info))
@@ -509,8 +393,13 @@ impl WebSocketProvider for SystemWebSocket {
             // No server permit and no peer slot: an upgraded connection was
             // already counted by the HTTP server that accepted it, and counting
             // it twice would make one connection spend two budgets.
-            let slot =
-                SystemWebSocket::spawn(io.compat(), Vec::new(), Role::Server, None, None, limits);
+            let socket = otf_http_ws::WebSocket::new(
+                io.compat(),
+                Vec::new(),
+                Role::Server,
+                decoder_limits(&limits),
+            );
+            let slot = SystemWebSocket::spawn(socket, None, None, limits.max_buffered_amount);
             this.conns.lock().unwrap().insert(id, slot);
             Ok(id)
         })
@@ -722,16 +611,17 @@ impl WebSocketProvider for SystemWebSocket {
                             let establish = async move {
                                 match site {
                                     None => {
-                                        let mut tcp = tcp;
-                                        let leftover =
-                                            crate::ws_conn::server_handshake(&mut tcp).await?;
-                                        Ok::<_, String>(SystemWebSocket::spawn(
+                                        let socket = otf_http_server::accept_websocket(
                                             tcp,
-                                            leftover,
-                                            Role::Server,
+                                            decoder_limits(&limits),
+                                        )
+                                        .await
+                                        .map_err(|e| e.to_string())?;
+                                        Ok::<_, String>(SystemWebSocket::spawn(
+                                            socket,
                                             permit,
                                             peer_slot,
-                                            limits,
+                                            limits.max_buffered_amount,
                                         ))
                                     }
                                     Some(site) => {
@@ -740,16 +630,17 @@ impl WebSocketProvider for SystemWebSocket {
                                             .accept(tcp)
                                             .await
                                             .map_err(|e| format!("tls handshake: {e}"))?;
-                                        let mut tls = tls;
-                                        let leftover =
-                                            crate::ws_conn::server_handshake(&mut tls).await?;
-                                        Ok(SystemWebSocket::spawn(
+                                        let socket = otf_http_server::accept_websocket(
                                             tls,
-                                            leftover,
-                                            Role::Server,
+                                            decoder_limits(&limits),
+                                        )
+                                        .await
+                                        .map_err(|e| e.to_string())?;
+                                        Ok(SystemWebSocket::spawn(
+                                            socket,
                                             permit,
                                             peer_slot,
-                                            limits,
+                                            limits.max_buffered_amount,
                                         ))
                                     }
                                 }

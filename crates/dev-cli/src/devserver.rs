@@ -67,7 +67,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use es_runtime_default_providers::websocket::{Message, Role, WebSocket, accept_key};
+use es_runtime_default_providers::websocket::{Limits, Message, Role, WebSocket, accept_key};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::sync::broadcast;
@@ -524,7 +524,7 @@ async fn updates(
     if stream.write_all(handshake.as_bytes()).await.is_err() {
         return;
     }
-    let mut socket = WebSocket::new(stream, Vec::new(), Role::Server);
+    let mut socket = WebSocket::new(stream, Vec::new(), Role::Server, Limits::default());
 
     // A page may connect after the failed build (or reconnect while the error
     // is still current). Read the state after subscribing so a concurrent
@@ -532,7 +532,7 @@ async fn updates(
     let current_error = { error.borrow_and_update().clone() };
     if let Some(message) = current_error
         && socket
-            .send_text(&Update::Error { message }.as_message())
+            .send(Message::Text(Update::Error { message }.as_message().into()))
             .await
             .is_err()
     {
@@ -543,8 +543,8 @@ async fn updates(
     // dropped connection it is how the page finds out what it missed.
     let (epoch, generation) = output;
     if socket
-        .send_text(&format!(
-            "{{\"type\":\"hello\",\"epoch\":{epoch},\"gen\":{generation}}}"
+        .send(Message::Text(
+            format!("{{\"type\":\"hello\",\"epoch\":{epoch},\"gen\":{generation}}}").into(),
         ))
         .await
         .is_err()
@@ -560,7 +560,7 @@ async fn updates(
                 }
                 let current_error = { error.borrow_and_update().clone() };
                 if let Some(message) = current_error
-                    && socket.send_text(&Update::Error { message }.as_message()).await.is_err()
+                    && socket.send(Message::Text(Update::Error { message }.as_message().into())).await.is_err()
                 {
                     return;
                 }
@@ -574,7 +574,7 @@ async fn updates(
                     Err(broadcast::error::RecvError::Lagged(_)) => Update::Reload,
                     Err(broadcast::error::RecvError::Closed) => return,
                 };
-                if socket.send_text(&message.as_message()).await.is_err() {
+                if socket.send(Message::Text(message.as_message().into())).await.is_err() {
                     return;
                 }
             }
@@ -585,7 +585,7 @@ async fn updates(
                 Some(Ok(Message::Text(text))) => {
                     hear_reload(&text);
                     if let Some(answer) = answer_pull(&text).await
-                        && socket.send_text(&answer).await.is_err()
+                        && socket.send(Message::Text(answer.into())).await.is_err()
                     {
                         return;
                     }
