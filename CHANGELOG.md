@@ -113,6 +113,9 @@ until the API freeze (SPEC §14).
   which `crypto.subtle` uses, as fixing the "Marvin" timing advisory
   (RUSTSEC-2023-0071, D203). `cargo audit` and `cargo deny` check it like any
   other crate.
+- **The repository's JavaScript development tools have no known advisories.**
+  pnpm, `mysql2`, `effect`, `ws`, `fast-xml-parser`, `semver` and `hono` moved to
+  fixed versions. None of them is part of `esrun`, `esdev` or a published package.
 
 ## [0.52.0] - 2026-12-22
 
