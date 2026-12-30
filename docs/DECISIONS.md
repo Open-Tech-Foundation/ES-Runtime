@@ -4281,6 +4281,8 @@ Deno replaced reqwest in `fetch` with a hyper-util client of its own (deno#24237
 
 **Update (2026-12-22):** moved to the stable `rsa` 0.10.0; the exact pin is gone. PKCS#1 v1.5 is now behind the crate's `pkcs1v15` feature, which is enabled for RSASSA-PKCS1-v1_5 signatures.
 
+**Update (2026-12-30):** RustSec now records 0.10.0 as patched, so the exception is gone from `deny.toml` and `.cargo/audit.toml`.
+
 ### D204 — `upgrade` leaves `esrun`; `esdev upgrade` updates both · *Accepted (2026-11-04)* · *supersedes D59's "upgrade stays in esrun" and D77's esrun half*
 
 **Context:** D59 kept `esrun upgrade` for one reason: "`esdev` is not published — moving it would leave the shipped binary with no update path." That stopped being true when `install.sh` began installing both binaries from the same releases. What remains is a production binary carrying code to download, unpack and replace an executable, for a use deployments do not have: a deployment pins its runtime in an image or an install step, and a binary that replaces itself on a server works against a reproducible deploy. D77 also left open that `esdev upgrade` could not tell a developer the `esrun` beside it was stale.

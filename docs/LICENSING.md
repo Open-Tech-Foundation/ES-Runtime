@@ -40,9 +40,9 @@ here; only the runner that reads them is.
 
 ## RUSTSEC advisories
 
-A small number of advisories are deliberately accepted (e.g. the `rsa` crate's
-RUSTSEC-2023-0071 Marvin timing advisory) and documented in `deny.toml`; see
-[`DECISIONS.md`](./DECISIONS.md) for the rationale.
+A small number of advisories are deliberately accepted (at present, two
+unmaintained crates we reach only through others, with no known vulnerability).
+Each is documented in `deny.toml`.
 
 ## Summary
 

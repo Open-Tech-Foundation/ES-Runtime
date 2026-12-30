@@ -87,9 +87,7 @@ nonces) is routed through the injected `Entropy` provider — never ambient
 `OsRng` — preserving reproducibility under seeded providers and capability
 control. RSA runs on `rsa` 0.10, whose constant-time private-key arithmetic,
 blinding and implicit rejection close the Marvin timing sidechannel
-(RUSTSEC-2023-0071; DECISIONS D203). The advisory still lists every version, so
-the exception stays in `deny.toml` and `.cargo/audit.toml` until RustSec records
-a patched range. See `SECURITY.md`.
+(RUSTSEC-2023-0071; DECISIONS D203).
 
 ## 5. Determinism & observability
 
@@ -106,25 +104,22 @@ execution. Structured `tracing` spans surround ops and the loop; there is no
    source with `-fsanitize=address` (SPEC §5) and is outstanding, as is an
    external review. **This is the single biggest reason not to run untrusted
    code in production yet.**
-2. **The `rsa` advisory exception** — the Marvin fixes (RUSTSEC-2023-0071) are in
-   the `rsa` 0.10.0 we use, but the exception stays until RustSec records the
-   patched range (SECURITY.md / DECISIONS D203).
-3. **SES-style primordial hardening deferred.** A guest can pollute `Object`/
+2. **SES-style primordial hardening deferred.** A guest can pollute `Object`/
    `Array.prototype` and break the *prelude's own* JS behaviour for itself; it
    **cannot** escalate privilege past the Rust boundary. Full primordial
    freezing is a policy with real guest-compatibility cost and no privilege-escalation benefit; see SECURITY.md.
-4. **`panic = "abort"` builds.** Panic containment assumes `panic = "unwind"`.
+3. **`panic = "abort"` builds.** Panic containment assumes `panic = "unwind"`.
    Under `abort`, a host-op (or provider) panic aborts the process — the chosen
    policy for that build, but worth stating.
-5. **The watchdog stops JavaScript, not native code.** `--timeout` is wall-clock
+4. **The watchdog stops JavaScript, not native code.** `--timeout` is wall-clock
    and stops a script at V8 interruption points (tight loops are interruptible);
    an `Isolate`'s `cpuTime` budgets CPU time a turn instead (D227, D237). Long
    `crypto.subtle` and password-hashing work runs off the loop thread, so a
    timeout or signal lands during it (D241), but one synchronous native call —
    `hash()` of a large buffer, a compression chunk — runs to its end first.
-6. **Side channels (Spectre, timing).** Relies on V8's own mitigations; not
+5. **Side channels (Spectre, timing).** Relies on V8's own mitigations; not
    separately addressed at this layer.
-7. **`esrun` grants nothing unless the command line says so** (D65), and module
+6. **`esrun` grants nothing unless the command line says so** (D65), and module
    resolution **and** the filesystem capability are **root-jailed by default**
    (DECISIONS D25, D79). `esrun` loads modules through `NodeModuleLoader` and serves
    `runtime:fs` from `SystemFileSystem`; both confine every *real* (canonicalized)
@@ -148,7 +143,7 @@ execution. Structured `tracing` spans surround ops and the loop; there is no
    its own confinement.
    An embedder sandboxing untrusted code should still withhold `FileSystem`/`Net`
    outright rather than rely on the jail alone.
-8. **UDP exposes what UDP exposes.** A bound datagram socket has no
+7. **UDP exposes what UDP exposes.** A bound datagram socket has no
    connection state, so a source address is forgeable and there is no
    backpressure to apply: the kernel's receive buffer is the only bound, and it
    drops silently once full. Both are properties of the transport rather than
@@ -157,7 +152,7 @@ execution. Structured `tracing` spans surround ops and the loop; there is no
    be made to answer whoever an attacker names, which is the reflection shape.
    Not addressed here: a per-socket receive rate limit, and source-address
    validation of any kind.
-9. **Engine after `Terminated` is "spent."** The embedder should discard a
+8. **Engine after `Terminated` is "spent."** The embedder should discard a
    runtime whose `eval`/tick returned `Error::Terminated` rather than reuse it.
 
 ## 7. Guidance for embedders

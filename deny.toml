@@ -20,12 +20,6 @@ ignore = [
     # functions; no turso feature drops it, and no stable turso release after
     # 0.8.3 exists. Re-evaluate when turso moves to `jiff` or `time`.
     { id = "RUSTSEC-2026-0543", reason = "unmaintained-only, transitive via turso_core/turso_ext, no fix available" },
-    # `rsa` — "Marvin Attack" timing sidechannel (RUSTSEC-2023-0071, medium).
-    # Fixed upstream in 0.10 (constant-time arithmetic, blinding, implicit
-    # rejection), which we use (DECISIONS.md D203). The advisory still
-    # lists every version as affected, so the exception stays until RustSec
-    # records a patched range. Mirrored in `.cargo/audit.toml`.
-    { id = "RUSTSEC-2023-0071", reason = "fixed upstream in rsa 0.10 (in use, D203); advisory not yet updated" },
 ]
 
 [licenses]

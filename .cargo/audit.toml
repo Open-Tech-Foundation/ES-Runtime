@@ -7,13 +7,6 @@
 
 [advisories]
 ignore = [
-    # RUSTSEC-2023-0071 — "Marvin Attack" timing sidechannel in the `rsa` crate
-    # (medium, 5.9), used by `crypto.subtle` RSA. Fixed upstream in 0.10
-    # (constant-time arithmetic, blinding, implicit rejection); the runtime uses
-    # 0.10.0 (DECISIONS.md D203). The advisory still lists every version
-    # as affected, so the exception stays until RustSec records a patched
-    # range. See SECURITY.md.
-    "RUSTSEC-2023-0071",
     # RUSTSEC-2024-0436 — `paste` is unmaintained (informational, not a
     # vulnerability). A build-time proc-macro reached only through the v8
     # crate (es-runtime-engine → v8 → paste); no maintained replacement is

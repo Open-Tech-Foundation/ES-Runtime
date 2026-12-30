@@ -107,6 +107,13 @@ until the API freeze (SPEC §14).
   pending that was a one-second fallback timer. It took 1,003 ms; it takes about
   1 ms.
 
+### Security
+
+- **The advisory exception for `rsa` is gone.** RustSec now lists `rsa` 0.10.0,
+  which `crypto.subtle` uses, as fixing the "Marvin" timing advisory
+  (RUSTSEC-2023-0071, D203). `cargo audit` and `cargo deny` check it like any
+  other crate.
+
 ## [0.52.0] - 2026-12-22
 
 ### Added
