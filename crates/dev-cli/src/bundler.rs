@@ -524,6 +524,18 @@ fn project_tsconfig(
     }
 }
 
+/// An entry as the bundler reads it. A path into a folder whose name starts with
+/// a dot (`.dev/app.js`) is one it takes for a relative specifier and cannot
+/// find; no package name starts with a dot, so nothing else can be meant.
+pub fn entry(import: &str) -> String {
+    let relative = import.starts_with("./") || import.starts_with("../");
+    if import.starts_with('.') && !relative && import != "." && import != ".." {
+        format!("./{import}")
+    } else {
+        import.to_string()
+    }
+}
+
 /// Translates a build into the bundler's own options. The only such
 /// translation in this binary, deliberately; [`builder`] is what uses it.
 pub fn translate(
@@ -536,7 +548,7 @@ pub fn translate(
         .iter()
         .map(|(name, import)| InputItem {
             name: name.clone(),
-            import: import.clone(),
+            import: entry(import),
         })
         .collect();
     if input.is_empty() {

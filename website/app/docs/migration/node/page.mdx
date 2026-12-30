@@ -293,3 +293,24 @@ Mach struct whose layout a wrong guess turns into a memory-safety bug, so it is
 reported on no platform rather than on two of three.
 
 See the [Observing the runtime guide](/docs/guides/diagnostics).
+
+### 10. Database, cache and mail packages
+
+Drivers written for Node.js open their connections with `node:net` and
+`node:tls`, so they do not run here, bundled or not.
+
+| Node.js package | Use |
+| --- | --- |
+| `pg`, `postgres` | [`runtime:db`](/docs/db/postgres) |
+| `mysql`, `mysql2` | [`runtime:db`](/docs/db/mysql) |
+| `better-sqlite3`, `sqlite3` | [`runtime:db`](/docs/db/sqlite) |
+| `mongodb` | [`runtime:db`](/docs/db/mongodb) |
+| `redis`, `ioredis` | [`@opentf/esrun-redis`](/docs/db/redis) |
+| `nodemailer` | [`@opentf/esrun-smtp`](/docs/guides/email) |
+
+With an ORM, use its adapter for `runtime:db`: [Drizzle](/docs/db/drizzle),
+[Kysely](/docs/db/kysely) or [Prisma](/docs/db/prisma). Transactions work through
+all three. Drizzle's own `pg-proxy` driver has none.
+
+An application that also has to run on Node.js can keep both drivers behind
+[one import](/docs/modules#one-import-two-runtimes).

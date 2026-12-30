@@ -212,6 +212,7 @@ fn parse_args() -> Result<Config, String> {
                     // A bare grant is the project; further is a typed path (D233).
                     paths_everywhere: false,
                     linked_packages: Default::default(),
+                    conditions: &[],
                     options,
                     // esrun runs JavaScript. Turning a `.ts` into that is
                     // `esdev`'s job, on a developer's machine.
@@ -280,6 +281,7 @@ fn parse_args() -> Result<Config, String> {
                     // A bare grant is the project; further is a typed path (D233).
                     paths_everywhere: false,
                     linked_packages: Default::default(),
+                    conditions: &[],
                     options,
                     // esrun runs JavaScript. Turning a `.ts` into that is
                     // `esdev`'s job, on a developer's machine.

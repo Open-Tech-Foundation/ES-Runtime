@@ -6147,3 +6147,22 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - *A weekly job, or one that only replays seeds under `cargo-fuzz`.* Both keep the nightly toolchain and the sanitizer build for what the ordinary tests can do.
 
 **Consequences:** nothing in CI builds the targets themselves, so one can stop compiling unnoticed until the next local run. The seeds are replayed without AddressSanitizer, which would matter for `unsafe` code; the parsers have none.
+
+### D311 — An unbundled `esdev` run resolves as the build does, and refusals say what to do · *Accepted (2026-12-31)* · *extends D40, D123, D234*
+
+**Context:** an evaluation of esdev with a framework found that `esdev build` asserts `worker` while `esdev <file>` and `esdev test` asserted only `import` and `default`, so a test could pass against a file the build does not ship. It also found that `pg` failed with "does not provide an export named 'default'". Its `import` entry is an ES module over its own CommonJS files, so everything resolved and the converter (D123), asked only about refusals, never saw it.
+
+**Decision:**
+- **`esdev <file>` and `esdev test` assert `worker`,** with `import` and `default`. `esrun` asserts what it did (D40).
+- **A test with a document does not.** Solid and Svelte publish their server build under `worker`, which cannot mount a component. Plugins do not either: a build never ships them.
+- **A CommonJS file a package imports by path from inside itself is converted.** What the file contains decides, not only its manifest, because packages publish ES modules as `.js` without saying so.
+- **An application's own code stays ES modules** (maintainer, 2026-12-31). The error names the file, the line and what to write. `esdev build` goes on converting it.
+- **A refused package names what replaces it,** when this project has something that does.
+- **A path is not a search.** A test file, or a folder inside a dot folder, given by its path is run, and a build entry in a dot folder is found.
+
+**Rejected:**
+- *Converting the application's CommonJS under `esdev`.* Most such applications need Node.js built-ins and would still not run, while mocking, coverage and cycles would have to work for a second module system.
+- *An `esrun` or `esdev` condition.* D40's reasons stand; `{ "node": …, "default": … }` separates the two runtimes without one.
+- *Asserting `browser` for a test with a document.* It is what such a test means, but it changes what existing suites load and belongs in a decision of its own.
+
+**Consequences:** a package that lists `worker` can load a different file under `esdev` than before: the one its build already used. A package whose `import` entry reaches several of its own CommonJS files gets a separate conversion of each, so state between them is not shared.

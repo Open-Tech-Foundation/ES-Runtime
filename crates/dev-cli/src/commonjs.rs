@@ -49,7 +49,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use es_runtime_cli_common::run::PackageConverter;
-use es_runtime_default_providers::{LinkedPackages, NodeModuleLoader};
+use es_runtime_default_providers::{ExtraConditions, LinkedPackages, NodeModuleLoader};
 use rolldown::plugin::{
     HookLoadArgs, HookLoadOutput, HookLoadReturn, HookResolveIdArgs, HookResolveIdOutput,
     HookResolveIdReturn, HookUsage, Plugin, PluginContext, SharedLoadPluginContext,
@@ -98,32 +98,48 @@ pub struct Converter {
     /// What the project may load from outside it: a package that is not
     /// admitted is not converted either (D303).
     linked: Arc<LinkedPackages>,
+    /// What the run asserts, so a package required here is the one it imports.
+    conditions: ExtraConditions,
     /// The loader's own answer for a package that needs no conversion.
     loader: Option<NodeModuleLoader>,
     /// Answers already given, by specifier and the directory it was asked from.
     answered: Mutex<HashMap<(String, PathBuf), Option<Plan>>>,
     /// What each named module stands for.
     planned: Mutex<HashMap<PathBuf, Plan>>,
+    /// Whether a file inside a package is CommonJS, by path: read once.
+    inside: Mutex<HashMap<PathBuf, Option<Plan>>>,
 }
 
 /// The converter a run of the project at `root` installs. Kept from one run to
 /// the next: what it has resolved and planned is worth having again in the runs
 /// a watch loop starts, until an install changes what the project may load.
-pub fn converter(root: &Path, linked: &Arc<LinkedPackages>) -> Arc<dyn PackageConverter> {
-    static LAST: Mutex<Option<Arc<Converter>>> = Mutex::new(None);
+///
+/// One for each set of conditions: a process runs the project's modules and its
+/// plugins, which assert different ones.
+pub fn converter(
+    root: &Path,
+    linked: &Arc<LinkedPackages>,
+    conditions: ExtraConditions,
+) -> Arc<dyn PackageConverter> {
+    static LAST: Mutex<Vec<Arc<Converter>>> = Mutex::new(Vec::new());
     let root =
         es_runtime_default_providers::path::canonicalize(root).unwrap_or_else(|_| root.into());
     let Ok(mut last) = LAST.lock() else {
-        return Arc::new(Shared(Arc::new(Converter::new(root, linked.clone()))));
+        return Arc::new(Shared(Arc::new(Converter::new(
+            root,
+            linked.clone(),
+            conditions,
+        ))));
     };
-    if let Some(kept) = last.as_ref()
+    if let Some(kept) = last.iter().find(|kept| kept.conditions == conditions)
         && kept.root == root
         && kept.linked == *linked
     {
         return Arc::new(Shared(kept.clone()));
     }
-    let new = Arc::new(Converter::new(root, linked.clone()));
-    *last = Some(new.clone());
+    let new = Arc::new(Converter::new(root, linked.clone(), conditions));
+    last.retain(|kept| kept.conditions != conditions);
+    last.push(new.clone());
     Arc::new(Shared(new))
 }
 
@@ -132,7 +148,7 @@ pub fn converter(root: &Path, linked: &Arc<LinkedPackages>) -> Arc<dyn PackageCo
 struct Shared(Arc<Converter>);
 
 impl Converter {
-    fn new(root: PathBuf, linked: Arc<LinkedPackages>) -> Converter {
+    fn new(root: PathBuf, linked: Arc<LinkedPackages>, asserted: ExtraConditions) -> Converter {
         let mut conditions = crate::resolve::conditions(crate::resolve::Target::Server, Vec::new());
         // `import` first in intent, but a package that offers only `require`
         // is exactly the one this is for — and a manifest's own order, not
@@ -148,9 +164,15 @@ impl Converter {
             }),
             loader: NodeModuleLoader::with_base_and_root(&root, &root)
                 .ok()
-                .map(|loader| loader.with_linked_packages(linked.clone())),
+                .map(|loader| {
+                    loader
+                        .with_linked_packages(linked.clone())
+                        .with_conditions(asserted)
+                }),
             root,
             linked,
+            conditions: asserted,
+            inside: Mutex::default(),
             answered: Mutex::default(),
             planned: Mutex::default(),
         }
@@ -186,6 +208,38 @@ impl Converter {
         if !admitted || !is_commonjs(&entry) {
             return None;
         }
+        self.plan_for(specifier, entry)
+    }
+
+    /// The package file `id` names, when it is CommonJS and was imported by a
+    /// path from inside its own package.
+    fn plan_inside(&self, id: &str) -> Option<Plan> {
+        let file = es_runtime_default_providers::path::specifier_path(id)?;
+        if let Some(answer) = self.inside.lock().ok()?.get(&file) {
+            return answer.clone();
+        }
+        // The runtime reads a `.js` imported by path as an ES module whatever
+        // the manifest says, and many a package publishes one that is: what is
+        // in the file decides, once the manifest allows the question.
+        let answer = (is_commonjs(&file) && uses_commonjs(&file))
+            .then(|| {
+                let shown = path_in_package(&file)?;
+                self.plan_for(&shown, file.clone())
+            })
+            .flatten();
+        if let Ok(mut inside) = self.inside.lock() {
+            inside.insert(file, answer.clone());
+        }
+        if let Some(plan) = &answer
+            && let Ok(mut planned) = self.planned.lock()
+        {
+            planned.insert(plan.module.clone(), plan.clone());
+        }
+        answer
+    }
+
+    /// Where the conversion of `entry` goes.
+    fn plan_for(&self, specifier: &str, entry: PathBuf) -> Option<Plan> {
         let deps = self.deps_dir();
         // The first conversion of a new install clears the previous ones.
         let fresh = !deps.exists();
@@ -194,7 +248,11 @@ impl Converter {
             prune_other_installs(&deps);
         }
         let deps = es_runtime_default_providers::path::canonicalize(&deps).ok()?;
-        let name = format!("{}-{}.mjs", slug(specifier), fingerprint(&entry));
+        let name = format!(
+            "{}-{}.mjs",
+            slug(specifier),
+            fingerprint(&entry, self.conditions)
+        );
         Some(Plan {
             specifier: specifier.to_string(),
             entry,
@@ -210,6 +268,17 @@ impl Converter {
 impl PackageConverter for Shared {
     fn resolve(&self, specifier: &str, referrer: &str) -> Option<String> {
         let plan = self.0.plan(specifier, &referrer_dir(referrer))?;
+        es_runtime_default_providers::path::file_url(&plan.module).map(|url| url.to_string())
+    }
+
+    fn replace(&self, specifier: &str, id: &str) -> Option<String> {
+        if !(specifier.starts_with("./") || specifier.starts_with("../"))
+            || !(id.ends_with(".js") || id.ends_with(".cjs"))
+            || !id.contains("/node_modules/")
+        {
+            return None;
+        }
+        let plan = self.0.plan_inside(id)?;
         es_runtime_default_providers::path::file_url(&plan.module).map(|url| url.to_string())
     }
 
@@ -611,9 +680,11 @@ impl Plugin for Packaging {
             format!("module.exports = {REGISTRY}.get({key});\n")
         } else if let Some(specifier) = args.id.strip_prefix(MISSING) {
             let message = serde_json::Value::String(format!(
-                "this package requires {specifier:?}, which cannot be loaded here — \
+                "{} requires {specifier:?}, which cannot be loaded here — \
                  node: builtins and packages that are not installed are not available \
-                 to a CommonJS package esdev converted"
+                 to a CommonJS package esdev converted{}",
+                named_package(&self.entry),
+                instead_of(&self.entry)
             ));
             format!("throw new Error({message});\n")
         } else {
@@ -655,6 +726,51 @@ fn is_commonjs(path: &Path) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether a file is written as CommonJS: it exports or requires as one, and
+/// neither imports nor exports as an ES module. A script that does none of it
+/// runs the same as a module, and stays one.
+fn uses_commonjs(path: &Path) -> bool {
+    let Ok(source) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    if !(source.contains("exports") || source.contains("require(")) {
+        return false;
+    }
+    let allocator = oxc::allocator::Allocator::default();
+    let parsed =
+        oxc::parser::Parser::new(&allocator, &source, oxc::span::SourceType::unambiguous()).parse();
+    !parsed
+        .program
+        .body
+        .iter()
+        .any(|statement| statement.is_module_declaration())
+}
+
+/// `file` as its package's importers would write it: `pg/lib/index.js`.
+fn path_in_package(file: &Path) -> Option<String> {
+    let path = es_runtime_default_providers::path::to_slash(file);
+    let at = path.rfind("node_modules/")? + "node_modules/".len();
+    Some(path[at..].to_string())
+}
+
+/// The package a file is in, as an error names it.
+fn named_package(entry: &Path) -> String {
+    let path = es_runtime_default_providers::path::to_slash(entry);
+    es_runtime_providers::package_of(&path).map_or_else(
+        || "this package".to_string(),
+        |name| format!("package {name:?}"),
+    )
+}
+
+/// "; use X in place of Y", for a package that has something here to use.
+fn instead_of(entry: &Path) -> String {
+    let path = es_runtime_default_providers::path::to_slash(entry);
+    es_runtime_providers::package_of(&path)
+        .and_then(|name| Some((name, es_runtime_providers::alternative_to(name)?)))
+        .map(|(name, other)| format!("; use {other:?} in place of {name:?}"))
+        .unwrap_or_default()
 }
 
 fn nearest_manifest(path: &Path) -> Option<PathBuf> {
@@ -731,11 +847,13 @@ fn slug(specifier: &str) -> String {
 
 /// What decides whether a conversion is still the right one within one
 /// install: the file, its package's manifest, and this `esdev`.
-fn fingerprint(entry: &Path) -> String {
+fn fingerprint(entry: &Path, conditions: ExtraConditions) -> String {
     use sha1::{Digest, Sha1};
     let mut hash = Sha1::new();
     hash.update(FORMAT.as_bytes());
     hash.update(entry.to_string_lossy().as_bytes());
+    // They decide which file a package it requires is.
+    hash.update(conditions.join(",").as_bytes());
     if let Ok(meta) = std::fs::metadata(entry) {
         hash.update(meta.len().to_le_bytes());
         if let Ok(modified) = meta.modified()

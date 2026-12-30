@@ -564,6 +564,7 @@ mod messages;
 mod plugins;
 mod preview;
 mod project_root;
+mod resolve;
 mod run;
 mod runtime_build;
 mod runtime_watch;

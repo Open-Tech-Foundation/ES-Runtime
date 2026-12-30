@@ -32,6 +32,7 @@
 //! `tests/cli/alias_env.rs` runs every flag against a project and fails on one that is
 //! neither applied nor refused.
 
+use es_runtime_default_providers::ExtraConditions;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -411,8 +412,9 @@ fn test_import_meta_env(root: &std::path::Path) -> Result<String, String> {
 
 impl Source {
     /// How a module `esdev` runs unbundled finds what it imports: the
-    /// project's aliases, and CommonJS packages converted as they load.
-    pub fn resolution(&self) -> Resolution {
+    /// project's aliases, CommonJS packages converted as they load, and the
+    /// conditions `esdev build` asserts where the module would ship (D311).
+    pub fn resolution(&self, conditions: ExtraConditions) -> Resolution {
         let linked = crate::linked::linked_packages(&self.root);
         Resolution {
             alias: Arc::new(crate::alias::Aliases::new(
@@ -420,8 +422,9 @@ impl Source {
                 self.tsconfig.clone(),
                 Some(self.root.clone()),
             )),
-            converter: crate::commonjs::converter(&self.root, &linked),
+            converter: crate::commonjs::converter(&self.root, &linked, conditions),
             linked,
+            conditions,
         }
     }
 
@@ -435,7 +438,7 @@ impl Source {
         // `transform`, then the compiler.
         let pipeline = crate::unbundled::pipeline(self, &run.site, Arc::new(stripper)).await?;
         let transform: Arc<dyn SourceTransform> = pipeline.clone();
-        let resolution = self.resolution();
+        let resolution = self.resolution(crate::resolve::unbundled(&run.site));
         Ok(es_runtime_cli_common::Config {
             source: run.source,
             args: run.args,
@@ -447,6 +450,7 @@ impl Source {
             paths_everywhere: run.permissive,
             // Developing a package against the app that uses it (D234).
             linked_packages: resolution.linked.clone(),
+            conditions: resolution.conditions,
             options: run.options,
             transform: Some(transform),
             // The file being edited resolves the way the build that bundles
@@ -471,6 +475,7 @@ pub struct Resolution {
     /// The packages the project loads from outside it, as its own modules load
     /// (D234, D303).
     pub linked: Arc<es_runtime_default_providers::LinkedPackages>,
+    pub conditions: ExtraConditions,
 }
 
 #[cfg(test)]

@@ -25,6 +25,11 @@ use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
 /// keys that may match at all.
 pub(crate) const CONDITIONS: &[&str] = &["import", "default"];
 
+/// Conditions asserted besides [`CONDITIONS`]. `esrun` names none (D40);
+/// `esdev` names what `esdev build` asserts, so a module resolves unbundled to
+/// the file the build would ship (D311).
+pub type ExtraConditions = &'static [&'static str];
+
 /// A `package.json` parsed with **object key order preserved**.
 ///
 /// `serde_json::Value` cannot be used for this: its map is a `BTreeMap`, so it
@@ -148,12 +153,16 @@ pub(crate) enum Resolved {
 /// `Err` is a *malformed manifest* (an invalid target, or a subpath map mixing
 /// `"."` keys with condition keys), which the caller reports as an error naming
 /// the package — never silently as "not found".
-pub(crate) fn package_exports_resolve(exports: &Json, subpath: &str) -> Result<Resolved, String> {
+pub(crate) fn package_exports_resolve(
+    exports: &Json,
+    subpath: &str,
+    extra: ExtraConditions,
+) -> Result<Resolved, String> {
     match exports {
         // `"exports": "./x.mjs"` / `["./a.mjs", "./b.mjs"]` are shorthand for ".".
         Json::String(_) | Json::Array(_) => {
             if subpath == "." {
-                resolve_target(exports, None, false)
+                resolve_target(exports, None, false, extra)
             } else {
                 Ok(Resolved::NotFound)
             }
@@ -170,12 +179,12 @@ pub(crate) fn package_exports_resolve(exports: &Json, subpath: &str) -> Result<R
             if subpath_keys == 0 {
                 // A bare conditions object applies to ".".
                 return if subpath == "." {
-                    resolve_target(exports, None, false)
+                    resolve_target(exports, None, false, extra)
                 } else {
                     Ok(Resolved::NotFound)
                 };
             }
-            resolve_subpath_map(entries, subpath, false)
+            resolve_subpath_map(entries, subpath, false, extra)
         }
         // `"exports": null` withdraws the whole package.
         Json::Null => Ok(Resolved::Blocked),
@@ -187,7 +196,11 @@ pub(crate) fn package_exports_resolve(exports: &Json, subpath: &str) -> Result<R
 ///
 /// Unlike `exports`, an `imports` target may be a **bare specifier**, which the
 /// caller then resolves through `node_modules` from the owning package.
-pub(crate) fn package_imports_resolve(imports: &Json, specifier: &str) -> Result<Resolved, String> {
+pub(crate) fn package_imports_resolve(
+    imports: &Json,
+    specifier: &str,
+    extra: ExtraConditions,
+) -> Result<Resolved, String> {
     // `#` alone, and anything starting `#/`, are not valid private specifiers.
     if specifier == "#" || specifier.starts_with("#/") {
         return Err(format!("invalid private specifier {specifier:?}"));
@@ -198,7 +211,7 @@ pub(crate) fn package_imports_resolve(imports: &Json, specifier: &str) -> Result
     if entries.iter().any(|(k, _)| !k.starts_with('#')) {
         return Err("every \"imports\" key must begin with \"#\"".to_string());
     }
-    resolve_subpath_map(entries, specifier, true)
+    resolve_subpath_map(entries, specifier, true, extra)
 }
 
 /// Matches `key` against a subpath/imports map: an exact key first, then the
@@ -207,12 +220,13 @@ fn resolve_subpath_map(
     entries: &[(String, Json)],
     key: &str,
     allow_bare: bool,
+    extra: ExtraConditions,
 ) -> Result<Resolved, String> {
     if let Some((_, node)) = entries.iter().find(|(k, _)| k == key) {
-        return resolve_target(node, None, allow_bare);
+        return resolve_target(node, None, allow_bare, extra);
     }
     match match_pattern(entries, key) {
-        Some((node, matched)) => resolve_target(node, Some(&matched), allow_bare),
+        Some((node, matched)) => resolve_target(node, Some(&matched), allow_bare, extra),
         None => Ok(Resolved::NotFound),
     }
 }
@@ -255,7 +269,12 @@ fn match_pattern<'a>(entries: &'a [(String, Json)], key: &str) -> Option<(&'a Js
 /// Conditions are walked **in the order the author wrote them**, and the first
 /// key this runtime asserts (or `default`) wins; an unmatched key is skipped, and
 /// a matched key whose own target does not resolve falls through to the next.
-fn resolve_target(node: &Json, star: Option<&str>, allow_bare: bool) -> Result<Resolved, String> {
+fn resolve_target(
+    node: &Json,
+    star: Option<&str>,
+    allow_bare: bool,
+    extra: ExtraConditions,
+) -> Result<Resolved, String> {
     match node {
         Json::String(target) => validate_target(target, star, allow_bare),
         // An explicit `null` withdraws the subpath — deliberate, so it stops here
@@ -267,7 +286,7 @@ fn resolve_target(node: &Json, star: Option<&str>, allow_bare: bool) -> Result<R
             // that is the point of a fallback list.
             let mut commonjs = false;
             for item in items {
-                match resolve_target(item, star, allow_bare) {
+                match resolve_target(item, star, allow_bare, extra) {
                     Ok(hit @ (Resolved::Target(_) | Resolved::Specifier(_))) => return Ok(hit),
                     Ok(Resolved::CommonJs) => commonjs = true,
                     Ok(Resolved::Blocked | Resolved::NotFound) | Err(_) => {}
@@ -291,10 +310,11 @@ fn resolve_target(node: &Json, star: Option<&str>, allow_bare: bool) -> Result<R
                     commonjs = true;
                     continue;
                 }
-                if !CONDITIONS.contains(&condition.as_str()) {
+                if !CONDITIONS.contains(&condition.as_str()) && !extra.contains(&condition.as_str())
+                {
                     continue;
                 }
-                match resolve_target(target, star, allow_bare)? {
+                match resolve_target(target, star, allow_bare, extra)? {
                     Resolved::NotFound => {} // keep looking
                     Resolved::CommonJs => commonjs = true,
                     resolved => return Ok(resolved), // Target/Specifier/Blocked
@@ -375,11 +395,11 @@ mod tests {
 
     /// Parses `exports`-shaped JSON text (order preserved) and resolves a subpath.
     fn exports(json: &str, subpath: &str) -> Result<Resolved, String> {
-        package_exports_resolve(&Json::parse(json).expect("valid JSON"), subpath)
+        package_exports_resolve(&Json::parse(json).expect("valid JSON"), subpath, &[])
     }
 
     fn imports(json: &str, specifier: &str) -> Result<Resolved, String> {
-        package_imports_resolve(&Json::parse(json).expect("valid JSON"), specifier)
+        package_imports_resolve(&Json::parse(json).expect("valid JSON"), specifier, &[])
     }
 
     fn target(result: Result<Resolved, String>) -> Option<String> {
@@ -433,6 +453,25 @@ mod tests {
             "default": "./d.mjs"
         }"#;
         assert_eq!(target(exports(json, ".")), Some("./d.mjs".into()));
+    }
+
+    #[test]
+    fn a_named_extra_condition_is_asserted_in_the_authors_order() {
+        let map = |json: &str, extra| {
+            package_exports_resolve(&Json::parse(json).expect("valid JSON"), ".", extra)
+        };
+        let json = r#"{ "node": "./n.mjs", "worker": "./w.mjs", "default": "./d.mjs" }"#;
+        assert_eq!(target(map(json, &["worker"])).as_deref(), Some("./w.mjs"));
+        assert_eq!(target(map(json, &[])).as_deref(), Some("./d.mjs"));
+        // Named, not preferred: what the author wrote first still wins.
+        let json = r#"{ "default": "./d.mjs", "worker": "./w.mjs" }"#;
+        assert_eq!(target(map(json, &["worker"])).as_deref(), Some("./d.mjs"));
+        let imports = Json::parse(r##"{ "#db": { "worker": "./w.mjs", "default": "./d.mjs" } }"##)
+            .expect("valid JSON");
+        assert_eq!(
+            target(package_imports_resolve(&imports, "#db", &["worker"])).as_deref(),
+            Some("./w.mjs")
+        );
     }
 
     #[test]

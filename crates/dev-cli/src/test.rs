@@ -1524,6 +1524,10 @@ pub fn report(total: usize, failed: usize) {
 }
 
 /// Every test file under `root`, sorted, honouring `filters`.
+///
+/// A folder whose name starts with a dot is not searched, so a tool's cache is
+/// not run as tests. A filter that is the path of a test file, or of a folder
+/// inside such a one, is not a search: what it names is run.
 pub fn discover(root: &Path, filters: &[String]) -> Vec<PathBuf> {
     let mut found = Vec::new();
     collect(root, &mut found);
@@ -1536,10 +1540,45 @@ pub fn discover(root: &Path, filters: &[String]) -> Vec<PathBuf> {
             .unwrap_or(p)
             .to_string_lossy()
             .into_owned();
-        filters.is_empty() || filters.iter().any(|f| text.contains(f.as_str()))
+        filters.is_empty()
+            || filters
+                .iter()
+                .any(|f| text.contains(f.strip_prefix("./").unwrap_or(f)))
     });
+    for filter in filters {
+        named(root, filter, &mut found);
+    }
     found.sort();
+    found.dedup();
     found
+}
+
+/// Adds what `filter` names by its path and the search leaves out.
+fn named(root: &Path, filter: &str, out: &mut Vec<PathBuf>) {
+    use std::path::Component;
+    let path = Path::new(filter);
+    let path = path.strip_prefix(root).unwrap_or(path);
+    // Component by component, so `./a` is the `root/a` the search finds.
+    let mut inside = PathBuf::new();
+    let mut hidden = false;
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::Normal(name) => {
+                hidden |= name.to_string_lossy().starts_with('.');
+                inside.push(name);
+            }
+            // Outside the project, which a run cannot load from.
+            _ => return,
+        }
+    }
+    let at = root.join(&inside);
+    let name = inside.file_name().map(|n| n.to_string_lossy().into_owned());
+    if at.is_file() && name.is_some_and(|name| is_run_file(&name)) {
+        out.push(at);
+    } else if hidden && at.is_dir() {
+        collect(&at, out);
+    }
 }
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {

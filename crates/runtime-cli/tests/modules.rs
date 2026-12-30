@@ -1103,6 +1103,56 @@ fn rejects_a_commonjs_package() {
     assert!(stderr(&out).contains("CommonJS"), "{}", stderr(&out));
 }
 
+/// The engine says `require is not defined`, or that a module "does not provide
+/// an export"; neither says the file is CommonJS, which is what to change (D311).
+#[test]
+fn commonjs_is_named_with_what_to_write_instead() {
+    let dir = common::tmpdir().join("own-commonjs");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("node_modules/pg/lib")).expect("create package");
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).expect("write");
+    write("app.js", "const a = require('./lib.js');\n");
+    write("lib.js", "module.exports = { a: 1 };\n");
+    write(
+        "mixed.js",
+        "import lib from './lib.js';\nconsole.log(lib);\n",
+    );
+    write("driver.js", "import pg from 'pg';\nconsole.log(pg);\n");
+    write(
+        "node_modules/pg/package.json",
+        r#"{"name": "pg", "exports": {"import": "./index.mjs"}}"#,
+    );
+    write(
+        "node_modules/pg/index.mjs",
+        "import pg from './lib/index.js';\nexport default pg;\n",
+    );
+    write("node_modules/pg/lib/index.js", "module.exports = {};\n");
+    write("fine.js", "const x = 1;\nx();\n");
+    let run = |file: &str| {
+        let out = esrun()
+            .current_dir(&dir)
+            .arg(file)
+            .output()
+            .expect("spawn esrun");
+        assert!(!out.status.success(), "{file}");
+        stderr(&out)
+    };
+    let err = run("app.js");
+    assert!(err.contains("`require` at app.js:1 is CommonJS"), "{err}");
+    let err = run("mixed.js");
+    assert!(
+        err.contains("`module.exports` at lib.js:1 is CommonJS"),
+        "{err}"
+    );
+    // Where the import is, which the engine's own message leaves out.
+    assert!(err.contains("mixed.js:1:8"), "{err}");
+    let err = run("driver.js");
+    assert!(err.contains("package \"pg\" is CommonJS"), "{err}");
+    assert!(err.contains("\"runtime:db\""), "{err}");
+    let err = run("fine.js");
+    assert!(!err.contains("hint"), "{err}");
+}
+
 /// A `.js` file is judged by its nearest `package.json`: a package's ES module
 /// half, marked `{ "type": "module" }` in its own directory, loads even though
 /// the package root names no type (as `yaml` publishes).

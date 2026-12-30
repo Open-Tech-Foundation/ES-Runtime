@@ -55,7 +55,7 @@ rows have no recorded decision either way.
 | TypeScript `enum` | <No /> | <Yes /> | <No /> | <Yes /> | <Yes /> | In esdev. Node 26.15 strips annotations only: an `enum` fails with "TypeScript enum is not supported in strip-only mode" |
 | JSX | <No /> | <Yes /> | <No /> | <Yes /> | <Yes /> | In esdev |
 | CommonJS package from `node_modules` | <No /> | <Yes /> | <Yes /> | <Yes /> | <Yes /> | By design: ES modules only; esdev converts the package on import and `esdev build` for the deployed artifact |
-| `require()` in your own file | <No /> | <No /> | <Yes /> | <Yes /> | <Yes /> | By design. esdev converts packages, not your own CommonJS files |
+| `require()` in your own file | <No /> | <No /> | <Yes /> | <Yes /> | <Yes /> | By design: your own code is ES modules. `esdev build` does convert a CommonJS file it bundles |
 | Import over `https:` | <No /> | <No /> | <No /> | <No /> | <Yes /> | By design: code stays locally verified, against supply-chain hijacking |
 | Test runner | <No /> | <Yes /> | <Yes /> | <Yes /> | <Yes /> | In esdev |
 | `--watch` | <No /> | <Yes /> | <Yes /> | <Yes /> | <Yes /> | In esdev: a restart is a SIGTERM, so it drains |

@@ -112,6 +112,26 @@ deep as the manifest goes:
 }
 ```
 
+`esdev build`, `esdev <file>` and `esdev test` also assert **`worker`**, which is
+where packages publish a build made of Web APIs. A test that has a document
+(`--dom`) does not, because some packages keep their server build there.
+
+### One import, two runtimes
+
+To run the same code on Node.js and esrun with a different driver on each, name
+Node's file and let everything else take `default`:
+
+```json
+{
+  "imports": {
+    "#db": { "node": "./src/db-pg.js", "default": "./src/db-esrun.js" }
+  }
+}
+```
+
+Node.js loads the first; `esrun`, `esdev` and the bundle from `esdev build` load
+the second.
+
 A `require`-only package is CommonJS, and says so rather than reporting a missing
 subpath.
 

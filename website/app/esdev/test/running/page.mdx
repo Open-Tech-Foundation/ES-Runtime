@@ -45,6 +45,17 @@ A group with no selected tests does not run its `beforeAll`. Path filters
 combine. To choose tests by category rather than name, see
 [Tags](/esdev/test/tags) and `--tags-filter`.
 
+## Choosing files
+
+`esdev test auth` runs the test files whose path contains `auth`. Folders whose
+name starts with a dot are not searched. To run tests inside one, give the path
+of the file or of a folder in it:
+
+```sh
+esdev test .dev/app/cart.test.js
+esdev test .dev/app
+```
+
 ## Listing tests
 
 `--list` names the tests each file registers, by full name, and runs none of

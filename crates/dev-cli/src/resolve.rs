@@ -71,6 +71,19 @@ impl Target {
 /// purpose, not a server resolving imports under load.
 pub const WORKER_CONDITIONS: &[&str] = &["worker"];
 
+/// What a module run unbundled at `site` asserts: the server build's own, so a
+/// program and its tests load the files `esdev build` will ship (D311).
+///
+/// **Nothing for a test that has a document.** `worker` is where Solid and
+/// Svelte publish their *server* build, which cannot mount a component. It
+/// resolves as the runtime does, as it did before.
+pub fn unbundled(site: &crate::contract::Site) -> &'static [&'static str] {
+    match site.platform {
+        Some("server") => WORKER_CONDITIONS,
+        _ => &[],
+    }
+}
+
 /// The conditions a **browser** target asserts instead.
 ///
 /// The other half of the same story: `browser` is the key a package uses for

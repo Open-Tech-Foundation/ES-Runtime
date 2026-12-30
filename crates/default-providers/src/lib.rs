@@ -109,6 +109,7 @@ pub use console::{NullConsole, TracingConsole};
 pub use db_stack::builder as runtime_builder;
 pub use driver::{DriveFailure, Driver};
 pub use entropy::OsEntropy;
+pub use esm_resolve::ExtraConditions;
 pub use host_allowlist::HostAllowlist;
 pub use jail::Jail;
 pub use modules::{DenyModuleLoader, FsModuleLoader, ModuleFiles, is_module_file};

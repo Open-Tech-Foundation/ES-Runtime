@@ -183,7 +183,7 @@ impl<'a> Related<'a> {
         // changed plugin, or anything it imports, affects every test (D148).
         // Read without the plugins, which are not put through themselves.
         if !self.source.plugins.is_empty() {
-            let mut plain = Graph::new(self.root, self.source, None)?;
+            let mut plain = Graph::new(self.root, self.source, None, &[])?;
             if plain
                 .plugin_modules(self.source)
                 .iter()
@@ -215,7 +215,12 @@ impl<'a> Related<'a> {
                             Err(_) => return Ok(tests.to_vec()),
                         }
                     };
-                    slot.insert(Graph::new(self.root, self.source, pipeline)?)
+                    slot.insert(Graph::new(
+                        self.root,
+                        self.source,
+                        pipeline,
+                        crate::resolve::unbundled(&crate::test::site(dom)),
+                    )?)
                 }
             };
             if !std::mem::replace(&mut asked[usize::from(dom)], true)
@@ -332,10 +337,11 @@ impl Graph {
         root: &Path,
         source: &crate::settings::Source,
         pipeline: Option<Arc<Pipeline>>,
+        conditions: es_runtime_default_providers::ExtraConditions,
     ) -> Result<Self, String> {
-        let resolution = source.resolution();
+        let resolution = source.resolution(conditions);
         Ok(Self {
-            resolver: SourceResolver::with_linked(root, resolution.linked)?
+            resolver: SourceResolver::with_linked(root, resolution.linked, conditions)?
                 .with_alias(resolution.alias),
             pipeline,
             imports: HashMap::new(),

@@ -139,10 +139,11 @@ async fn assemble(
     if let Some(host) = crate::plugins::host(source).await? {
         passes.extend(host.passes(site));
     }
-    let resolution = source.resolution();
-    let resolver = SourceResolver::with_linked(&source.root, resolution.linked)
-        .ok()
-        .map(|resolver| resolver.with_alias(resolution.alias));
+    let resolution = source.resolution(crate::resolve::unbundled(site));
+    let resolver =
+        SourceResolver::with_linked(&source.root, resolution.linked, resolution.conditions)
+            .ok()
+            .map(|resolver| resolver.with_alias(resolution.alias));
     let mut pipeline = Pipeline::new(passes, &source.root, then, resolver, quiet);
     pipeline.dom = site.platform == Some("browser");
     pipeline.start().await?;

@@ -95,6 +95,10 @@ pub struct Config {
     /// (D234), and what a workspace installs for it (D303). `esdev` names them;
     /// `esrun` names none, since what it runs is a bundle.
     pub linked_packages: Arc<es_runtime_default_providers::LinkedPackages>,
+    /// What a package's `exports` and `imports` are matched against besides
+    /// `import` and `default` (D311). `esrun` names none (D40); `esdev` names
+    /// what its build asserts for the same module.
+    pub conditions: es_runtime_default_providers::ExtraConditions,
     /// The shared flags that shape the run.
     pub options: RunOptions,
     /// An optional rewrite applied to every module's source before the engine
@@ -266,6 +270,15 @@ pub trait PackageConverter: Send + Sync {
     /// can never replace a module that resolves.
     fn resolve(&self, specifier: &str, referrer: &str) -> Option<String>;
 
+    /// The id to load in place of `id`, which `specifier` resolved to, when it
+    /// is a CommonJS file of the installed package that imports it. A package
+    /// that offers `import` as a thin module over its CommonJS half
+    /// (`import pkg from "../lib/index.js"`) resolves all the way down, so
+    /// nothing is refused and [`resolve`](Self::resolve) is never asked.
+    fn replace(&self, _specifier: &str, _id: &str) -> Option<String> {
+        None
+    }
+
     /// Makes `id` ready to read, if it is one [`resolve`](Self::resolve)
     /// named. `None` is an id that is not this converter's.
     fn prepare(&self, id: &str) -> Option<es_runtime_providers::BoxFuture<Result<(), String>>>;
@@ -432,7 +445,7 @@ impl ModuleLoader for ConvertingLoader {
         let referrer = referrer.to_string();
         Box::pin(async move {
             match resolving.await {
-                Ok(id) => Ok(id),
+                Ok(id) => Ok(converter.replace(&specifier, &id).unwrap_or(id)),
                 // The runtime's refusal, not one about the conversion: when
                 // nothing converts it, what was written is what failed.
                 Err(refused) => converter.resolve(&specifier, &referrer).ok_or(refused),
@@ -446,7 +459,7 @@ impl ModuleLoader for ConvertingLoader {
         referrer: &str,
     ) -> Option<Result<String, ProviderError>> {
         match self.inner.resolve_sync(specifier, referrer)? {
-            Ok(id) => Some(Ok(id)),
+            Ok(id) => Some(Ok(self.converter.replace(specifier, &id).unwrap_or(id))),
             Err(refused) => Some(self.converter.resolve(specifier, referrer).ok_or(refused)),
         }
     }
@@ -1185,7 +1198,8 @@ async fn execute(bin: &'static str, config: Config) -> Result<(), RunError> {
     // Arc so dynamic import() can reach it.
     let mut loader_impl = NodeModuleLoader::with_base_and_root(&base_dir, &fs_root)
         .map_err(|e| format!("module loader: {e}"))?
-        .with_linked_packages(config.linked_packages.clone());
+        .with_linked_packages(config.linked_packages.clone())
+        .with_conditions(config.conditions);
     // Module files load; anything else only if the transform turns it into a
     // module (D209). Asked of the transform itself, so what it compiles and
     // what the loader admits cannot disagree.
@@ -1688,7 +1702,7 @@ pub struct SourceResolver {
 impl SourceResolver {
     /// A resolver for the project at `root`.
     pub fn new(root: &std::path::Path) -> Result<Self, String> {
-        Self::with_linked(root, Arc::default())
+        Self::with_linked(root, Arc::default(), &[])
     }
 
     /// The same resolver, with `alias` applied first — as a run that has one
@@ -1705,14 +1719,17 @@ impl SourceResolver {
     }
 
     /// A resolver for the project at `root` that also admits the packages it
-    /// links from outside itself, as a run given the same list does.
+    /// links from outside itself, and asserts `conditions`, as a run given the
+    /// same ones does.
     pub fn with_linked(
         root: &std::path::Path,
         linked: Arc<es_runtime_default_providers::LinkedPackages>,
+        conditions: es_runtime_default_providers::ExtraConditions,
     ) -> Result<Self, String> {
         let inner = NodeModuleLoader::with_base_and_root(root, root)
             .map_err(|e| format!("module loader: {e}"))?
-            .with_linked_packages(linked);
+            .with_linked_packages(linked)
+            .with_conditions(conditions);
         Ok(Self {
             loader: Arc::new(BundlerStyleLoader {
                 inner: Arc::new(inner),

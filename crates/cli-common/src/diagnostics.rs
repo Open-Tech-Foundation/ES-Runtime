@@ -19,9 +19,13 @@ pub fn print_error(err: &str) {
     // the bundle it was written into ([`crate::sourcemap`]). A build with no
     // map beside it comes back unchanged.
     let err = &crate::sourcemap::remap(err);
+    let hint = crate::commonjs::hint(err);
     let use_color = std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     if !use_color {
         eprintln!("error: {err}");
+        if let Some(hint) = hint {
+            eprintln!("hint: {hint}");
+        }
         return;
     }
 
@@ -35,6 +39,9 @@ pub fn print_error(err: &str) {
         } else {
             eprintln!("{line}");
         }
+    }
+    if let Some(hint) = hint {
+        eprintln!("\x1b[1mhint\x1b[0m: {hint}");
     }
 }
 

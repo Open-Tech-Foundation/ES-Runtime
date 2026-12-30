@@ -215,7 +215,7 @@ async fn start(
     let source = driver(&project.root, specs)?;
     // The project's resolution, without its plugin transform: a plugin module
     // is compiled by the stripper alone, since the transform is this isolate.
-    let host = launch(project.resolution(), source, "the project's plugins")
+    let host = launch(project.resolution(&[]), source, "the project's plugins")
         .await
         .map_err(|reason| match reason {
             Some(reason) => format!(
@@ -309,6 +309,9 @@ pub(crate) async fn launch(
                 // A plugin a project links from outside it loads as an
                 // installed one would.
                 linked_packages: linked,
+                // As the runtime resolves: a plugin is not something a build
+                // ships, so there is no build for it to agree with.
+                conditions: &[],
                 // D205: esdev's programs follow the developer's proxy.
                 options: es_runtime_cli_common::args::RunOptions {
                     proxy_from_env: true,

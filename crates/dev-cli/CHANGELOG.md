@@ -58,6 +58,10 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Changed
 
+- **`esdev <file>` and `esdev test` assert the `worker` condition (D311),** as
+  `esdev build` does, so they load the file of a package that the build ships.
+  Tests with a document (`--dom`) resolve as before.
+
 - **Breaking: on x86-64, a processor with AVX2 is required** (x86-64-v3: Intel
   Core from 2013, AMD from 2015). On an older one `esdev` stops with an illegal
   instruction error. A virtual machine may need its processor type set to the
@@ -126,6 +130,19 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   `esrun`'s.
 
 ### Fixed
+
+- **A package whose `import` entry is an ES module over its own CommonJS files
+  loads (D311).** It failed with "does not provide an export named".
+
+- **`esdev build` finds an entry in a folder whose name starts with a dot,** such
+  as `.dev/app.js`, without `./` before it.
+
+- **`esdev test` runs a test file named by its path** wherever it is, a folder
+  whose name starts with a dot included. `./a.test.js` matches as `a.test.js` does.
+
+- **CommonJS in your own code is reported as that,** with the file, the line and
+  what to write instead, and a linked package that `package.json` does not list
+  says how to list it.
 
 - **A new folder's subfolders are always watched on Linux.** One created just as
   `esdev` began watching its parent could be missed, and edits in it did nothing

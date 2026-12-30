@@ -1125,7 +1125,7 @@ pub async fn build(config: BuildConfig) -> Result<Built, String> {
                     // output file — silently, since a collision is just a
                     // second write.
                     name: Some(name),
-                    import,
+                    import: crate::bundler::entry(&import),
                 })
                 .collect(),
         )
@@ -1145,7 +1145,7 @@ pub async fn build(config: BuildConfig) -> Result<Built, String> {
             None,
             vec![InputItem {
                 name: Some(stem),
-                import: config.source.clone(),
+                import: crate::bundler::entry(&config.source),
             }],
         )
     } else {
@@ -1176,7 +1176,7 @@ pub async fn build(config: BuildConfig) -> Result<Built, String> {
             None,
             vec![InputItem {
                 name: Some(stem),
-                import: config.source.clone(),
+                import: crate::bundler::entry(&config.source),
             }],
         )
     };

@@ -79,9 +79,15 @@ until the API freeze (SPEC §14).
   too.
 
 - **A syntax error in a module says where it is:** the message ends with the
-  module's URL, line and column.
+  module's URL, line and column. So does an import of a name the module does not
+  export.
 
 ### Fixed
+
+- **CommonJS is reported as CommonJS (D311).** `require is not defined`, and an
+  import from a CommonJS file that "does not provide an export", now name the file
+  and say what to write. A package that needs Node.js, such as `pg`, names what to
+  use instead.
 
 - **`install.ps1` installs `esrun` on Windows arm64.** It refused, saying there
   was no such build; there is one.
