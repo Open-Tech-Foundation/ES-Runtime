@@ -289,6 +289,8 @@ fn first_decorator(program: &oxc::ast::ast::Program<'_>) -> Option<String> {
 /// scope.
 struct LowerAccessors<'a> {
     allocator: &'a oxc::allocator::Allocator,
+    /// The program's own counter, so a node made here is numbered as one of its.
+    node_ids: oxc::syntax::node::NodeIdCounter<'a>,
     /// Whether anything was actually rewritten.
     lowered: bool,
     /// What could not be lowered, reported instead of miscompiled.
@@ -311,7 +313,7 @@ impl<'a> oxc::ast_visit::VisitMut<'a> for LowerAccessors<'a> {
         {
             return;
         }
-        let builder = AstBuilder::new(self.allocator);
+        let builder = AstBuilder::from_counter(self.allocator, self.node_ids);
         let mut lowered: ArenaVec<'a, ClassElement<'a>> = ArenaVec::new_in(&builder);
         let elements = std::mem::replace(&mut class.body.body, ArenaVec::new_in(&builder));
         for element in elements {
@@ -833,6 +835,7 @@ impl TypeStripper {
             use oxc::ast_visit::VisitMut;
             let mut lowering = LowerAccessors {
                 allocator: &allocator,
+                node_ids: program.next_node_id,
                 lowered: false,
                 refused: None,
             };
@@ -847,9 +850,10 @@ impl TypeStripper {
             Some(object) => {
                 use oxc::ast_visit::VisitMut;
                 let text = allocator.alloc_str(&format!("({object})"));
-                let replacement = Parser::new(&allocator, text, SourceType::mjs())
-                    .parse_expression()
-                    .map_err(|_| "esdev: import.meta.env is not an object".to_string())?;
+                let replacement =
+                    oxc::parser::Source::from_str(text, SourceType::mjs(), &allocator)
+                        .parse_expression_with_node_ids(program.next_node_id)
+                        .map_err(|_| "esdev: import.meta.env is not an object".to_string())?;
                 let mut replacing = ReplaceImportMetaEnv {
                     allocator: &allocator,
                     replacement,

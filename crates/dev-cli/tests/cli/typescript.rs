@@ -242,3 +242,33 @@ fn a_syntax_error_says_where_it_is() {
     assert!(text.contains("plain.mjs:2:11"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The bundler compiles standard decorators when a target is set. A project's
+/// tsconfig.json target must not switch that on for builds alone.
+#[test]
+fn a_tsconfig_target_does_not_compile_decorators_in_a_build() {
+    let dir = build_dir("ts_decorator_target");
+    write_in(&dir, "package.json", r#"{"name":"app","type":"module"}"#);
+    write_in(
+        &dir,
+        "app.ts",
+        "const log = (value: any, _: any) => value;\n\
+         class A { @log go() { return 1; } }\n\
+         console.log(new A().go());\n",
+    );
+    for target in ["es2022", "esnext"] {
+        write_in(
+            &dir,
+            "tsconfig.json",
+            &format!(r#"{{"compilerOptions":{{"target":"{target}"}}}}"#),
+        );
+        let out = esdev_in(&dir)
+            .args(["build", "app.ts"])
+            .output()
+            .expect("spawn esdev build");
+        assert!(out.status.success(), "{target}: {}", stderr(&out));
+        let built = std::fs::read_to_string(dir.join("dist/app.js")).expect("built");
+        assert!(built.contains("@log"), "{target}: {built}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

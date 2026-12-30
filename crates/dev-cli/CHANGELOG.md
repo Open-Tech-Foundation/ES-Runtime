@@ -104,7 +104,8 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   reloaded:` with the reason when a page could not take it. It said
   `hot-swapped` either way.
 
-- **Rolldown 1.5.1 and Oxc 0.163 (D297),** from 1.3.2 and 0.158. The React
+- **Rolldown 1.6.0 and Oxc 0.164 (D297),** from 1.3.2 and 0.158. Rolldown
+  reports 9% to 27% less peak memory than 1.5.1 in its own benchmarks. The React
   Compiler moves from Oxc 0.143 to the same version, so esdev no longer carries
   two.
 
