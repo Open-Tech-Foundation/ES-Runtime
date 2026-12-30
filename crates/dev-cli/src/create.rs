@@ -11,9 +11,9 @@
 //! # It asks, or it writes files and stops
 //!
 //! Which of those depends on whether anybody is there. On a terminal it asks
-//! which template, which *mode* if that template has more than one shape, the
-//! axes the template takes (language, styling, blog), which package manager
-//! the project uses, and whether to install — and away from one it writes
+//! which template, which package manager the project uses, which *mode* if that
+//! template has more than one shape, the axes the template takes (language,
+//! styling, lint), and whether to install — and away from one it writes
 //! the files and says nothing, because every other command here is a flag
 //! grammar that works unattended and `create` stays one whenever it cannot
 //! see a person ([`crate::prompt::interactive`]). Esc steps back to the
@@ -155,12 +155,17 @@ impl Library {
         let mut by_name: std::collections::BTreeMap<String, Vec<(String, Vec<u8>)>> =
             std::collections::BTreeMap::new();
         let mut catalog = None;
+        let mut shared_files = Vec::new();
         for (path, bytes) in files {
             let Some(within) = path.strip_prefix(prefix.as_str()) else {
                 continue;
             };
             if within == "catalog.json" {
                 catalog = Some(bytes);
+                continue;
+            }
+            if within.starts_with(crate::template::OPTION_PREFIX) {
+                shared_files.push((within.to_string(), bytes));
                 continue;
             }
             if let Some((name, rest)) = within.split_once('/') {
@@ -170,15 +175,25 @@ impl Library {
                     .push((rest.to_string(), bytes));
             }
         }
+        let catalog: crate::template::Catalog = match catalog {
+            Some(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| format!("{package}: catalog.json: {e}"))?,
+            None => crate::template::Catalog::default(),
+        };
         let mut templates = Vec::with_capacity(by_name.len());
         for (name, mut files) in by_name {
+            for shared in &shared_files {
+                if !files.iter().any(|(path, _)| *path == shared.0) {
+                    files.push(shared.clone());
+                }
+            }
             files.sort_by(|a, b| a.0.cmp(&b.0));
             let view: Vec<(&str, &[u8])> = files
                 .iter()
                 .map(|(p, b)| (p.as_str(), b.as_slice()))
                 .collect();
-            let manifest =
-                crate::template::manifest(&name, &view).map_err(|e| format!("{package}: {e}"))?;
+            let manifest = crate::template::manifest(&name, &view, &catalog.options)
+                .map_err(|e| format!("{package}: {e}"))?;
             templates.push(Entry {
                 name,
                 package: package.to_string(),
@@ -189,11 +204,6 @@ impl Library {
         if templates.is_empty() {
             return Err(format!("{package}: there are no templates in {dir}/"));
         }
-        let catalog: crate::template::Catalog = match catalog {
-            Some(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|e| format!("{package}: catalog.json: {e}"))?,
-            None => crate::template::Catalog::default(),
-        };
         for group in &catalog.groups {
             if templates.iter().any(|entry| entry.name == group.name) {
                 return Err(format!(
@@ -485,12 +495,13 @@ pub struct OptionFlag {
 
 /// A file whose name in the template is not the name it is written under.
 ///
-/// `.gitignore` is the whole list, and it is not cosmetic: a `.gitignore` in
-/// the template directory would be applied *to the template*, so this
+/// It is not cosmetic: a `.gitignore` in the template directory would be applied *to the template*, so this
 /// repository would stop tracking the very file it means to ship. npm's
 /// packaging has the same problem and the same fix, which is why the convention
-/// is one somebody scaffolding will already have seen.
-pub(crate) const RENAMED: &[(&str, &str)] = &[("_gitignore", ".gitignore")];
+/// is one somebody scaffolding will already have seen. A `biome.json` is the
+/// same: Biome refuses to run in a repository holding a second one.
+pub(crate) const RENAMED: &[(&str, &str)] =
+    &[("_gitignore", ".gitignore"), ("_biome.json", "biome.json")];
 
 /// What `esdev create` was asked to do.
 pub struct CreateConfig {
@@ -549,6 +560,9 @@ pub async fn create(config: &CreateConfig) -> Result<String, String> {
             return Err(unknown_manager(named));
         }
     }
+    // Naming the installer names the project's manager: installing with bun
+    // means the docs name bun, and there is nothing left to ask.
+    let named_manager = named_managers[1].or(named_managers[0]);
     let library = load_library(&config.source, config.proxies.clone()).await?;
     if config.list {
         return Ok(list(&library));
@@ -658,7 +672,8 @@ pub async fn create(config: &CreateConfig) -> Result<String, String> {
                     step += 1;
                     continue;
                 }
-                match resolve_option(&entry.name, option, asked, ask)? {
+                let manager = answers.manager.as_deref().expect("asked before options");
+                match resolve_option(&entry.name, option, asked, manager, ask)? {
                     Some(value) => {
                         answers.options[index] = Some(value);
                         if asked.is_none() && !scripted {
@@ -672,10 +687,10 @@ pub async fn create(config: &CreateConfig) -> Result<String, String> {
                     },
                 }
             }
-            Step::Manager => match resolve_manager(config.manager.as_deref(), ask)? {
+            Step::Manager => match resolve_manager(named_manager, ask)? {
                 ManagerChoice::Chosen(manager) => {
                     answers.manager = Some(manager);
-                    if config.manager.is_none() && !scripted {
+                    if named_manager.is_none() && !scripted {
                         prompt_once(&mut prompted, Step::Manager);
                     }
                     step += 1;
@@ -700,19 +715,7 @@ pub async fn create(config: &CreateConfig) -> Result<String, String> {
         .iter()
         .find(|(name, _)| name == "mode")
         .map(|(_, value)| value.clone());
-    // A flag that names the installer names the project's manager too:
-    // installing with bun means the docs name bun. Validated here, before
-    // anything is written, so an unknown name fails with no directory behind.
-    let install_named = match &config.install {
-        Some(Some(named)) => {
-            Some(crate::install::by_name(named).ok_or_else(|| unknown_manager(named))?)
-        }
-        _ => None,
-    };
-    let manager: String = match install_named {
-        Some(manager) => manager.name.to_string(),
-        None => answers.manager.expect("the loop answers it"),
-    };
+    let manager = answers.manager.expect("the loop answers it");
     let files = entry.files(&chosen)?;
     // Which release the project was written from; a directory is what the
     // command line said.
@@ -827,6 +830,10 @@ pub async fn create(config: &CreateConfig) -> Result<String, String> {
     // project that is complete and one command away, rather than half of one.
     // The flag's manager was validated before anything was written, so this
     // resolves rather than re-checks.
+    let install_named = match &config.install {
+        Some(Some(named)) => crate::install::by_name(named),
+        _ => None,
+    };
     let installed = match (&config.install, install_named) {
         (Some(Some(_)), Some(manager)) => {
             crate::install::run(manager, &target)?;
@@ -892,19 +899,19 @@ fn next_steps(
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Step {
     Template,
+    Manager,
     /// The template's option at this index in its manifest.
     Option(usize),
-    Manager,
 }
 
 /// The questions in order, for the template chosen so far: before one is,
-/// only the template and the manager.
+/// only the template and the manager. The manager comes before the template's
+/// options, because a choice may need a particular one (D309).
 fn steps_for(entry: Option<&Entry>) -> Vec<Step> {
-    let mut steps = vec![Step::Template];
+    let mut steps = vec![Step::Template, Step::Manager];
     if let Some(entry) = entry {
         steps.extend((0..entry.manifest.options.len()).map(Step::Option));
     }
-    steps.push(Step::Manager);
     steps
 }
 
@@ -987,16 +994,39 @@ fn refuse_foreign_options(
 /// is Esc: back to the question before, or out if there is none.
 ///
 /// A value that is not one of the option's choices is refused with the
-/// values that are.
+/// values that are, and so is one `manager` does not have: the menu leaves
+/// that one out.
 fn resolve_option(
     template: &str,
     option: &crate::template::OptionSpec,
     asked_for: Option<&str>,
+    manager: &str,
     ask: Ask,
 ) -> Result<Option<String>, String> {
+    let offered = || {
+        option
+            .choices
+            .iter()
+            .filter(|choice| choice.available_with(manager))
+    };
     if let Some(value) = asked_for {
+        if let Some(choice) = option.choice(value)
+            && !choice.available_with(manager)
+        {
+            let needed = choice.package_managers.join(" or ");
+            return Err(format!(
+                "--{}={value} needs {needed}, and this project uses {manager}.\n\n\
+                 Add --package-manager={}, or choose another: {}.",
+                option.name,
+                choice.package_managers[0],
+                offered()
+                    .map(|c| c.value.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
         if option.choice(value).is_none() {
-            let valid: Vec<&str> = option.choices.iter().map(|c| c.value.as_str()).collect();
+            let valid: Vec<&str> = offered().map(|c| c.value.as_str()).collect();
             return Err(format!(
                 "the {template} template has no {} {value}.\n\nValid {}s: {}.",
                 option.name,
@@ -1015,9 +1045,7 @@ fn resolve_option(
                 .map(|yes| if yes { "yes" } else { "no" }.to_string()),
         );
     }
-    let choices: Vec<crate::prompt::Choice<'_>> = option
-        .choices
-        .iter()
+    let choices: Vec<crate::prompt::Choice<'_>> = offered()
         .map(|choice| crate::prompt::Choice {
             name: &choice.value,
             label: &choice.label,
@@ -1435,18 +1463,50 @@ async fn fetch(client: &HttpClient, url: &str, limit: usize) -> Result<Vec<u8>, 
 async fn registry_version(
     client: &HttpClient,
     registry: &str,
-    package: &str,
+    spec: &str,
 ) -> Result<String, RegistryFailure> {
+    let (package, range) = crate::template::package_spec(spec);
     let body = fetch(client, &registry_url(registry, package), REGISTRY_LIMIT).await?;
     let metadata: serde_json::Value =
         serde_json::from_slice(&body).map_err(|error| RegistryFailure {
             message: format!("invalid registry response: {error}"),
             retryable: true,
         })?;
-    scaffold_version(&metadata).ok_or_else(|| RegistryFailure {
-        message: "registry response has no dist-tags.latest version".to_string(),
+    let found = match range {
+        None => scaffold_version(&metadata)
+            .ok_or_else(|| "registry response has no dist-tags.latest version".to_string()),
+        Some(range) => newest_in_range(&metadata, range),
+    };
+    found.map_err(|message| RegistryFailure {
+        message,
         retryable: false,
     })
+}
+
+/// The newest stable, non-deprecated release `range` admits, for a package a
+/// template holds back (D309).
+fn newest_in_range(metadata: &serde_json::Value, range: &str) -> Result<String, String> {
+    let mut newest: Option<((u64, u64, u64), &String)> = None;
+    for (version, manifest) in metadata
+        .get("versions")
+        .and_then(serde_json::Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let Some(parsed) = stable(version) else {
+            continue;
+        };
+        if manifest.get("deprecated").is_none()
+            && crate::template_fetch::satisfies(range, parsed)
+                .map_err(|_| format!("{range:?} is not a version range"))?
+            && newest.is_none_or(|(best, _)| parsed > best)
+        {
+            newest = Some((parsed, version));
+        }
+    }
+    newest
+        .map(|(_, version)| version.clone())
+        .ok_or_else(|| format!("no stable release is in {range}"))
 }
 
 /// The version a new project is pinned to: `dist-tags.latest`, unless that is
@@ -1615,7 +1675,8 @@ async fn resolve_registry_versions(
     }
     let mut resolved: Vec<_> = versions.iter().collect();
     resolved.sort_by(|a, b| a.0.cmp(b.0));
-    for (package, version) in resolved {
+    for (spec, version) in resolved {
+        let (package, _) = crate::template::package_spec(spec);
         crate::prompt::log(&format!("  {package}@{version}"));
     }
     Ok(versions)
@@ -1974,9 +2035,9 @@ mod tests {
     fn a_mode_that_is_not_one_is_refused() {
         let react = library().get("react").expect("react");
         let mode = react.option("mode").expect("react has modes");
-        assert!(resolve_option("react", mode, Some("ssr"), ASK).is_err());
+        assert!(resolve_option("react", mode, Some("ssr"), "npm", ASK).is_err());
         assert_eq!(
-            resolve_option("react", mode, Some("static"), ASK).unwrap(),
+            resolve_option("react", mode, Some("static"), "npm", ASK).unwrap(),
             Some("static".to_string())
         );
         let flag = OptionFlag {
@@ -2002,6 +2063,7 @@ mod tests {
                 template,
                 entry.option(option).expect("the option"),
                 None,
+                "npm",
                 SCRIPTED,
             )
             .unwrap()
@@ -2015,7 +2077,7 @@ mod tests {
             .and_then(|e| e.option("blog"))
             .expect("blog");
         assert_eq!(
-            resolve_option("site", confirm, None, SCRIPTED)
+            resolve_option("site", confirm, None, "npm", SCRIPTED)
                 .unwrap()
                 .expect("an answer"),
             "no"
@@ -2369,7 +2431,7 @@ mod tests {
     #[test]
     fn esc_retreats_to_the_last_menu() {
         use Step::{Manager, Option as Opt, Template};
-        let steps = [Template, Opt(0), Opt(1), Opt(2), Manager];
+        let steps = [Template, Manager, Opt(0), Opt(1), Opt(2)];
         // Nothing behind: out.
         assert_eq!(step_back_index(&steps, 0, &[]), None);
         assert_eq!(step_back_index(&steps, 1, &[]), None);
@@ -2377,26 +2439,26 @@ mod tests {
         assert_eq!(
             step_back_index(&steps, 1, &[Template]),
             Some(0),
-            "Esc at the first option returns to the template menu"
+            "Esc at the manager returns to the template menu"
         );
         assert_eq!(
-            step_back_index(&steps, 3, &[Template, Opt(1)]),
+            step_back_index(&steps, 3, &[Template, Opt(0)]),
             Some(2),
             "an option answered by a flag never asked, so it is skipped"
         );
         assert_eq!(
-            step_back_index(&steps, 2, &[Template, Opt(0), Opt(1)]),
+            step_back_index(&steps, 2, &[Template, Manager, Opt(0)]),
             Some(1),
             "a step's own earlier visit does not count as behind it"
         );
         assert_eq!(
-            step_back_index(&steps, 4, &[Template, Opt(2)]),
-            Some(3),
-            "the manager is the last question"
+            step_back_index(&steps, 4, &[Template, Manager]),
+            Some(1),
+            "the manager is asked before the options"
         );
-        // The questions are the template's own, between the two fixed ones.
+        // The questions are the template's own, after the two fixed ones.
         let site = fixture().get("site").expect("site");
-        assert_eq!(steps_for(Some(site)), [Template, Opt(0), Opt(1), Manager]);
+        assert_eq!(steps_for(Some(site)), [Template, Manager, Opt(0), Opt(1)]);
         assert_eq!(steps_for(None), [Template, Manager]);
     }
 
@@ -3005,5 +3067,127 @@ mod tests {
         for css in &contents[1..] {
             assert_eq!(css, &contents[0], "the stylesheets drifted apart");
         }
+    }
+
+    /// Every template asks about a linter and formatter, last, and starts on
+    /// nothing: a run nobody can ask adds none (D309).
+    #[test]
+    fn every_template_offers_a_linter_and_defaults_to_none() {
+        for (template, _) in templates() {
+            let entry = library().get(template).expect("the template");
+            let option = entry.manifest.options.last().expect("an option");
+            assert_eq!(option.name, "lint", "{template}");
+            assert!(option.default.is_none(), "{template} defaults its linter");
+            assert_eq!(option.fallback(), "none", "{template}");
+            let offered = |manager: &str| {
+                option
+                    .choices
+                    .iter()
+                    .filter(|choice| choice.available_with(manager))
+                    .map(|choice| choice.value.as_str())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(offered("npm"), ["none", "oxc", "biome", "eslint"]);
+            assert_eq!(offered("bun"), ["none", "oxc", "biome", "eslint", "bun"]);
+            let plain = text_of(&written(template, &[]), "package.json");
+            assert!(!plain.contains("\"lint\""), "{template}: {plain}");
+        }
+    }
+
+    /// Each choice writes its scripts and configuration, and nothing of the
+    /// others'.
+    #[test]
+    fn a_linter_adds_its_scripts_and_configuration() {
+        const CONFIGS: [&str; 4] = [
+            ".oxfmtrc.json",
+            ".oxlintrc.json",
+            "_biome.json",
+            "eslint.config.js",
+        ];
+        for (template, _) in templates() {
+            for (choice, configs) in [
+                ("oxc", &[".oxfmtrc.json"][..]),
+                ("biome", &["_biome.json"]),
+                ("eslint", &["eslint.config.js"]),
+                ("bun", &[]),
+            ] {
+                let files = written(template, &[("lint", choice)]);
+                let mut found: Vec<&str> = files
+                    .iter()
+                    .map(|(path, _)| path.as_str())
+                    .filter(|path| CONFIGS.contains(path))
+                    .collect();
+                // React's hook rules are plugins of the linter's own.
+                if (template, choice) == ("react", "oxc") {
+                    found.retain(|path| *path != ".oxlintrc.json");
+                }
+                assert_eq!(found, configs, "{template} {choice}");
+                let manifest: serde_json::Value =
+                    serde_json::from_str(&text_of(&files, "package.json")).expect("still JSON");
+                for script in ["lint", "format"] {
+                    assert!(
+                        manifest["scripts"][script].is_string(),
+                        "{template} {choice} has no {script}"
+                    );
+                }
+                // typescript-eslint does not read TypeScript 7 yet.
+                let typescript = if choice == "eslint" {
+                    "typescript@<6.1.0"
+                } else {
+                    "typescript"
+                };
+                assert_eq!(
+                    manifest["devDependencies"]["typescript"],
+                    registry_placeholder(typescript),
+                    "{template} {choice}"
+                );
+            }
+        }
+    }
+
+    /// React's hook rules come with each linter that has them.
+    #[test]
+    fn react_is_linted_with_its_hook_rules() {
+        let oxc = written("react", &[("lint", "oxc")]);
+        assert!(text_of(&oxc, ".oxlintrc.json").contains("react/rules-of-hooks"));
+        let eslint = written("react", &[("lint", "eslint")]);
+        assert!(text_of(&eslint, "eslint.config.js").contains("eslint-plugin-react-hooks"));
+        assert!(text_of(&eslint, "package.json").contains("eslint-plugin-react-hooks"));
+    }
+
+    /// A choice another package manager owns is refused with what to do.
+    #[test]
+    fn a_choice_that_needs_a_manager_is_refused_under_another() {
+        let option = library().get("api").unwrap().option("lint").unwrap();
+        let refused = resolve_option("api", option, Some("bun"), "npm", ASK).unwrap_err();
+        assert!(refused.contains("--package-manager=bun"), "{refused}");
+        assert!(refused.contains("none, oxc, biome, eslint."), "{refused}");
+        assert_eq!(
+            resolve_option("api", option, Some("bun"), "bun", ASK).unwrap(),
+            Some("bun".to_string())
+        );
+    }
+
+    /// The newest stable release a range admits, never a deprecated one or a
+    /// prerelease.
+    #[test]
+    fn a_range_pins_the_newest_release_inside_it() {
+        let metadata = serde_json::json!({
+            "dist-tags": { "latest": "7.1.2" },
+            "versions": {
+                "5.9.3": {},
+                "6.0.3": {},
+                "6.0.10": {},
+                "6.0.11": { "deprecated": "oops" },
+                "6.0.12-rc.1": {},
+                "7.1.2": {},
+            },
+        });
+        assert_eq!(
+            newest_in_range(&metadata, "<6.1.0").as_deref(),
+            Ok("6.0.10")
+        );
+        assert!(newest_in_range(&metadata, "<5.0.0").is_err());
+        assert!(newest_in_range(&metadata, "^6").is_err());
     }
 }

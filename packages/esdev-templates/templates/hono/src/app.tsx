@@ -23,7 +23,8 @@ function Page({ name }: { name: string }) {
             <a href="/api/hello">/api/hello</a> — the greeting as JSON
           </li>
           <li>
-            <a href="/api/greet?name=you">/api/greet?name=you</a> — validated input
+            <a href="/api/greet?name=you">/api/greet?name=you</a> — validated
+            input
           </li>
           <li>
             <a href="https://hono.dev/docs">Hono docs</a>

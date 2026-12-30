@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Creates every template in packages/esdev-templates, in every combination of
 # its options, and checks that what was created works: it installs, typechecks,
-# passes its own tests, builds, and the build serves its first page.
+# passes its own tests, builds, and the build serves its first page. One with a
+# linter also has to lint clean and already be formatted.
 #
 # A template is what a new user runs first, and nothing else exercises one end
 # to end with its real dependencies: the Rust suite cannot reach npm, so it
@@ -9,7 +10,9 @@
 # template that fails its own `typecheck` shipped that way (FsFile.type).
 #
 # The combinations come from each template.json, so a template or a choice
-# added there is covered without editing this file.
+# added there is covered without editing this file. An option catalog.json gives
+# every template is tried one choice at a time instead of multiplying them all.
+# A choice that needs Bun is skipped, and said so, where there is no bun.
 #
 # Usage:  scripts/template-matrix.sh [template...]
 #   ESDEV_BIN=<dir>   test the esdev (and esrun, if there) in <dir>, a build of
@@ -68,17 +71,25 @@ combinations() {
 const fs = require("node:fs");
 const path = require("node:path");
 const [dir, ...only] = process.argv.slice(2);
+const catalog = JSON.parse(fs.readFileSync(path.join(dir, "catalog.json"), "utf8"));
+const shared = catalog.options ?? [];
 for (const name of fs.readdirSync(dir).sort()) {
   const manifest = path.join(dir, name, "template.json");
   if (!fs.existsSync(manifest)) continue;
   if (only.length && !only.includes(name)) continue;
   const { options = [] } = JSON.parse(fs.readFileSync(manifest, "utf8"));
   let rows = [[]];
-  for (const option of options) {
+  const own = options.filter((o) => !shared.some((s) => s.name === o.name));
+  for (const option of own) {
     const values = option.choices
       ? option.choices.map((c) => `--${option.name}=${c.value}`)
       : [`--${option.name}`, `--no-${option.name}`];
     rows = rows.flatMap((row) => values.map((value) => [...row, value]));
+  }
+  for (const { name: option } of shared) {
+    const { choices, unattended } = [...options, ...shared].find((o) => o.name === option);
+    const added = choices.filter((c) => c.value !== unattended);
+    rows.push(...added.map((c) => [...rows[0], `--${option}=${c.value}`]));
   }
   for (const row of rows) console.log([name, ...row].join(" "));
 }
@@ -89,6 +100,12 @@ EOF
 has_script() {
   node -e 'process.exit(require(process.argv[1]).scripts?.[process.argv[2]] ? 0 : 1)' \
     "$1/package.json" "$2"
+}
+
+# A checksum of each file "$1" was created with, for seeing which changed.
+sources() {
+  (cd "$1" && find . \( -name node_modules -o -name dist \) -prune -o -type f \
+    ! -name package.json ! -name 'pnpm-*' ! -name 'bun.lock*' -exec cksum {} + | sort -k3)
 }
 
 # Waits for "$1" to answer 200, for up to 15 seconds.
@@ -119,6 +136,7 @@ stop() {
 
 failed=()
 passed=0
+skipped=0
 while read -r template options; do
   slug="$(echo "$template $options" | tr -c 'a-z0-9\n' '-' | sed 's/-\+/-/g; s/-$//')"
   project="$work/$slug"
@@ -134,34 +152,52 @@ while read -r template options; do
     tail -20 "$log" | sed 's/^/    /'
   }
 
+  pm=pnpm
+  case "$options" in *--lint=bun*) pm=bun ;; esac
+  if ! command -v "$pm" >/dev/null; then
+    skipped=$((skipped + 1))
+    echo "– $template $options — skipped: $pm is not installed"
+    continue
+  fi
+
   # shellcheck disable=SC2086 # the options are separate flags
   if ! (cd "$work" && esdev create "$slug" --template="$template" $options \
-    --from="$templates" --install=pnpm --yes) >"$log" 2>&1; then
+    --from="$templates" --install="$pm" --yes) >"$log" 2>&1; then
     fail "create"
     continue
   fi
   # Checked against the runtime's declarations as this commit has them, which
   # is what the next release ships with these templates — not the ones the
   # registry has, which a fix here cannot reach until it is published.
-  if ! step "types from this commit" pnpm add --save-dev "@opentf/esrun-types@file:$repo/packages/types"; then
+  if ! step "types from this commit" "$pm" add -D "@opentf/esrun-types@file:$repo/packages/types"; then
     fail "installing this commit's @opentf/esrun-types"
     continue
   fi
   ok=1
-  for script in typecheck test test:dom build; do
-    if has_script "$project" "$script" && ! step "$script" pnpm run "$script"; then
+  for script in typecheck test test:dom build lint; do
+    if has_script "$project" "$script" && ! step "$script" "$pm" run "$script"; then
       fail "$script"
       ok=0
       break
     fi
   done
+  # A new project is already formatted: `format` changes none of its files.
+  # package.json is left out, because adding the types above rewrote it.
+  if [ "$ok" = 1 ] && has_script "$project" format; then
+    before="$(sources "$project")"
+    if ! step format "$pm" run format || [ "$before" != "$(sources "$project")" ]; then
+      diff <(echo "$before") <(sources "$project") >>"$log"
+      fail "format"
+      ok=0
+    fi
+  fi
   [ "$ok" = 1 ] || continue
 
   # The build serves its first page, the way the template says to run it.
   if has_script "$project" start; then
     # The start script carries the production grant, port included.
     port="$(node -e 'const s=require(process.argv[1]).scripts.start;const m=s.match(/--allow-listen=[^ ]*:(\d+)/);console.log(m?m[1]:3000)' "$project/package.json")"
-    serve bash -c "cd '$project' && exec pnpm run start"
+    serve bash -c "cd '$project' && exec $pm run start"
     url="http://127.0.0.1:$port/"
   elif has_script "$project" preview; then
     port="$(free_port)"
@@ -183,7 +219,7 @@ while read -r template options; do
 done < <(combinations "$@")
 
 echo
-echo "$passed passed, ${#failed[@]} failed"
+echo "$passed passed, ${#failed[@]} failed, $skipped skipped"
 if [ -n "${KEEP:-}" ]; then
   echo "projects kept in $work"
 fi

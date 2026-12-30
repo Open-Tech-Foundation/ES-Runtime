@@ -1,8 +1,6 @@
 {
   "$schema": "https://esrun.opentechf.org/esdev.schema.json",
-  "plugins": [
-    "@opentf/esdev-plugin-react"
-  ],
+  "plugins": ["@opentf/esdev-plugin-react"],
   "jsx": {
     "importSource": "react",
     "reactCompiler": true

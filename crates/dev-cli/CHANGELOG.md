@@ -28,6 +28,11 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Added
 
+- **`esdev create` sets up a linter and formatter (D309).** Choose Oxc, Biome,
+  ESLint with Prettier, or, in a project that uses Bun, `bun lint` and `bun fmt`.
+  `--lint=<name>` answers it unattended; with no answer nothing is added. The
+  package manager is now asked before the template's own options.
+
 - **Workspaces: `esdev` runs from inside a package of an npm, Yarn, pnpm or Bun
   workspace (D303).** `esdev test`, `esdev <file>`, plugins and Tailwind could not
   load what the workspace had installed at its root, the package's own

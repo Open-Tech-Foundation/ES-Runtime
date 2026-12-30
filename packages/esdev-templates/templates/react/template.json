@@ -38,6 +38,96 @@
           ]
         }
       ]
+    },
+    {
+      "name": "lint",
+      "question": "Which Linter and Formatter?",
+      "unattended": "none",
+      "choices": [
+        {
+          "value": "none",
+          "label": "None",
+          "description": "Nothing to install — add one later"
+        },
+        {
+          "value": "oxc",
+          "label": "Oxc",
+          "description": "Oxlint and Oxfmt — written in Rust",
+          "devDependencies": [
+            "oxlint",
+            "oxfmt"
+          ],
+          "scripts": [
+            {
+              "name": "lint",
+              "run": "oxlint"
+            },
+            {
+              "name": "format",
+              "run": "oxfmt"
+            }
+          ]
+        },
+        {
+          "value": "biome",
+          "label": "Biome",
+          "description": "One tool for both — written in Rust",
+          "devDependencies": [
+            "@biomejs/biome"
+          ],
+          "scripts": [
+            {
+              "name": "lint",
+              "run": "biome lint"
+            },
+            {
+              "name": "format",
+              "run": "biome format --write"
+            }
+          ]
+        },
+        {
+          "value": "eslint",
+          "label": "ESLint + Prettier",
+          "description": "The widest choice of plugins; uses TypeScript 6",
+          "devDependencies": [
+            "eslint",
+            "@eslint/js",
+            "typescript-eslint",
+            "eslint-plugin-react-hooks",
+            "prettier",
+            "typescript@<6.1.0"
+          ],
+          "scripts": [
+            {
+              "name": "lint",
+              "run": "eslint ."
+            },
+            {
+              "name": "format",
+              "run": "prettier --write ."
+            }
+          ]
+        },
+        {
+          "value": "bun",
+          "label": "Bun",
+          "description": "bun lint and bun fmt — nothing to install, needs Bun 1.5",
+          "packageManagers": [
+            "bun"
+          ],
+          "scripts": [
+            {
+              "name": "lint",
+              "run": "bun lint"
+            },
+            {
+              "name": "format",
+              "run": "bun fmt"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

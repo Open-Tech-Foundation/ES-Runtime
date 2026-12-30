@@ -62,8 +62,8 @@ rows have no recorded decision either way.
 | `--inspect` | <No /> | <Yes /> | <Yes /> | <Yes /> | <Yes /> | In esdev, deliberately: an inspector port bypasses the capability model. The shipped esdev has it; a build made without it refuses the flag |
 | Single-file executable | <No /> | <No /> | <Yes /> | <Yes /> | <Yes /> | Not built. `esdev build` makes one ES module that `esrun` runs, not a self-contained binary |
 | Package installer | <No /> | <No /> | <Yes /> | <Yes /> | <Yes /> | By design: use npm, pnpm or bun |
-| Formatter | <No /> | <No /> | <No /> | <No /> | <Yes /> | By design: `oxfmt` already does it |
-| Linter | <No /> | <No /> | <No /> | <No /> | <Yes /> | By design: `oxlint` already does it |
+| Formatter | <No /> | <No /> | <No /> | <No /> | <Yes /> | By design: `esdev create` sets up the one you choose |
+| Linter | <No /> | <No /> | <No /> | <No /> | <Yes /> | By design: `esdev create` sets up the one you choose |
 | REPL | <No /> | <No /> | <Yes /> | <Yes /> | <Yes /> | Not built |
 
 The later tables show more of the same: no `node:` builtins, FFI or native

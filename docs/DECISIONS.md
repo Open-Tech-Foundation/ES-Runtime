@@ -6092,3 +6092,22 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - *`console.warn` in the program.* A program can replace `console`, and would then read the name.
 
 **Consequences:** a program that probes for a secret it was not granted now shows up in the log. A worker handed an `env` of its own reports nothing, because nothing is withheld from it.
+
+### D309 — `esdev create` sets up a linter and formatter; esdev still carries neither · *Accepted (2026-12-31)* · *amends D59, extends D135 and D220*
+
+**Context:** D59 rejected a formatter and a linter in `esdev`, and the scope page left people to add their own. Its reasons — no usable library crate, and a version matrix for a shim — are about shipping or wrapping one. They say nothing against a scaffolder writing a project that uses one, which is what a new project needs. Vite's creator does this for React: Oxlint, or ESLint when asked, and no formatter.
+
+**Decision (maintainer, 2026-12-31):**
+- **One question, `lint`, for a linter and formatter together:** `none`, `oxc`, `biome`, `eslint` (with Prettier) or `bun`. Each writes `lint` and `format` scripts. No default; an unattended run takes `none` (D135).
+- **Asked of every template from one place.** `catalog.json` takes `options`, and their files sit in `_option/` beside the templates. A template's own option or file of the same name wins, which is how `react` adds its hook rules.
+- **A choice can name the package managers it needs** (`packageManagers`). `bun lint` and `bun fmt` are commands of Bun 1.5, not packages, so only a Bun project is offered them. The package manager is therefore asked before the template's options.
+- **A choice can hold a package to a range** (`typescript@<6.1.0`), which pins the newest stable release inside it. `typescript-eslint` accepts TypeScript below 6.1 and the templates otherwise take the current release, 7. The range is removed when it supports 7.
+- **A new project lints clean and is already formatted** under every choice; `scripts/template-matrix.sh` checks it.
+
+**Rejected:**
+- *`esdev lint` and `esdev fmt`.* D59's reasons stand.
+- *Separate linter and formatter questions.* Most combinations are ones nobody picks, and Biome and Bun answer both.
+- *A preselected choice.* A tool the project will carry is a person's decision (D135).
+- *A copy of the option in each template.* Nine copies drift.
+
+**Consequences:** the templates package needs esdev 0.34 (`engines.esdev`). Older releases keep reading the last one they support.
