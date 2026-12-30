@@ -1,7 +1,7 @@
 // Runs MongoDB's BSON corpus and binary-vector tests against runtime:serialization's
-// BSON, unmodified. Fetch them first with ./mongodb-specs/fetch.sh.
+// BSON, unmodified. Fetch them first with ./packages/mongodb/test/specs/fetch.sh.
 //
-//   esrun --allow-read mongodb-specs/bson-corpus.js [-- --verbose]
+//   esrun --allow-read packages/mongodb/test/specs/bson-corpus.js [-- --verbose]
 //
 // For each valid case the native round trip must give the canonical bytes back
 // (decode then encode), from the degenerate bytes too; each decode error must

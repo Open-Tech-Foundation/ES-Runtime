@@ -3,7 +3,7 @@
 Runs MongoDB's driver specification tests, unmodified, against esrun.
 
 ```sh
-./mongodb-specs/fetch.sh     # pinned sparse checkout → mongodb-specs/upstream
+./packages/mongodb/test/specs/fetch.sh     # pinned sparse checkout → packages/mongodb/test/specs/upstream
 tsr test:bson-corpus         # fetches, builds esrun, runs bson-corpus.js
 ```
 

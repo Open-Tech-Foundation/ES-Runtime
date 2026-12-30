@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fetches the pinned MongoDB driver specification tests into
-# mongodb-specs/upstream (gitignored).
+# packages/mongodb/test/specs/upstream (gitignored).
 #
 # They are fetched rather than committed: the specifications repository is
 # licensed CC BY-NC-SA 3.0, which this Apache-2.0 tree does not redistribute.
@@ -26,4 +26,4 @@ git sparse-checkout set "${DIRS[@]}"
 git fetch --filter=blob:none --depth=1 origin "$REV"
 git checkout --detach "$REV"
 
-echo "mongodb-specs/upstream at $REV"
+echo "packages/mongodb/test/specs/upstream at $REV"

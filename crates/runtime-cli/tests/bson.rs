@@ -1,7 +1,7 @@
 //! End-to-end tests for `BSON` in `runtime:serialization` (DECISIONS D187).
 //!
 //! The byte format itself is checked against MongoDB's corpus by
-//! `mongodb-specs/bson-corpus.js`; these cover what the corpus cannot: the
+//! `packages/mongodb/test/specs/bson-corpus.js`; these cover what the corpus cannot: the
 //! JavaScript side of the mapping, the classes, the errors, and the prose tests
 //! the corpus specification asks every driver to write by hand.
 

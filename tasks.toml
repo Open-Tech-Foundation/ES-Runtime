@@ -207,11 +207,11 @@ run = "scripts/test-install.sh"
 # pinned checkout; MONGODB_SPECS_REQUIRED turns a missing one into a failure
 # rather than a skip.
 [tasks."test:mongodb-specs"]
-run = "./mongodb-specs/fetch.sh && cargo test -p es-runtime --lib mongodb::spec_tests"
+run = "./packages/mongodb/test/specs/fetch.sh && cargo test -p es-runtime --lib mongodb::spec_tests"
 env = { MONGODB_SPECS_REQUIRED = "1" }
 
 [tasks."test:bson-corpus"]
-run = "./mongodb-specs/fetch.sh && cargo build -p es-runtime-cli && ./target/debug/esrun --allow-read mongodb-specs/bson-corpus.js"
+run = "./packages/mongodb/test/specs/fetch.sh && cargo build -p es-runtime-cli && ./target/debug/esrun --allow-read packages/mongodb/test/specs/bson-corpus.js"
 
 # The upstream WPT slice for the test-only DOM: `dom`, `custom-elements` and
 # `shadow-dom`, run unmodified under `esdev test --dom`. Fails on any subtest

@@ -1,7 +1,7 @@
 //! MongoDB's server discovery and monitoring and server selection test suites,
 //! run against `sdam` and `select`.
 //!
-//! The suites are fetched by `mongodb-specs/fetch.sh` rather than committed
+//! The suites are fetched by `packages/mongodb/test/specs/fetch.sh` rather than committed
 //! (they are CC BY-NC-SA). Without the checkout these tests say so and pass;
 //! `tsr test:mongodb-specs` fetches it and sets `MONGODB_SPECS_REQUIRED`, which
 //! turns an absent checkout into a failure.
@@ -19,15 +19,18 @@ use super::select::{self, Mode, Operation, ReadPreference};
 
 #[expect(clippy::print_stderr, reason = "a test that skips says why")]
 fn specs() -> Option<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mongodb-specs/upstream/source");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages/mongodb/test/specs/upstream/source");
     if dir.is_dir() {
         return Some(dir);
     }
     assert!(
         std::env::var_os("MONGODB_SPECS_REQUIRED").is_none(),
-        "the MongoDB specification tests are not fetched: run mongodb-specs/fetch.sh"
+        "the MongoDB specification tests are not fetched: run packages/mongodb/test/specs/fetch.sh"
     );
-    eprintln!("skipped: the MongoDB specification tests are not fetched (mongodb-specs/fetch.sh)");
+    eprintln!(
+        "skipped: the MongoDB specification tests are not fetched (packages/mongodb/test/specs/fetch.sh)"
+    );
     None
 }
 

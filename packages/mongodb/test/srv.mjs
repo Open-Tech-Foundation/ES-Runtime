@@ -1,7 +1,7 @@
 // MongoDB's initial DNS seedlist discovery tests (the replica-set directory),
 // against the public records under test.build.10gen.cc and the TLS replica set
 // test/srv-replica-set.sh starts. Runs only when MONGODB_SRV_CA names that
-// script's CA, and the specification checkout (mongodb-specs/fetch.sh) exists.
+// script's CA, and the specification checkout (test/specs/fetch.sh) exists.
 //
 // Each test is a mongodb+srv:// URL and what it must produce: an error, or the
 // seeds DNS gives, the options the URL and the TXT record settle on, the
@@ -13,7 +13,7 @@ import { driver } from "../dist/index.js";
 import { is, ok, report } from "./assert.mjs";
 
 const dir = new URL(
-  "../../../mongodb-specs/upstream/source/initial-dns-seedlist-discovery/tests/replica-set/",
+  "./specs/upstream/source/initial-dns-seedlist-discovery/tests/replica-set/",
   import.meta.url,
 ).pathname;
 
