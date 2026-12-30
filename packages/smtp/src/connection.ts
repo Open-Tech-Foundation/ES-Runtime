@@ -61,6 +61,9 @@ export class SmtpConnection {
   #writer: WritableStreamDefaultWriter<Uint8Array>;
   #options: ConnectionOptions;
   #encoder = new TextEncoder();
+  /** Rejects when the send in progress is aborted. */
+  #aborted: Promise<never> | undefined;
+  #signal: AbortSignal | undefined;
 
   /** `EHLO` extensions by name, each with its parameters: `SIZE` → `["35882577"]`. */
   extensions: Map<string, string[]> = new Map();
@@ -202,8 +205,44 @@ export class SmtpConnection {
     }
   }
 
-  /** One mail transaction. The connection is ready for the next when it returns or throws, unless {@link broken}. */
+  /**
+   * One mail transaction. The connection is ready for the next when it returns
+   * or throws, unless {@link broken}. Aborting `signal` ends the transaction by
+   * ending the session, since SMTP has no other way to stop one, and throws
+   * the signal's reason — or `ERR_SMTP_UNCONFIRMED` once the message was sent.
+   */
   async sendMail(
+    envelope: { from: string; to: string[] },
+    framed: Framed,
+    smtpUtf8: boolean,
+    signal?: AbortSignal,
+  ): Promise<SendResult> {
+    if (signal === undefined) return this.#transaction(envelope, framed, smtpUtf8);
+    signal.throwIfAborted();
+    const { promise, reject } = Promise.withResolvers<never>();
+    // Nothing may be waiting when it fires.
+    promise.catch(() => {});
+    const onAbort = () => {
+      this.broken = true;
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    this.#aborted = promise;
+    this.#signal = signal;
+    try {
+      return await this.#transaction(envelope, framed, smtpUtf8);
+    } catch (e) {
+      const sent = e instanceof SmtpError && e.code === SmtpErrorCode.Unconfirmed;
+      if (signal.aborted && !sent) throw signal.reason;
+      throw e;
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      this.#aborted = undefined;
+      this.#signal = undefined;
+    }
+  }
+
+  async #transaction(
     envelope: { from: string; to: string[] },
     framed: Framed,
     smtpUtf8: boolean,
@@ -296,15 +335,19 @@ export class SmtpConnection {
     }
 
     // The terminator is the last thing written, so a write that fails has not
-    // sent the whole message. From here on it has been, and a session lost
-    // before the reply leaves the outcome unknown (RFC 5321 §6.1).
-    await this.#writeBytes(framed.bytes);
+    // sent the whole message. One given up on may still go out, though, and
+    // after it the message has been sent: a session lost before the reply
+    // leaves the outcome unknown (RFC 5321 §6.1).
+    const last = Math.max(0, framed.bytes.length - WRITE_CHUNK);
+    await this.#writeBytes(framed.bytes.subarray(0, last));
     let final: Reply;
     try {
+      await this.#writeBytes(framed.bytes.subarray(last));
       final = await this.#read(this.#options.dataTimeout);
     } catch (cause) {
+      if (cause instanceof WriteFailed) throw cause;
       throw new SmtpError(
-        `the message was sent, and the server did not confirm it: ${(cause as Error).message}. It may have been delivered`,
+        `the message was sent, and the server did not confirm it: ${cause instanceof Error ? cause.message : String(cause)}. It may have been delivered`,
         { code: SmtpErrorCode.Unconfirmed, cause },
       );
     }
@@ -383,7 +426,7 @@ export class SmtpConnection {
 
   async #read(timeout: number): Promise<Reply> {
     try {
-      return await this.#reader.read(timeout);
+      return await this.#unlessAborted(this.#reader.read(timeout));
     } catch (e) {
       this.broken = true;
       throw e;
@@ -398,21 +441,28 @@ export class SmtpConnection {
     try {
       for (let at = 0; at < bytes.length; at += WRITE_CHUNK) {
         await within(
-          this.#writer.write(bytes.subarray(at, at + WRITE_CHUNK)),
+          this.#unlessAborted(this.#writer.write(bytes.subarray(at, at + WRITE_CHUNK))),
           this.#options.timeout,
           "the server stopped reading",
         );
       }
     } catch (cause) {
       this.broken = true;
-      if (cause instanceof SmtpError) throw cause;
-      throw new SmtpError("the connection to the server was lost", {
+      if (cause instanceof SmtpError || this.#signal?.aborted) throw cause;
+      throw new WriteFailed("the connection to the server was lost", {
         code: SmtpErrorCode.Connection,
         cause,
       });
     }
   }
+
+  #unlessAborted<T>(work: Promise<T>): Promise<T> {
+    return this.#aborted === undefined ? work : Promise.race([work, this.#aborted]);
+  }
 }
+
+/** The socket refused bytes, so what was being written did not all go out. */
+class WriteFailed extends SmtpError {}
 
 /** `work`, or `ERR_SMTP_TIMEOUT` once `timeout` milliseconds have passed. */
 async function within<T>(work: Promise<T>, timeout: number, what: string): Promise<T> {

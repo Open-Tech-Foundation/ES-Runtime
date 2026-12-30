@@ -12,6 +12,16 @@ package written entirely in JavaScript over `runtime:net`. See the root
 
 ### Added
 
+- **Calendar invitations.** `calendar` takes an iCalendar invitation, update or
+  cancellation, which mail clients show with buttons to answer.
+- **One-click unsubscribe.** `unsubscribe: { url, email }` writes
+  `List-Unsubscribe` and `List-Unsubscribe-Post`, which Gmail and Yahoo require of
+  bulk senders.
+- **Conversations.** `inReplyTo` and `references` keep a message with the ones it
+  answers.
+- **Cancelling.** `send()` and `sendRaw()` take `{ signal }`, an `AbortSignal`.
+- **A sending rate.** `maxRecipientsPerSecond` spaces messages out over every
+  session, for providers that refuse mail above a rate.
 - **`accessToken` can be a function** that returns a current token, async or not.
   It is called at each login, so a transport outlives its OAuth tokens.
 - **An empty envelope `from` sends as the null sender, `<>`,** for bounces and

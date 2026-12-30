@@ -702,6 +702,15 @@ They are **two layers, not two alternatives**, and the layering is the load-bear
 - **`accessToken` may be a function,** called at each login. Tokens last about an hour and a transport as long as the program. **Rejected: refreshing the token here** — that is each provider's protocol, as decided above.
 - **`envelope` addresses are parsed like the message's,** and an empty `from` is `<>`. A string holding several addresses is refused rather than split: splitting on commas is wrong for quoted names.
 
+**Amendment (real-world messages, 2026-12-31; accepted):**
+
+- **`calendar` is the iCalendar text, and its `METHOD` is read from it,** since RFC 6047 requires the part and the object to agree. Sent as the last alternative. **Rejected: nodemailer's `{ method, content }`**, which lets the two differ, and its second copy as an attachment, which shows the event twice; an event without a `METHOD` is an attachment. Building the object is a calendar library's work.
+- **`unsubscribe: { url, email }` always makes the URL one-click** (RFC 8058) and takes only `https:`. **Rejected: a separate switch** as nodemailer has: a URL without it does not meet what Gmail and Yahoo ask, and forgetting it is silent.
+- **`inReplyTo` and `references`,** with the parent added to `References` as RFC 5322 §3.6.4 says.
+- **`{ signal }` on `send` and `sendRaw`** throws the signal's reason, as `fetch` does, and `ERR_SMTP_UNCONFIRMED` once the message was sent.
+- **`maxRecipientsPerSecond`,** evenly spaced over the pool. **Rejected: nodemailer's `rateLimit`/`rateDelta`**, which counts messages, while SES counts recipients.
+- **Not now:** streaming (providers cap messages at tens of megabytes), DSN and `CHUNKING` (nothing asks for them).
+
 ---
 
 ### D135 — Tailwind CSS in `esdev`: the project's compiler, our scanner, the CSS pipeline we already have · *Proposed (2026-09-26)* · *extends D67*

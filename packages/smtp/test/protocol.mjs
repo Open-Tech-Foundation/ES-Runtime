@@ -448,6 +448,103 @@ await rejects(
   "a line break in the EHLO name",
 );
 
+// --- cancelling a send --------------------------------------------------------------------
+
+const reasonOf = (sending) =>
+  sending.then(
+    () => "sent",
+    (e) => e,
+  );
+{
+  const server = await startServer();
+  const mail = plain(server.port, { maxConnections: 1 });
+  const early = AbortSignal.abort("early");
+  is(await reasonOf(mail.send(message, { signal: early })), "early", "aborted before it starts");
+  is(server.state.connections, 0, "no connection is made");
+
+  // One session, taken: the second send waits for it and is cancelled there.
+  const waiting = new AbortController();
+  const first = mail.send(message);
+  const second = reasonOf(mail.send(message, { signal: waiting.signal }));
+  waiting.abort("changed my mind");
+  is(await second, "changed my mind", "aborted while waiting for a session");
+  await first;
+  await mail.send(message, { signal: new AbortController().signal });
+  is(server.state.messages.length, 2, "the others are sent");
+  is(server.state.connections, 1, "and the session is not lost to the cancelled one");
+  await mail.close();
+  server.close();
+}
+{
+  // Aborted by the server's side of the conversation, so there is no guessing
+  // when: `rcpt` runs as RCPT TO arrives.
+  const controller = new AbortController();
+  let abort = true;
+  const server = await startServer({
+    extensions: [],
+    rcpt: () => {
+      if (abort) controller.abort(new Error("stop"));
+      return 250;
+    },
+  });
+  const mail = plain(server.port);
+  const e = await reasonOf(mail.send(message, { signal: controller.signal }));
+  is(e.message, "stop", "aborted during the transaction");
+  is(server.state.messages.length, 0, "nothing was delivered");
+  abort = false;
+  await mail.send(message);
+  is(server.state.messages.length, 1, "the next message goes on a fresh session");
+  is(server.state.connections, 2, "since the aborted one was closed");
+  await mail.close();
+  server.close();
+}
+{
+  const controller = new AbortController();
+  const server = await startServer({
+    arrived: () => {
+      controller.abort("too late");
+      return new Promise(() => {}); // and the reply never comes
+    },
+  });
+  const mail = plain(server.port);
+  const e = await reasonOf(mail.send(message, { signal: controller.signal }));
+  is(e.code, SmtpErrorCode.Unconfirmed, "aborted after the message was sent: delivery is unknown");
+  is(e.cause, "too late", "with the reason as its cause");
+  await mail.close();
+  server.close();
+}
+
+// --- a sending rate ------------------------------------------------------------------------
+
+{
+  const server = await startServer();
+  const mail = plain(server.port, { maxRecipientsPerSecond: 20, maxConnections: 3 });
+  await mail.verify();
+  const started = performance.now();
+  await mail.send({ ...message, to: ["a@x.io", "b@x.io", "c@x.io"] }); // takes 150 ms
+  await Promise.all([mail.send(message), mail.send(message)]); // at 150 and 200 ms
+  const took = performance.now() - started;
+  ok(took >= 195, `recipients are paced over every session (${took.toFixed(0)} ms)`);
+  const controller = new AbortController();
+  const slow = plain(server.port, { maxRecipientsPerSecond: 0.001 });
+  await slow.send(message); // the first does not wait, or this would not end
+  const paced = reasonOf(slow.send(message, { signal: controller.signal }));
+  setTimeout(() => controller.abort("no longer"), 20);
+  is(await paced, "no longer", "a send waiting for its turn can be cancelled");
+  await slow.close();
+  await mail.close();
+  server.close();
+}
+for (const maxRecipientsPerSecond of [0, -1, Number.NaN]) {
+  let error;
+  try {
+    plain(1, { maxRecipientsPerSecond });
+  } catch (e) {
+    error = e;
+  }
+  ok(error instanceof RangeError, `maxRecipientsPerSecond: ${maxRecipientsPerSecond} is refused`);
+}
+
 // --- a server that never answers -----------------------------------------------------
 
 {

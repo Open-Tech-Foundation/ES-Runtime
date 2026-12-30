@@ -29,6 +29,9 @@ const defaults = {
   // Take this message (counted over all sessions) and hang up instead of
   // confirming it.
   unconfirmed: 0,
+  // Called once a message has arrived; what it returns is awaited before the
+  // reply, so a test can act in between or hold the reply back.
+  arrived: () => {},
   // On these sessions (counted from 1), answer MAIL FROM by hanging up, or
   // with 421 first.
   dropOnMail: [],
@@ -115,6 +118,7 @@ async function session(socket, b, state, id) {
       }
       state.messages.push({ ...envelope, data: body.join("\r\n"), authed });
       envelope = null;
+      await b.arrived();
       if (state.messages.length === b.unconfirmed) {
         await socket.close();
         return;

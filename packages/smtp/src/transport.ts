@@ -60,6 +60,11 @@ export interface TransportOptions {
   maxConnections?: number;
   /** Messages per session before it is closed and replaced. Defaults to 100. */
   maxMessages?: number;
+  /**
+   * Recipients sent to per second, over every session, evenly spaced: for a
+   * provider that refuses mail above a rate. Unlimited by default.
+   */
+  maxRecipientsPerSecond?: number;
   /** Milliseconds an unused session is kept. Defaults to 30 000. */
   idleTimeout?: number;
   /**
@@ -67,6 +72,14 @@ export interface TransportOptions {
    * signature each — an RSA key and an Ed25519 key, as RFC 8463 suggests.
    */
   dkim?: DkimOptions | DkimOptions[];
+}
+
+export interface SendOptions {
+  /**
+   * Cancels the send, which then throws the signal's reason — or
+   * `ERR_SMTP_UNCONFIRMED` if the whole message had been sent.
+   */
+  signal?: AbortSignal;
 }
 
 export interface Sent extends SendResult {
@@ -84,6 +97,10 @@ export class Transport {
   readonly #maxMessages: number;
   readonly #idleTimeout: number;
   readonly #dkim: DkimOptions[];
+  /** Milliseconds each recipient takes up at `maxRecipientsPerSecond`; 0 for no limit. */
+  readonly #interval: number;
+  /** When the next message may go, on `performance.now()`'s clock. */
+  #nextSend = 0;
   /** The keys, imported on first use and kept. */
   #signers: Promise<Signer[]> | undefined;
   #idle: Idle[] = [];
@@ -127,13 +144,19 @@ export class Transport {
     this.#maxConnections = Math.max(1, o.maxConnections ?? 2);
     this.#maxMessages = Math.max(1, o.maxMessages ?? 100);
     this.#idleTimeout = o.idleTimeout ?? 30_000;
+    const rate = o.maxRecipientsPerSecond ?? Number.POSITIVE_INFINITY;
+    if (!(rate > 0)) {
+      throw new RangeError(`maxRecipientsPerSecond must be more than 0, not ${rate}`);
+    }
+    this.#interval = 1000 / rate;
     this.#dkim = o.dkim === undefined ? [] : Array.isArray(o.dkim) ? o.dkim : [o.dkim];
   }
 
   /** Builds `message` and sends it. */
-  async send(message: Message): Promise<Sent> {
+  async send(message: Message, options: SendOptions = {}): Promise<Sent> {
+    options.signal?.throwIfAborted();
     const built = await buildMessage(message);
-    return { ...(await this.#deliver(built)), messageId: built.messageId };
+    return { ...(await this.#deliver(built, options.signal)), messageId: built.messageId };
   }
 
   /**
@@ -145,13 +168,16 @@ export class Transport {
   async sendRaw(
     envelope: { from: string; to: string[] },
     message: string | Uint8Array,
+    options: SendOptions = {},
   ): Promise<SendResult> {
+    options.signal?.throwIfAborted();
     const parsed = parseEnvelope(envelope);
     if (parsed.to.length === 0) {
       throw new SmtpError("the envelope has no recipients", { code: SmtpErrorCode.InvalidMessage });
     }
     const smtpUtf8 = [parsed.from, ...parsed.to].some(needsSmtpUtf8);
-    return this.#deliver({ text: "", messageId: "", envelope: parsed, smtpUtf8 }, message);
+    const built = { text: "", messageId: "", envelope: parsed, smtpUtf8 };
+    return this.#deliver(built, options.signal, message);
   }
 
   /**
@@ -175,7 +201,11 @@ export class Transport {
     await Promise.all(idle.map(({ connection }) => connection.close()));
   }
 
-  async #deliver(built: Built, raw?: string | Uint8Array): Promise<SendResult> {
+  async #deliver(
+    built: Built,
+    signal: AbortSignal | undefined,
+    raw?: string | Uint8Array,
+  ): Promise<SendResult> {
     const message = raw ?? built.text;
     const signers = await this.#prepareSigners();
     const framed = frame(signers.length === 0 ? message : await sign(message, signers));
@@ -186,10 +216,11 @@ export class Transport {
     // nor is a message the server may already have, whose error is
     // `ERR_SMTP_UNCONFIRMED`.
     for (;;) {
-      const connection = await this.#acquire();
+      const connection = await this.#acquireUnless(signal);
       const { pooled } = connection;
       try {
-        const result = await connection.sendMail(built.envelope, framed, built.smtpUtf8);
+        await this.#pace(built.envelope.to.length, signal);
+        const result = await connection.sendMail(built.envelope, framed, built.smtpUtf8, signal);
         this.#release(connection);
         return result;
       } catch (e) {
@@ -198,6 +229,43 @@ export class Transport {
         if (!lost || !pooled) throw e;
         this.#dropIdle();
       }
+    }
+  }
+
+  /**
+   * A session, or the signal's reason if it aborts first. A session that comes
+   * too late goes to the pool, for whoever is next.
+   */
+  async #acquireUnless(signal: AbortSignal | undefined): Promise<SmtpConnection> {
+    signal?.throwIfAborted();
+    const session = this.#acquire();
+    if (signal === undefined) return session;
+    try {
+      return await unlessAborted(session, signal);
+    } catch (e) {
+      session.then(
+        (connection) => this.#release(connection),
+        () => {},
+      );
+      throw e;
+    }
+  }
+
+  /** Waits for a turn under `maxRecipientsPerSecond`. */
+  async #pace(recipients: number, signal: AbortSignal | undefined): Promise<void> {
+    if (this.#interval === 0) return;
+    const now = performance.now();
+    const turn = Math.max(now, this.#nextSend);
+    this.#nextSend = turn + recipients * this.#interval;
+    if (turn === now) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, turn - now);
+    });
+    try {
+      await (signal === undefined ? wait : unlessAborted(wait, signal));
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -272,6 +340,19 @@ export class Transport {
     const waiter = this.#waiting.shift();
     if (waiter === undefined) return;
     this.#acquire().then(waiter, waiter);
+  }
+}
+
+/** `work`, or the signal's reason if it aborts first. */
+async function unlessAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  const { promise, reject } = Promise.withResolvers<never>();
+  const onAbort = () => reject(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    signal.throwIfAborted();
+    return await Promise.race([work, promise]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
   }
 }
 

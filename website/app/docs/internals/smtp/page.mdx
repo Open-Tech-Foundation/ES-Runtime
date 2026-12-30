@@ -111,6 +111,20 @@ filling memory with one that never ends.
 The idle timer is unreferenced, so a script that has sent its mail exits rather
 than waiting out `idleTimeout`.
 
+## Cancelling
+
+SMTP has no command that stops a message part-way, so a cancelled send closes its
+session. While it is still waiting for a session there is nothing to close: a
+session that arrives late goes back to the pool. After the end of the message,
+cancelling cannot call it back, and the outcome is reported as unknown.
+
+## The sending rate
+
+`maxRecipientsPerSecond` spaces messages evenly instead of allowing a burst each
+second, and one clock covers the whole pool. It counts recipients because
+providers do, so a message to ten takes ten turns. It is per transport: two
+processes sending through one account each need their share of the limit.
+
 ## DKIM
 
 A signature is added after the message is built and before it is framed, so it
@@ -140,3 +154,4 @@ signatures byte for byte from its keys and message.
 ## Not here
 
 Delivery status notifications (DSN), `CHUNKING`/`BDAT`, and receiving mail.
+Messages are not streamed: the message is built, signed and framed in memory.

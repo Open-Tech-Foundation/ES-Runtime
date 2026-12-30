@@ -25,10 +25,12 @@ export {
   type Built,
   buildMessage,
   type Message,
+  type Unsubscribe,
 } from "./mime/message.js";
 export {
   createTransport,
   fromUrl,
+  type SendOptions,
   type Sent,
   Transport,
   type TransportOptions,
