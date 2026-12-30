@@ -14,6 +14,7 @@
  */
 
 import { SmtpError, SmtpErrorCode } from "../errors.js";
+import { Base64File } from "../protocol/pieces.js";
 import {
   type Address,
   type AddressInput,
@@ -23,14 +24,7 @@ import {
   parseAddresses,
   parseEnvelope,
 } from "./address.js";
-import {
-  base64Lines,
-  encodeWord,
-  foldHeader,
-  isSevenBit,
-  needsEncoding,
-  quotedPrintable,
-} from "./encode.js";
+import { encodeWord, foldHeader, isSevenBit, needsEncoding, quotedPrintable } from "./encode.js";
 
 /** A `Blob`, or anything read the same way. */
 export interface BlobLike {
@@ -132,7 +126,18 @@ const RESERVED = new Set([
   "content-disposition",
 ]);
 
+/** A built message as it is sent: its files not yet encoded. */
+export interface Composed extends Omit<Built, "text"> {
+  /** The headers are in the first, whole. */
+  content: Array<string | Base64File>;
+}
+
 export async function buildMessage(message: Message): Promise<Built> {
+  const { content, ...built } = await composeMessage(message);
+  return { text: content.join(""), ...built };
+}
+
+export async function composeMessage(message: Message): Promise<Composed> {
   const from = parseAddress(message.from);
   const to = parseAddresses(message.to);
   const cc = parseAddresses(message.cc);
@@ -186,8 +191,10 @@ export async function buildMessage(message: Message): Promise<Built> {
   }
 
   const body = await bodyPart(message);
+  const content: Array<string | Base64File> = [`${headers.join("\r\n")}\r\n`];
+  serialize(body, content);
   return {
-    text: `${headers.join("\r\n")}\r\n${serialize(body)}`,
+    content,
     messageId,
     envelope,
     smtpUtf8: [envelope.from, ...envelope.to].some(needsSmtpUtf8),
@@ -198,8 +205,8 @@ export async function buildMessage(message: Message): Promise<Built> {
 
 interface Part {
   headers: string[];
-  /** A leaf's encoded body, or a multipart's children. */
-  body: string | Part[];
+  /** A leaf's encoded body, a file, or a multipart's children. */
+  body: string | Base64File | Part[];
 }
 
 async function bodyPart(message: Message): Promise<Part> {
@@ -267,7 +274,7 @@ async function attachmentPart(attachment: Attachment): Promise<Part> {
     checkValue("Content-ID", attachment.cid);
     headers.push(`Content-ID: <${attachment.cid.replace(/^<|>$/g, "")}>`);
   }
-  return { headers, body: base64Lines(bytes) };
+  return { headers, body: new Base64File(bytes) };
 }
 
 function multipart(subtype: string, children: Part[]): Part {
@@ -277,12 +284,25 @@ function multipart(subtype: string, children: Part[]): Part {
   };
 }
 
-function serialize(part: Part): string {
-  const head = part.headers.join("\r\n");
-  if (typeof part.body === "string") return `${head}\r\n\r\n${part.body}`;
-  const marker = /boundary="([^"]+)"/.exec(part.headers[0] ?? "")?.[1] ?? "";
-  const children = part.body.map((child) => `--${marker}\r\n${serialize(child)}`);
-  return `${head}\r\n\r\n${children.join("\r\n")}\r\n--${marker}--`;
+/** Appends a part to `content`, text onto text, so that only files are apart. */
+function serialize(part: Part, content: Array<string | Base64File>): void {
+  const add = (text: string) => {
+    const last = content.at(-1);
+    if (typeof last === "string") content[content.length - 1] = last + text;
+    else content.push(text);
+  };
+  add(`${part.headers.join("\r\n")}\r\n\r\n`);
+  if (typeof part.body === "string") add(part.body);
+  else if (part.body instanceof Base64File) content.push(part.body);
+  else {
+    const marker = /boundary="([^"]+)"/.exec(part.headers[0] ?? "")?.[1] ?? "";
+    for (const child of part.body) {
+      add(`--${marker}\r\n`);
+      serialize(child, content);
+      add("\r\n");
+    }
+    add(`--${marker}--`);
+  }
 }
 
 /**

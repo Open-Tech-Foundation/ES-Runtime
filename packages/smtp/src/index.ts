@@ -27,6 +27,7 @@ export {
   type Message,
   type Unsubscribe,
 } from "./mime/message.js";
+export type { AccessToken } from "./protocol/auth.js";
 export {
   createTransport,
   fromUrl,

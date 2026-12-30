@@ -203,13 +203,17 @@ for (const base of [env.SMTP_STARTTLS_API, env.SMTP_TLS_API])
       { domain: "example.com", selector: "rsa", privateKey: rsa.privateKey },
     ],
   });
+  const large = Uint8Array.from({ length: 3_000_000 }, (_, i) => (i * 31 + (i >> 8)) & 255);
   const sent = await mail.send({
     from: "App <app@example.com>",
     to: "ada@example.com",
     subject: "Signed — Grüße",
     text: "Hello.\n.\nA lone dot.",
     html: "<p>Hello.</p>",
-    attachments: [{ filename: "a.txt", content: "attached" }],
+    attachments: [
+      { filename: "a.txt", content: "attached" },
+      { filename: "large.bin", content: large },
+    ],
   });
   const got = await received(env.SMTP_TLS_API, sent.messageId);
   const results = await verify(got.raw ?? "", { ed: pair.publicKey, rsa: rsa.publicKey });
@@ -217,6 +221,17 @@ for (const base of [env.SMTP_STARTTLS_API, env.SMTP_TLS_API])
     results.map((r) => `${r.algorithm} ${r.pass}`),
     ["ed25519-sha256 true", "rsa-sha256 true"],
     "both DKIM signatures verify on the message the server stored",
+  );
+  const stored = got.Attachments?.find((a) => a.FileName === "large.bin");
+  const response = await fetch(
+    `${env.SMTP_TLS_API}/api/v1/message/${got.ID}/part/${stored?.PartID}`,
+  );
+  const digest = async (bytes) =>
+    btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))));
+  is(
+    await digest(await response.arrayBuffer()),
+    await digest(large),
+    "and a large attachment arrives as it was",
   );
   await mail.close();
 }

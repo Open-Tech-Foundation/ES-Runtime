@@ -69,6 +69,14 @@ const mail = createTransport({
 });
 ```
 
+A provider can revoke a token before it expires. When the server refuses one, the
+function is called once more with that token as `refused`, so it can fetch a new
+one instead of returning the same:
+
+```js
+accessToken: ({ refused }) => (refused ? tokens.refresh() : tokens.current()),
+```
+
 An internal relay whose certificate your own authority signed:
 
 ```js

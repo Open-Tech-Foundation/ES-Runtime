@@ -2,6 +2,7 @@
 // session, including each way a server can refuse.
 import { listen } from "runtime:net";
 import { createTransport, SmtpErrorCode } from "../dist/index.js";
+import { xoauth2 } from "../dist/protocol/auth.js";
 import { startServer } from "./server.mjs";
 import { is, ok, report } from "./unit/assert.mjs";
 import { verify } from "./unit/dkim-verify.mjs";
@@ -429,6 +430,47 @@ for (const how of ["dropOnMail", "goodbyeOnMail"]) {
   await mail.send(message);
   is(calls, 2, "an accessToken function is called for each login");
   await mail.close();
+
+  // A token the server refuses: the function is asked for another, once.
+  const login = async (tokens) => {
+    const asked = [];
+    const before = server.state.connections;
+    const transport = plain(server.port, {
+      user: "user",
+      accessToken: ({ refused }) => {
+        asked.push(refused);
+        return tokens[Math.min(asked.length, tokens.length) - 1];
+      },
+      allowPlaintextAuth: true,
+    });
+    const code = await transport.send(message).then(
+      () => "sent",
+      (e) => e.code,
+    );
+    await transport.close();
+    return { code, asked, connections: server.state.connections - before };
+  };
+  is(
+    await login(["old", "token"]),
+    { code: "sent", asked: [undefined, "old"], connections: 2 },
+    "a refused token is replaced and the message sent",
+  );
+  is(
+    await login(["old"]),
+    { code: SmtpErrorCode.Auth, asked: [undefined, "old"], connections: 2 },
+    "the same token again is not tried",
+  );
+  is(
+    await login(["old", "older", "token"]),
+    { code: SmtpErrorCode.Auth, asked: [undefined, "old"], connections: 2 },
+    "nor is a third",
+  );
+  is(
+    server.state.commands.filter((c) => c === `AUTH XOAUTH2 ${xoauth2("user", "old")}`).length,
+    3,
+    "each refused token was sent once",
+  );
+
   const failing = (accessToken) =>
     plain(server.port, { user: "user", accessToken, allowPlaintextAuth: true });
   await rejects(() => failing(() => "").send(message), SmtpErrorCode.Auth, "an empty token");
@@ -510,6 +552,40 @@ const reasonOf = (sending) =>
   const e = await reasonOf(mail.send(message, { signal: controller.signal }));
   is(e.code, SmtpErrorCode.Unconfirmed, "aborted after the message was sent: delivery is unknown");
   is(e.cause, "too late", "with the reason as its cause");
+  await mail.close();
+  server.close();
+}
+
+// --- a large message ------------------------------------------------------------------------
+
+{
+  // Sent in blocks, and read again for each: if the caller changes it in
+  // between into something that cannot be sent, the half-sent message must not
+  // be finished, nor the session used again.
+  const raw = new TextEncoder().encode(`Subject: x\r\n\r\n${`${"y".repeat(70)}\r\n`.repeat(4000)}`);
+  let change = true;
+  const server = await startServer({
+    rcpt: () => {
+      if (change) raw.fill(0x7a, 200_000);
+      return 250;
+    },
+  });
+  const mail = plain(server.port);
+  const to = { from: "a@x.io", to: ["b@x.io"] };
+  await rejects(() => mail.sendRaw(to, raw), SmtpErrorCode.InvalidMessage, "changed while sending");
+  is(server.state.messages.length, 0, "the part sent is not taken for a message");
+  change = false;
+  await mail.send({
+    ...message,
+    attachments: [{ filename: "a.bin", content: new Uint8Array(300_000).fill(1) }],
+  });
+  is(server.state.connections, 2, "the next message goes on another session");
+  const [, , , encoded] = server.state.messages[0].data.split("\r\n\r\n");
+  is(
+    atob(encoded.split("\r\n--")[0].replace(/\r\n/g, "")) === "\x01".repeat(300_000),
+    true,
+    "and its attachment arrives whole",
+  );
   await mail.close();
   server.close();
 }

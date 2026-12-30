@@ -23,12 +23,17 @@ package written entirely in JavaScript over `runtime:net`. See the root
 - **A sending rate.** `maxRecipientsPerSecond` spaces messages out over every
   session, for providers that refuse mail above a rate.
 - **`accessToken` can be a function** that returns a current token, async or not.
-  It is called at each login, so a transport outlives its OAuth tokens.
+  It is called at each login, so a transport outlives its OAuth tokens. If the
+  server refuses a token, the function is called once more with that token as
+  `refused`, and a different one is tried.
 - **An empty envelope `from` sends as the null sender, `<>`,** for bounces and
   automatic replies.
 
 ### Changed
 
+- **Large attachments need far less memory.** They are encoded, signed and sent in
+  blocks, so a send needs about the size of its attachments instead of many times
+  that.
 - **`ERR_SMTP_UNCONFIRMED` is a new error code.** The whole message was sent, and
   the connection was lost or timed out before the server confirmed it. A timeout
   there was `ERR_SMTP_TIMEOUT` before.

@@ -709,7 +709,12 @@ They are **two layers, not two alternatives**, and the layering is the load-bear
 - **`inReplyTo` and `references`,** with the parent added to `References` as RFC 5322 §3.6.4 says.
 - **`{ signal }` on `send` and `sendRaw`** throws the signal's reason, as `fetch` does, and `ERR_SMTP_UNCONFIRMED` once the message was sent.
 - **`maxRecipientsPerSecond`,** evenly spaced over the pool. **Rejected: nodemailer's `rateLimit`/`rateDelta`**, which counts messages, while SES counts recipients.
-- **Not now:** streaming (providers cap messages at tens of megabytes), DSN and `CHUNKING` (nothing asks for them).
+- **Not now:** DSN and `CHUNKING` (nothing asks for them).
+
+**Amendment (memory and refused tokens, 2026-12-31; accepted):**
+
+- **A message is pieces, not a string:** text as octets, files as the caller gave them, encoded 64 KiB at a time by whichever step reads them (measuring, hashing, sending). `bench/smtp/run.mjs` had one 30 MB attachment at 404 MiB, because the base64 was held as lines, as a string, as octets and as framed octets. **Rejected: reading the file from disk at each step** — three reads can differ, and `SIZE` and the DKIM body hash come before the content. **Rejected: a temporary file**, as nodemailer's `cacheDir`: it needs a write grant.
+- **A refused token is asked for again once,** with `{ refused }`, on a new connection, and never the same token twice. Only for a function and a `5xx`: a string cannot change, and a `4xx` is not about the token.
 
 ---
 

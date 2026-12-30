@@ -19,7 +19,8 @@ import {
 import { type DkimOptions, prepareSigner, type Signer, sign } from "./dkim.js";
 import { SmtpError, SmtpErrorCode } from "./errors.js";
 import { needsSmtpUtf8, parseEnvelope } from "./mime/address.js";
-import { type Built, buildMessage, type Message } from "./mime/message.js";
+import { type Composed, composeMessage, type Message } from "./mime/message.js";
+import type { AccessToken } from "./protocol/auth.js";
 import { frame } from "./protocol/data.js";
 
 export interface TransportOptions {
@@ -38,9 +39,11 @@ export interface TransportOptions {
   /**
    * An OAuth 2.0 access token, for XOAUTH2 (Gmail, Microsoft 365), or a
    * function that returns a current one. The function is called at each login,
-   * so a transport outlives its tokens; what it throws, the send throws.
+   * so a transport outlives its tokens; what it throws, the send throws. When
+   * the server refuses a token, the function is called once more, with that
+   * token as `refused`, and a different one is tried on a new connection.
    */
-  accessToken?: string | (() => string | Promise<string>);
+  accessToken?: AccessToken;
   /** Permits a login over a connection that is not encrypted: a local relay, a test server. */
   allowPlaintextAuth?: boolean;
   /** Extra trust anchors (PEM), for a private certificate authority. */
@@ -155,8 +158,8 @@ export class Transport {
   /** Builds `message` and sends it. */
   async send(message: Message, options: SendOptions = {}): Promise<Sent> {
     options.signal?.throwIfAborted();
-    const built = await buildMessage(message);
-    return { ...(await this.#deliver(built, options.signal)), messageId: built.messageId };
+    const composed = await composeMessage(message);
+    return { ...(await this.#deliver(composed, options.signal)), messageId: composed.messageId };
   }
 
   /**
@@ -176,8 +179,7 @@ export class Transport {
       throw new SmtpError("the envelope has no recipients", { code: SmtpErrorCode.InvalidMessage });
     }
     const smtpUtf8 = [parsed.from, ...parsed.to].some(needsSmtpUtf8);
-    const built = { text: "", messageId: "", envelope: parsed, smtpUtf8 };
-    return this.#deliver(built, options.signal, message);
+    return this.#deliver({ content: message, envelope: parsed, smtpUtf8 }, options.signal);
   }
 
   /**
@@ -202,13 +204,17 @@ export class Transport {
   }
 
   async #deliver(
-    built: Built,
+    {
+      content,
+      envelope,
+      smtpUtf8,
+    }: Omit<Composed, "messageId" | "content"> & {
+      content: string | Uint8Array | Composed["content"];
+    },
     signal: AbortSignal | undefined,
-    raw?: string | Uint8Array,
   ): Promise<SendResult> {
-    const message = raw ?? built.text;
     const signers = await this.#prepareSigners();
-    const framed = frame(signers.length === 0 ? message : await sign(message, signers));
+    const framed = frame(signers.length === 0 ? content : await sign(content, signers));
     // The server may have dropped a pooled session since it was last used.
     // That is not the message's fault, so it goes on another — and since what
     // ended one has usually ended the rest, the idle ones are let go first. A
@@ -219,8 +225,8 @@ export class Transport {
       const connection = await this.#acquireUnless(signal);
       const { pooled } = connection;
       try {
-        await this.#pace(built.envelope.to.length, signal);
-        const result = await connection.sendMail(built.envelope, framed, built.smtpUtf8, signal);
+        await this.#pace(envelope.to.length, signal);
+        const result = await connection.sendMail(envelope, framed, smtpUtf8, signal);
         this.#release(connection);
         return result;
       } catch (e) {

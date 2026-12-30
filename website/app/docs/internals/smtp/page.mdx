@@ -27,6 +27,7 @@ connection uses, with no option to switch it off.
 | Layer | Does |
 | --- | --- |
 | Reply reader | Splits the byte stream into lines and lines into replies; lifts out the enhanced status code (`5.1.1`); times out. |
+| Pieces | A message as text and files, with each file encoded to base64 a block at a time. |
 | Framing | Normalises line endings to CRLF, dot-stuffs, appends `CRLF . CRLF`, and refuses a line over 998 octets. |
 | Session | Greeting, `EHLO` (or `HELO`), `STARTTLS` and `EHLO` again, login, one mail transaction at a time. |
 | Message | Builds the MIME tree and headers from the fields. |
@@ -46,6 +47,19 @@ sender cannot see it. The encoding cost is paid once, at the sender, in exchange
 for a message every relay accepts. `8BITMIME` and `SMTPUTF8` are still declared
 when a raw message or a non-ASCII mailbox needs them — and refused, before
 anything is sent, when the server does not offer them.
+
+## A large message
+
+The size has to be known before the message is sent, for `SIZE`, and so does the
+DKIM signature, which is in the first header and covers the whole body. A large
+message is therefore read up to three times: to measure it, to hash it, and to
+send it. Keeping the encoded message between them would cost several times the
+size of its attachments, so it is not kept. Files stay as the caller gave them and
+are encoded in blocks of 64 KiB by whichever step is reading.
+
+So a send needs about the size of its attachments, plus the runtime. A file is
+still read into memory first: read from disk three times, it could change in
+between, and the signature would no longer match.
 
 ## Why STARTTLS is required, not attempted
 
@@ -125,6 +139,14 @@ second, and one clock covers the whole pool. It counts recipients because
 providers do, so a message to ten takes ten turns. It is per transport: two
 processes sending through one account each need their share of the limit.
 
+## A refused token
+
+An `accessToken` function is asked once more when the server refuses its token
+for good (a `5xx`), and told which token that was. The second login is on a new
+connection, because a server may close one whose login failed. The same token
+again is not sent, and there is no third attempt: repeated failures can lock an
+account.
+
 ## DKIM
 
 A signature is added after the message is built and before it is framed, so it
@@ -157,7 +179,7 @@ signatures byte for byte from its keys and message.
 run on `esrun`, because it needs Node's built-in modules.
 
 `esrun-smtp` is stricter by default and does less. Nodemailer covers more ways of
-sending, and streams attachments where `esrun-smtp` holds them in memory.
+sending, and can stream attachments, which `esrun-smtp` reads into memory first.
 
 | | `esrun-smtp` | nodemailer 11.4 |
 | --- | --- | --- |
@@ -169,7 +191,7 @@ sending, and streams attachments where `esrun-smtp` holds them in memory.
 | DKIM signature breaks when a header is added | by default | with `headerFieldNames` |
 | OAuth tokens | from your function | from your function, or refreshed for you |
 | Invitations, one-click unsubscribe, conversations, cancelling | yes | yes |
-| Attachments | in memory | streamed |
+| Attachments | read into memory, encoded as they are sent | streamed |
 | Proxies, delivery notifications (DSN), LMTP | no | yes |
 | Sending through the SES API or `sendmail` | no | yes |
 
@@ -201,4 +223,4 @@ the same machine: over a network, the round trips decide the speed.
 ## Not here
 
 Delivery status notifications (DSN), `CHUNKING`/`BDAT`, and receiving mail.
-Messages are not streamed: the message is built, signed and framed in memory.
+Attachments are not read from a stream.

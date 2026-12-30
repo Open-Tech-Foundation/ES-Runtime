@@ -12,13 +12,10 @@
 import { connect as netConnect } from "runtime:net";
 import { type Reply, replyError, SmtpError, SmtpErrorCode } from "./errors.js";
 import { base64, type Credentials, choose, plain, xoauth2 } from "./protocol/auth.js";
-import type { Framed } from "./protocol/data.js";
+import { BLOCK, type Framed } from "./protocol/data.js";
 import { ReplyReader } from "./protocol/reply.js";
 
 type Socket = ReturnType<typeof netConnect>;
-
-/** A message is written in pieces of this size, each of which has to be taken within `timeout`. */
-const WRITE_CHUNK = 64 * 1024;
 
 /** How long closing waits for the server to go along with it, in milliseconds. */
 const CLOSE_TIMEOUT = 2000;
@@ -41,6 +38,12 @@ export interface ConnectionOptions {
   timeout: number;
   /** For the reply to the end of the message, which a server may spend a while scanning. */
   dataTimeout: number;
+}
+
+/** What one attempt to log in leaves for the next: the token refused, and how. */
+interface Login {
+  refused: string | undefined;
+  error: SmtpError | undefined;
 }
 
 export interface Rejected {
@@ -84,6 +87,18 @@ export class SmtpConnection {
   }
 
   static async open(options: ConnectionOptions): Promise<SmtpConnection> {
+    const login: Login = { refused: undefined, error: undefined };
+    try {
+      return await SmtpConnection.#start(options, login);
+    } catch (e) {
+      // A refused token may only be old, and a function can give another. A
+      // new connection, because a server may end one whose login failed.
+      if (login.refused === undefined || e !== login.error) throw e;
+      return SmtpConnection.#start(options, login);
+    }
+  }
+
+  static async #start(options: ConnectionOptions, login: Login): Promise<SmtpConnection> {
     const tlsOptions = {
       ...(options.ca === undefined ? {} : { ca: options.ca }),
       ...(options.servername === undefined ? {} : { sni: options.servername }),
@@ -98,7 +113,7 @@ export class SmtpConnection {
     const connection = new SmtpConnection(socket, options);
     connection.encrypted = options.security === "tls";
     try {
-      await connection.#handshake();
+      await connection.#handshake(login);
     } catch (e) {
       await connection.close();
       throw e;
@@ -106,7 +121,7 @@ export class SmtpConnection {
     return connection;
   }
 
-  async #handshake(): Promise<void> {
+  async #handshake(login: Login): Promise<void> {
     const greeting = await this.#read(this.#options.timeout);
     if (greeting.code !== 220) throw replyError(SmtpErrorCode.Connection, "greeting", greeting);
     await this.#ehlo();
@@ -131,7 +146,7 @@ export class SmtpConnection {
       await this.#ehlo();
     }
 
-    if (this.#options.auth !== undefined) await this.#login(this.#options.auth);
+    if (this.#options.auth !== undefined) await this.#login(this.#options.auth, login);
   }
 
   async #ehlo(): Promise<void> {
@@ -154,7 +169,7 @@ export class SmtpConnection {
     throw replyError(SmtpErrorCode.Connection, "EHLO", reply);
   }
 
-  async #login(credentials: Credentials): Promise<void> {
+  async #login(credentials: Credentials, login: Login): Promise<void> {
     if (!this.encrypted && !this.#options.allowPlaintextAuth) {
       throw new SmtpError(
         "refusing to send a login over a connection that is not encrypted — use TLS, or set allowPlaintextAuth for a trusted local relay",
@@ -188,10 +203,15 @@ export class SmtpConnection {
         return;
       case "XOAUTH2": {
         const { accessToken } = credentials;
-        const token = typeof accessToken === "function" ? await accessToken() : accessToken;
+        const token =
+          typeof accessToken === "function"
+            ? await accessToken({ refused: login.refused })
+            : accessToken;
         if (typeof token !== "string" || token === "") {
           throw new SmtpError("accessToken gave no token", { code: SmtpErrorCode.Auth });
         }
+        // The same one again: the refusal stands.
+        if (token === login.refused) throw login.error;
         const reply = await this.#send(
           `AUTH XOAUTH2 ${xoauth2(credentials.user, token)}`,
           this.#options.timeout,
@@ -200,7 +220,12 @@ export class SmtpConnection {
         // A refused token is a 334 carrying the reason as base64 JSON; the
         // exchange ends with an empty line, answered by the final failure.
         const final = reply.code === 334 ? await this.#send("", this.#options.timeout) : reply;
-        throw replyError(SmtpErrorCode.Auth, "AUTH XOAUTH2", final);
+        const error = replyError(SmtpErrorCode.Auth, "AUTH XOAUTH2", final);
+        if (typeof accessToken === "function" && error.permanent && login.refused === undefined) {
+          login.refused = token;
+          login.error = error;
+        }
+        throw error;
       }
     }
   }
@@ -334,15 +359,24 @@ export class SmtpConnection {
         : replyError(SmtpErrorCode.Message, "DATA", data);
     }
 
-    // The terminator is the last thing written, so a write that fails has not
-    // sent the whole message. One given up on may still go out, though, and
+    // The terminator is in the last block, so a write that fails has not sent
+    // the whole message. A last one given up on may still go out, though, and
     // after it the message has been sent: a session lost before the reply
     // leaves the outcome unknown (RFC 5321 §6.1).
-    const last = Math.max(0, framed.bytes.length - WRITE_CHUNK);
-    await this.#writeBytes(framed.bytes.subarray(0, last));
+    let last: Uint8Array | undefined;
+    try {
+      for (const block of framed.blocks()) {
+        if (last !== undefined) await this.#writeBytes(last);
+        last = block;
+      }
+    } catch (e) {
+      // Part of a message has gone: nothing else can follow it.
+      this.broken = true;
+      throw e;
+    }
     let final: Reply;
     try {
-      await this.#writeBytes(framed.bytes.subarray(last));
+      await this.#writeBytes(last ?? new Uint8Array());
       final = await this.#read(this.#options.dataTimeout);
     } catch (cause) {
       if (cause instanceof WriteFailed) throw cause;
@@ -439,9 +473,9 @@ export class SmtpConnection {
 
   async #writeBytes(bytes: Uint8Array): Promise<void> {
     try {
-      for (let at = 0; at < bytes.length; at += WRITE_CHUNK) {
+      for (let at = 0; at < bytes.length; at += BLOCK) {
         await within(
-          this.#unlessAborted(this.#writer.write(bytes.subarray(at, at + WRITE_CHUNK))),
+          this.#unlessAborted(this.#writer.write(bytes.subarray(at, at + BLOCK))),
           this.#options.timeout,
           "the server stopped reading",
         );

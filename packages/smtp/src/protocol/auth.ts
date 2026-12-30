@@ -37,6 +37,14 @@ export function xoauth2(user: string, accessToken: string): string {
 
 export type Mechanism = "PLAIN" | "LOGIN" | "XOAUTH2";
 
+/**
+ * A token, or a function that returns a current one. `refused` is the token the
+ * server has just refused, when there is one: return another, not that one.
+ */
+export type AccessToken =
+  | string
+  | ((context: { refused: string | undefined }) => string | Promise<string>);
+
 export interface Credentials {
   user: string;
   /** For PLAIN and LOGIN. */
@@ -45,7 +53,7 @@ export interface Credentials {
    * For XOAUTH2: the token, or a function returning a current one, called at
    * each login. Obtaining it is the OAuth provider's business.
    */
-  accessToken?: string | (() => string | Promise<string>);
+  accessToken?: AccessToken;
 }
 
 /**

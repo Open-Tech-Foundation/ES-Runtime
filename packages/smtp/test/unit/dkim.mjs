@@ -5,18 +5,18 @@
 // formats (PKCS#1 and PKCS#8) and the Ed25519-over-SHA-256 rule at once.
 
 import {
-  canonicalBody,
   canonicalHeader,
+  hashBody,
   importKey,
   prepareSigner,
   selectHeaders,
   sign,
   signData,
-  split,
 } from "../../dist/dkim.js";
-import { buildMessage } from "../../dist/mime/message.js";
+import { buildMessage, composeMessage } from "../../dist/mime/message.js";
+import { Base64File } from "../../dist/protocol/pieces.js";
 import { is, ok, report } from "./assert.mjs";
-import { publicKey, verify } from "./dkim-verify.mjs";
+import { canonicalBody, joined, publicKey, split, verify } from "./dkim-verify.mjs";
 
 const RSA_PKCS1 = `-----BEGIN RSA PRIVATE KEY-----
 MIICXQIBAAKBgQDkHlOQoBTzWRiGs5V6NpP3idY6Wk08a5qhdR6wy5bdOKb2jLQi
@@ -104,6 +104,7 @@ is(ed25519.algorithm, "ed25519-sha256", "a PKCS#8 PEM names its algorithm");
     ),
   );
   is(bh, "2jUSOH9NhtVGCQWNr9BrIAPreKQjO6Sn7XIkfJVOzv8=", "the body hash is RFC 8463's");
+  is(hashBody([new TextEncoder().encode(body)]), bh, "and the signer's");
 
   const names = "from:to:subject:date:message-id:from:subject:date".split(":");
   for (const [index, key, what] of [
@@ -172,7 +173,9 @@ const built = await buildMessage({
   html: "<p>Hi.</p>",
   headers: { "List-Unsubscribe": "<https://example.com/u/1>", "X-Campaign": "7" },
 });
-const signed = new TextDecoder().decode(await sign(built.text, signers, new Date(1528637909000)));
+const signed = new TextDecoder().decode(
+  joined(await sign(built.text, signers, new Date(1528637909000))),
+);
 {
   const results = await verify(signed, keys);
   is(
@@ -231,7 +234,7 @@ const signed = new TextDecoder().decode(await sign(built.text, signers, new Date
     0xff,
     ...new TextEncoder().encode("\n"),
   ]);
-  const out = await sign(raw, signers);
+  const out = joined(await sign(raw, signers));
   const results = await verify(out, keys);
   is(
     results.map((r) => r.pass),
@@ -239,6 +242,66 @@ const signed = new TextDecoder().decode(await sign(built.text, signers, new Date
     "a raw message with bare LF and 8-bit octets",
   );
   ok(out.includes(0xff), "its octets are kept");
+}
+
+// The signer reads a body once, holding back what may not count; the verifier's
+// plain version has it whole. They must agree on any body.
+{
+  const reference = async (text) =>
+    btoa(
+      String.fromCharCode(
+        ...new Uint8Array(
+          await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalBody(text))),
+        ),
+      ),
+    );
+  const crlf = (text) => text.replace(/\r\n|\r|\n/g, "\r\n");
+  const wrong = [];
+  const check = async (pieces) => {
+    const octets = pieces.map((p) => (typeof p === "string" ? new TextEncoder().encode(p) : p));
+    const whole = pieces.map(String).join("");
+    if (hashBody(octets) !== (await reference(crlf(whole)))) wrong.push(whole.slice(0, 80));
+  };
+  // Every body of up to six of these.
+  const bits = ["a", " ", "\t", "\r\n", "\n", "\r"];
+  let bodies = [""];
+  for (let length = 0; length < 5; length++) {
+    for (const body of bodies) await check([body]);
+    bodies = bodies.flatMap((body) => bits.map((bit) => body + bit));
+  }
+  // The same pieces, cut where the reader changes from one to the next.
+  for (const cut of ["\r|\n", "a |  b", "a\r\n|\r\n", "| ", "a|b\r\n"]) await check(cut.split("|"));
+  // Longer than a block, and with files in it.
+  const file = (n) => new Base64File(new Uint8Array(n).fill(7));
+  await check([" x\t \r\n".repeat(20_000)]);
+  await check(["\r\n".repeat(70_000), "end"]);
+  for (const n of [0, 1, 57, 48_000, 200_000]) {
+    await check(["--b\r\nA: b\r\n\r\n", file(n), "\r\n--b--\r\n\r\n"]);
+    await check(["\r\n", file(n)]);
+  }
+  is(wrong, [], "the body hash, read once, is the whole body's");
+}
+
+// A file is signed as it will arrive, and the headers of a message with any
+// kind of line break are found.
+{
+  const { content } = await composeMessage({
+    from: "joe@football.example.com",
+    to: "suzie@shopping.example.net",
+    text: "Attached.",
+    attachments: [{ filename: "a.bin", content: new Uint8Array(150_000).fill(200) }],
+  });
+  const results = await verify(joined(await sign(content, signers)), keys);
+  is(
+    results.map((r) => r.pass),
+    [true, true],
+    "a message with an attachment",
+  );
+  for (const end of ["\r\n", "\n", "\r"]) {
+    const raw = ["From: a@football.example.com", "Subject: x", "", "one", "", "two"].join(end);
+    const [first] = await verify(joined(await sign(raw, signers)), keys);
+    is(first?.pass, true, `a raw message with ${JSON.stringify(end)} line breaks`);
+  }
 }
 
 // --- refusals ----------------------------------------------------------------------------

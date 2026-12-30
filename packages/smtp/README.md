@@ -42,7 +42,7 @@ esrun --allow-net=smtp.example.com --allow-env=SMTP_PASSWORD app.js
 | `port` | Defaults by `security`: 465, 587, or 25. |
 | `security` | `"tls"` — TLS from the first byte (port 465). `"starttls"` — plaintext, upgraded with `STARTTLS`, which the server **must** offer. `"none"` — plaintext. Defaults to `"tls"` on port 465 and `"starttls"` otherwise. |
 | `user`, `password` | A PLAIN or LOGIN login. |
-| `user`, `accessToken` | An XOAUTH2 login (Gmail, Microsoft 365). `accessToken` is a token, or a function (async or not) that returns a current one, called at each login. Tokens expire, so a long-running program needs the function. |
+| `user`, `accessToken` | An XOAUTH2 login (Gmail, Microsoft 365). `accessToken` is a token, or a function (async or not) that returns a current one, called at each login. Tokens expire, so a long-running program needs the function. If the server refuses a token, the function is called once more with `{ refused }`, that token, and a different one is tried on a new connection. |
 | `ca` | Extra trust anchors (PEM), for a server whose certificate a private authority signed. |
 | `servername` | The name the certificate must carry, when it is not `host`. |
 | `allowPlaintextAuth` | Permits a login over `security: "none"`. Off by default. |
@@ -177,5 +177,5 @@ change what the reader sees. The key is imported on the first send, or by
 
 ## Not yet
 
-Delivery status notifications (DSN), `CHUNKING`, and streaming: a message and its
-attachments are held in memory while they are sent.
+Delivery status notifications (DSN), `CHUNKING`, and attachments from a stream: a
+file is read into memory before it is sent, and encoded as it goes.
