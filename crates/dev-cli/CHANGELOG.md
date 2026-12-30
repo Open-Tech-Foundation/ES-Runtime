@@ -131,6 +131,19 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Fixed
 
+- **`--minify` keeps the unit of a zero that is not a length.** `0s`, `0deg`,
+  `0dppx` and `0fr` were written as `0` in CSS. For a time or an angle that is
+  invalid, so browsers ignored the declaration: `transition: opacity 0s` did
+  nothing. `flex: 0px` keeps its unit too, since `flex: 0` means something else.
+
+- **`--minify` keeps the spaces around `+` and `-` in every CSS math function.**
+  `mod(5px + 1px, 2px)` was written as `mod(5px+ 1px,2px)`, which browsers
+  ignore. Only `calc`, `min`, `max` and `clamp` were safe.
+
+- **`--minify` keeps fallback declarations.** Of `height: 100vh; height: 100dvh`
+  only the second was written, which left browsers that do not know `dvh` with no
+  height. An earlier declaration is removed only when the later one is the same.
+
 - **A package whose `import` entry is an ES module over its own CommonJS files
   loads (D311).** It failed with "does not provide an export named".
 

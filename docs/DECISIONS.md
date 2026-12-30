@@ -6166,3 +6166,13 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - *Asserting `browser` for a test with a document.* It is what such a test means, but it changes what existing suites load and belongs in a decision of its own.
 
 **Consequences:** a package that lists `worker` can load a different file under `esdev` than before: the one its build already used. A package whose `import` entry reaches several of its own CommonJS files gets a separate conversion of each, so state between them is not shared.
+
+### D312 — The CSS minifier keeps what it cannot prove is redundant · *Accepted (2026-12-31)* · *narrows the value rewrites added after D67*
+
+**Context:** `--minify` dropped the unit of every zero, so `transition: opacity 0s` became `opacity 0`, which is invalid and ignored. It closed up the signs in math functions other than `calc`, `min`, `max` and `clamp`, which is invalid too. It also removed an earlier declaration of a property whatever its value, and with it the fallback in `height: 100vh; height: 100dvh`. Each is silent, and only in a release build.
+
+**Decision (maintainer, 2026-12-31):** a zero loses its unit only when it is a length and a bare `0` there is that length. A space beside `+` or `-` stays in every value. An earlier declaration is removed only when the later one is the same.
+
+**Rejected:** *a table of what each browser supports,* to remove more fallbacks. It is out of date as soon as it is written, to save a few bytes.
+
+**Consequences:** a stylesheet that repeats a property with different values is slightly larger.

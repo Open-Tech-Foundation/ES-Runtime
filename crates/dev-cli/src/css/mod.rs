@@ -259,6 +259,118 @@ mod tests {
         assert_eq!(built.sources, 2);
     }
 
+    fn minified(css: &str) -> String {
+        let mut sheet = parse::parse(css);
+        minify::apply(&mut sheet);
+        print::print_minified(&sheet)
+    }
+
+    /// A zero needs no unit when it is a length, and needs it for everything
+    /// else: a browser drops a declaration that says `0` for a time or an angle.
+    #[test]
+    fn a_zero_keeps_a_unit_that_is_not_a_length() {
+        for value in [
+            "transition:opacity 0s",
+            "transition:all .15s ease 0ms",
+            "animation-delay:0s,1s",
+            "rotate:0deg",
+            "transform:rotate(0turn)",
+            "image-resolution:0dppx",
+            "grid-template-rows:0fr",
+            "pitch:0hz",
+        ] {
+            let css = format!("a{{{value}}}");
+            assert_eq!(minified(&css), css);
+        }
+    }
+
+    /// The length goes without its unit only where a bare `0` is that length.
+    #[test]
+    fn a_zero_length_loses_its_unit_only_where_nothing_changes() {
+        for (value, expected) in [
+            ("margin:0px 1px", "margin:0 1px"),
+            ("inset:0REM", "inset:0"),
+            ("width:0cqi", "width:0"),
+            ("transform:translate(0px,1px)", "transform:translate(0,1px)"),
+            (
+                "grid-template-columns:minmax(0px,1fr)",
+                "grid-template-columns:minmax(0,1fr)",
+            ),
+            // The basis, not the grow factor.
+            ("flex:0px", "flex:0px"),
+            ("flex:1 0px", "flex:1 0px"),
+            ("columns:0px", "columns:0px"),
+            // Math is typed, and what reads a fallback is not known here.
+            ("width:calc(0px + 1em)", "width:calc(0px + 1em)"),
+            ("width:max(0px,1em)", "width:max(0px,1em)"),
+            ("width:hypot(0px,1em)", "width:hypot(0px,1em)"),
+            ("width:calc(1em*(0px + 1px))", "width:calc(1em*(0px + 1px))"),
+            ("flex-basis:var(--x,0px)", "flex-basis:var(--x,0px)"),
+            ("--gap:0px", "--gap:0px"),
+        ] {
+            assert_eq!(
+                minified(&format!("a{{{value}}}")),
+                format!("a{{{expected}}}")
+            );
+        }
+        let property = "@property --x{syntax:\"<length>\";inherits:false;initial-value:0px}";
+        assert_eq!(minified(property), property);
+    }
+
+    /// An earlier value is what a browser falls back to when it does not know
+    /// the later one; only a copy of it says nothing.
+    #[test]
+    fn a_fallback_declaration_is_kept_and_a_repeated_one_is_not() {
+        for (css, expected) in [
+            (
+                "a{height:100vh;height:100dvh}",
+                "a{height:100vh;height:100dvh}",
+            ),
+            (
+                "a{color:red!important;color:red}",
+                "a{color:red!important;color:red}",
+            ),
+            (
+                "a{color:red;color:blue;color:red}",
+                "a{color:red;color:blue;color:red}",
+            ),
+            ("a{color:red;top:0;color: red }", "a{top:0;color:red}"),
+            // Two pairs whose copies end in the other order.
+            (
+                "a{top:1px;left:2px;left:2px;top:1px}",
+                "a{left:2px;top:1px}",
+            ),
+            // The same length, however it is written.
+            ("a{top:0px;top:0}", "a{top:0}"),
+            (
+                "a{color:red;all:unset;color:red}",
+                "a{color:red;all:unset;color:red}",
+            ),
+        ] {
+            assert_eq!(minified(css), expected, "{css}");
+        }
+    }
+
+    /// `5px+ 1px` is not an expression, and a browser drops the declaration.
+    #[test]
+    fn math_keeps_the_spaces_around_its_signs() {
+        for value in [
+            "width:calc(1px + 2px)",
+            "width:mod(5px + 1px,2px)",
+            "width:round(up,1px - 2px,3px)",
+            "width:calc-size(auto,size + 1px)",
+            "width:calc(var(--x,1px + 2px)*2)",
+            "width:calc((1px + 2px)*2)",
+        ] {
+            let css = format!("a{{{value}}}");
+            assert_eq!(minified(&css), css);
+        }
+        assert_eq!(
+            minified("a{width:mod(5px  +  1px , 2px )}"),
+            "a{width:mod(5px + 1px,2px)}"
+        );
+    }
+
     #[test]
     fn minifying_rewrites_safe_values_and_declarations() {
         let entry = project(
@@ -269,7 +381,10 @@ mod tests {
             )],
         );
         let built = build(&entry, true).expect("minifies");
-        assert_eq!(built.code, "a{margin:0;padding:1px 2px;color:#f00}");
+        assert_eq!(
+            built.code,
+            "a{color:#fff;margin:0;padding:1px 2px;color:#f00}"
+        );
     }
 
     /// An `@import` one directory down naming a sibling of *its own*, which is

@@ -31,8 +31,7 @@
 //!   because no token-level rule can pick out the ones that matter.
 //! * `calc(100% - 1px)` and `calc(100%-1px)` tokenize identically and the
 //!   second is invalid, because the math functions require whitespace around
-//!   `+` and `-`. It matters inside `calc`, `min`, `max` and `clamp`, so
-//!   [`Context::Math`] keeps it.
+//!   `+` and `-`. A space written beside either is kept in every value.
 
 use super::ast::*;
 use super::token::{Kind, Token};
@@ -90,8 +89,6 @@ enum Context {
     /// a parenthesised group inside one is a media feature, which reads like a
     /// declaration and prints as [`Context::Value`].
     AtPrelude,
-    /// Inside `calc()` and friends: a space around `+` and `-` is required.
-    Math,
     /// A declaration value or anything else.
     Value,
 }
@@ -269,13 +266,14 @@ impl Printer {
             return (left.is_some() || self.closed) && !is_comma(left) && !is_comma(right);
         }
 
-        if context == Context::Math {
-            let is_sign = |t: Option<&Token>| {
-                t.is_some_and(|t| t.kind == Kind::Delim && (t.text == "+" || t.text == "-"))
-            };
-            if is_sign(left) || is_sign(right) {
-                return true;
-            }
+        // Math requires whitespace around `+` and `-`. Asked of every value, not
+        // of a list of math functions: CSS keeps adding them, and an expression
+        // can sit in the fallback of a `var()` inside one.
+        let is_sign = |t: Option<&Token>| {
+            t.is_some_and(|t| t.kind == Kind::Delim && (t.text == "+" || t.text == "-"))
+        };
+        if is_sign(left) || is_sign(right) {
+            return true;
         }
 
         match (left, right) {
@@ -298,9 +296,7 @@ impl Printer {
                 self.push(&function.name.text);
                 self.closed = false;
                 self.last = Some(function.name.clone());
-                let inner = if MATH.contains(&function.name().as_str()) {
-                    Context::Math
-                } else if context == Context::Selector {
+                let inner = if context == Context::Selector {
                     // `:is(a b)` holds a selector, so the selector rules still
                     // apply inside it.
                     Context::Selector
@@ -335,9 +331,6 @@ impl Printer {
         }
     }
 }
-
-/// The functions whose grammar requires whitespace around `+` and `-`.
-const MATH: &[&str] = &["calc", "min", "max", "clamp"];
 
 /// Whether removing the whitespace between two tokens would change how they
 /// tokenize — the majority of the cases, decided from kinds alone.
