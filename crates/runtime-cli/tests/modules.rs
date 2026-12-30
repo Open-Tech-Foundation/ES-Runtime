@@ -4,8 +4,11 @@
 //! in-memory loader — do not). `CARGO_BIN_EXE_esrun` is set by Cargo and points
 //! at the freshly built binary.
 
+use std::io::Read;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 mod common;
 
@@ -25,12 +28,58 @@ fn fixture(rel: &str) -> PathBuf {
     common::manifest_dir().join("tests/fixtures").join(rel)
 }
 
+/// Runs a fixture to its end, within [`FIXTURE_LIMIT`]: a fixture that hangs
+/// is killed and fails with what it printed, rather than stalling the suite.
 fn run_file(rel: &str) -> Output {
-    esrun()
+    let mut child = esrun()
         .arg(fixture(rel))
-        .output()
-        .expect("failed to spawn esrun")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("failed to spawn esrun");
+    // Read both pipes as the fixture writes, so a full pipe never blocks it.
+    let mut out = child.stdout.take().expect("stdout");
+    let mut err = child.stderr.take().expect("stderr");
+    let out = thread::spawn(move || {
+        let mut v = Vec::new();
+        let _ = out.read_to_end(&mut v);
+        v
+    });
+    let err = thread::spawn(move || {
+        let mut v = Vec::new();
+        let _ = err.read_to_end(&mut v);
+        v
+    });
+    let deadline = Instant::now() + FIXTURE_LIMIT;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll esrun") {
+            break Some(status);
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let stdout = out.join().expect("stdout reader");
+    let stderr = err.join().expect("stderr reader");
+    let Some(status) = status else {
+        panic!(
+            "{rel} did not finish within {FIXTURE_LIMIT:?}\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&stdout),
+            String::from_utf8_lossy(&stderr)
+        );
+    };
+    Output {
+        status,
+        stdout,
+        stderr,
+    }
 }
+
+/// Far longer than any fixture takes, even on a loaded machine.
+const FIXTURE_LIMIT: Duration = Duration::from_secs(120);
 
 fn stdout(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
