@@ -397,6 +397,20 @@ mod tests {
         assert!(found.is_empty(), "ops panicked:\n{}", found.join("\n"));
     }
 
+    /// Every committed seed, which includes the two that made `random_bytes`
+    /// allocate 4 GB (D256), runs and no op panics.
+    #[test]
+    fn the_committed_seeds_find_nothing() {
+        let _g = crate::tests::v8_guard();
+        let mut fuzzer = OpFuzzer::new();
+        let seeds = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/seeds/ops");
+        for entry in std::fs::read_dir(seeds).expect("the seeds") {
+            let path = entry.expect("a seed").path();
+            let found = fuzzer.call(&std::fs::read(&path).expect("read the seed"));
+            assert!(found.is_empty(), "{}: {found:?}", path.display());
+        }
+    }
+
     /// The harness finds what it is for: a planted op that panics on one
     /// argument, synchronously, is reported by name — and an op is in fact
     /// called once per input.

@@ -179,3 +179,101 @@ fn walk_bson(doc: es_runtime_bson::Document<'_>) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    const FUZZ: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz");
+
+    /// The files in `dir`, sorted so that a failure names the same one twice.
+    fn files(dir: &str) -> Vec<PathBuf> {
+        let dir = Path::new(FUZZ).join(dir);
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .map(|entry| entry.expect("an entry").path())
+            .collect();
+        files.sort();
+        assert!(!files.is_empty(), "{} is empty", dir.display());
+        files
+    }
+
+    /// Runs one target on one seed; false for a target replayed elsewhere.
+    ///
+    /// `url`, `encoding`, `compression` and `keys` split their input into
+    /// several arguments with `arbitrary`, which this does not repeat: their
+    /// seeds, none of which is a bug that was found, go to each argument that
+    /// takes bytes or text.
+    fn replay(target: &str, seed: &[u8]) -> bool {
+        let text = String::from_utf8_lossy(seed);
+        match target {
+            "archive" => super::archive(seed),
+            "bson" => super::decode_bson(seed),
+            "cbor" => super::decode_cbor(seed),
+            "compression" => {
+                for format in ["gzip", "deflate", "deflate-raw", "brotli"] {
+                    super::decompress(format, &[seed]);
+                }
+            }
+            "encoding" => {
+                for fatal in [false, true] {
+                    super::decode("utf-8", seed, fatal, false);
+                    super::decode(&text, seed, fatal, false);
+                }
+            }
+            "image" => super::image(seed),
+            "json" => {
+                for dialect in [
+                    es_runtime_json::Dialect::Jsonc,
+                    es_runtime_json::Dialect::Json5,
+                ] {
+                    let _ = es_runtime_json::validate(&text, dialect);
+                }
+            }
+            "keys" => {
+                super::curve25519_der("Ed25519", seed);
+                super::curve25519_der("X25519", seed);
+                super::atob(&text);
+            }
+            "msgpack" => super::decode_msgpack(seed),
+            "pdf" => super::pdf(seed),
+            "serialization" => {
+                super::parse_xml(&text);
+                super::parse_csv(&text);
+                super::stream_csv(&text);
+            }
+            "url" => {
+                super::url_components(&text, None);
+                super::url_set(&text, "host", &text);
+            }
+            "urlpattern" => super::urlpattern(&text),
+            "yaml" => super::parse_yaml(&text),
+            // Each beside the code it needs: `script_fuzz`, `op_fuzz`, and the
+            // resolver's own tests. `json_edit`'s oracle lives in its target,
+            // and the JSON crate's tests hold the same edits to it.
+            "db_wire" | "request_parsers" | "ops" | "dns" | "json_edit" => return false,
+            other => panic!("the fuzz target {other} has seeds that no test replays"),
+        }
+        true
+    }
+
+    /// Every committed seed runs through the code its target drives, so an
+    /// input that found a bug is checked by the ordinary tests and not only
+    /// when somebody runs the fuzzer (DECISIONS D310). A new target fails here
+    /// until its seeds are replayed.
+    #[test]
+    fn the_committed_seeds_do_not_panic() {
+        let mut replayed = 0;
+        for target in files("fuzz_targets") {
+            let target = target.file_stem().unwrap().to_str().unwrap().to_owned();
+            for seed in files(&format!("seeds/{target}")) {
+                let input = std::fs::read(&seed).unwrap();
+                match std::panic::catch_unwind(|| replay(&target, &input)) {
+                    Ok(ran) => replayed += usize::from(ran),
+                    Err(_) => panic!("{} panicked", seed.display()),
+                }
+            }
+        }
+        assert!(replayed > 25, "only {replayed} seeds were replayed");
+    }
+}

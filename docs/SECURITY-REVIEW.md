@@ -7,7 +7,7 @@ outstanding pre-`1.0` item — see §6). The user-facing posture and reporting
 channel live in the top-level [`SECURITY.md`](../SECURITY.md).
 
 Status: pre-`1.0`. The resource-limit / FFI-safety spine is implemented and
-tested (SPEC §4); fuzzing and Miri run in CI. ASAN over the V8 FFI boundary and
+tested (SPEC §4); Miri runs in CI, and fuzzing locally with its seeds replayed in CI. ASAN over the V8 FFI boundary and
 an external review are not yet done. **Do not run hostile or untrusted code in
 production yet.**
 
@@ -99,8 +99,8 @@ execution. Structured `tracing` spans surround ops and the loop; there is no
 ## 6. Residual risks & known gaps
 
 1. **No external security review or FFI sanitizer yet.** `cargo-fuzz` runs over
-   the untrusted-input parsers and Miri over the crates that do not link V8
-   (`hardening.yml`, `ci.yml`). ASAN over the V8 boundary needs a V8 built from
+   the untrusted-input parsers (locally, D310) and Miri over the crates that do
+   not link V8 (`ci.yml`). ASAN over the V8 boundary needs a V8 built from
    source with `-fsanitize=address` (SPEC §5) and is outstanding, as is an
    external review. **This is the single biggest reason not to run untrusted
    code in production yet.**

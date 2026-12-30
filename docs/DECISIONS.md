@@ -6133,3 +6133,17 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - *A copy of the option in each template.* Nine copies drift.
 
 **Consequences:** the templates package needs esdev 0.34 (`engines.esdev`). Older releases keep reading the last one they support.
+
+### D310 — Fuzzing runs locally; CI replays its seeds · *Accepted (2026-12-31)* · *amends the CI half of SPEC §5*
+
+**Context:** the `cargo-fuzz` job gave each target 60 seconds, every night and on each push that touched a dependency. It was the longest job in the repository at 28 to 36 minutes, a third or more of it building with a sanitizer. A minute per target starting from the same seeds each time (a runner keeps no corpus) searches the same ground every night, and the last 15 runs of the workflow all passed.
+
+**Decision (maintainer, 2026-12-31):**
+- **No fuzzing in CI.** `tsr fuzz` runs it locally: the target concerned after a parser changes, all of them before a release. A local corpus is kept between runs, so each goes further than the last.
+- **The ordinary tests replay every committed seed**, on all three platforms, so an input that found a bug still fails the build if the bug returns. A new target fails that test until its seeds are replayed.
+
+**Rejected:**
+- *Dropping the job and nothing else.* The bug inputs would then be checked only when somebody remembers to fuzz.
+- *A weekly job, or one that only replays seeds under `cargo-fuzz`.* Both keep the nightly toolchain and the sanitizer build for what the ordinary tests can do.
+
+**Consequences:** nothing in CI builds the targets themselves, so one can stop compiling unnoticed until the next local run. The seeds are replayed without AddressSanitizer, which would matter for `unsafe` code; the parsers have none.

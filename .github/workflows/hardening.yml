@@ -1,11 +1,13 @@
-# Hardening and supply-chain gates: the MSRV build, fuzzing, and the dependency
-# audits.
+# Hardening and supply-chain gates: the MSRV build and the dependency audits.
 #
-# Not on every pull request, deliberately. `msrv` and `fuzz` each cost a
-# V8-linked build, and none of these four tells you anything new about a change
-# that did not touch dependencies or unsafe code — while `cargo audit` is the
-# opposite case, going stale on its own as advisories are published against code
-# that has not changed. A schedule fits all four better than a PR does.
+# Not on every pull request, deliberately. `msrv` costs a V8-linked build, and
+# none of these tells you anything new about a change that did not touch
+# dependencies — while `cargo audit` is the opposite case, going stale on its
+# own as advisories are published against code that has not changed. A schedule
+# fits all three better than a PR does.
+#
+# Fuzzing is not here: it runs locally (`tsr fuzz`), and the ordinary tests
+# replay its committed seeds (DECISIONS D310).
 #
 # So: daily, on pushes and pull requests that touch the dependency graph or the
 # toolchain (including a first push / force-push with no reliable range).
@@ -63,7 +65,7 @@ jobs:
             changed="$(git diff --name-only "$base" "$head")"
           fi
           if printf '%s\n' "$changed" \
-            | grep -qE '^(Cargo\.(toml|lock)|deny\.toml|rust-toolchain\.toml|crates/.*/Cargo\.toml|fuzz/|\.github/workflows/hardening\.yml)'; then
+            | grep -qE '^(Cargo\.(toml|lock)|deny\.toml|rust-toolchain\.toml|crates/.*/Cargo\.toml|\.github/workflows/hardening\.yml)'; then
             echo "deps=true" >> "$GITHUB_OUTPUT"
           else
             echo "deps=false" >> "$GITHUB_OUTPUT"
@@ -84,48 +86,6 @@ jobs:
       - uses: ./.github/actions/setup-tsr
       - run: tsr msrv
 
-  # Fuzzing (SPEC §5). Each target gets a bounded run seeded from the committed
-  # corpus in `fuzz/seeds/` — which includes the inputs that have found bugs, so
-  # a regression is caught in the first seconds rather than rediscovered. This is
-  # a smoke run, not a campaign: long-running fuzzing belongs on dedicated
-  # infrastructure, and the point here is that the targets build and that no
-  # committed seed crashes.
-  fuzz:
-    name: cargo-fuzz
-    needs: changes
-    if: needs.changes.outputs.deps == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: ". -> target\nfuzz -> fuzz/target"
-      # rust-cache drops V8's prebuilt library but keeps its build state;
-      # the action explains, and makes cargo fetch the library again.
-      - uses: ./.github/actions/refetch-v8
-        with:
-          targets: target fuzz/target
-      # cargo-fuzz builds with a sanitizer, which needs nightly.
-      - run: rustup toolchain install nightly --profile minimal
-      - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2
-        with:
-          tool: cargo-fuzz
-      - uses: ./.github/actions/setup-tsr
-      # The loop lives in scripts/fuzz.sh, so `tsr fuzz` runs locally too.
-      - run: tsr fuzz
-      # A crash writes its input here; keep it so the failure is reproducible
-      # from the run rather than only from whoever can rerun the fuzzer.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: failure()
-        with:
-          name: fuzz-artifacts
-          path: fuzz/artifacts/
-
-  # Miri (SPEC §5) over the crates that do not link V8. `engine` and everything
-  # above it cannot run here: Miri interprets Rust, and V8 is a prebuilt native
-  # library it cannot execute. Checking that boundary needs ASAN over a V8 built
-  # from source with `-fsanitize=address` — see SPEC §5 for why that is not a job
-  # here yet.
   deny:
     name: cargo-deny
     needs: changes
