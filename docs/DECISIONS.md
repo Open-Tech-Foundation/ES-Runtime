@@ -700,7 +700,7 @@ They are **two layers, not two alternatives**, and the layering is the load-bear
 - **A stale pooled session is replaced however many are stale,** and whether the server hung up or said `421` first. Only a session opened for the message ends the attempt.
 - **`timeout` covers connecting, the TLS handshake and writing,** not only replies. A reply is capped at 64 KiB.
 - **`accessToken` may be a function,** called at each login. Tokens last about an hour and a transport as long as the program. **Rejected: refreshing the token here** — that is each provider's protocol, as decided above.
-- **`envelope` addresses are parsed like the message's,** and an empty `from` is `<>`. A string holding several addresses is refused rather than split: splitting on commas is wrong for quoted names.
+- **`envelope` addresses are parsed like the message's,** and an empty `from` is `<>`. A string holding several addresses is refused rather than split, though nodemailer splits it: an application already has its recipients as a list, from a query or a form, and one string that becomes many recipients is a way to add some.
 
 **Amendment (real-world messages, 2026-12-31; accepted):**
 

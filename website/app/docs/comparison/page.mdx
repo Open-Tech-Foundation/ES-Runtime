@@ -213,7 +213,8 @@ drivers to npm.
 
 **On the SMTP row.** First-party package [`@opentf/esrun-smtp`](/docs/guides/email)
 over `runtime:net`. Elsewhere mail is npm,
-where `nodemailer` needs `node:net`, which esrun lacks.
+where `nodemailer` needs `node:net`, which esrun lacks. The two clients are
+compared in [Internals: SMTP](/docs/internals/smtp#compared-with-nodemailer).
 
 **On the image-processing row.** Node has no image API; Deno encodes PNG/JPEG
 only. Per-operation breakdown: [Images, feature by feature](#images-feature-by-feature).

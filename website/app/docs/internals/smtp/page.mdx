@@ -1,6 +1,6 @@
 ---
 title: "Internals: SMTP"
-description: Why the SMTP client is a package, why every message is 7-bit, and what the session rules cost.
+description: Why the SMTP client is a package, why every message is 7-bit, what the session rules cost, and how it compares with nodemailer.
 ---
 
 # Internals: SMTP
@@ -150,6 +150,53 @@ into PKCS#8 before import, since WebCrypto imports only the latter.
 
 Both algorithms are deterministic, so the tests reproduce RFC 8463's published
 signatures byte for byte from its keys and message.
+
+## Compared with nodemailer
+
+[Nodemailer](https://nodemailer.com) is the usual choice on Node.js. It does not
+run on `esrun`, because it needs Node's built-in modules.
+
+`esrun-smtp` is stricter by default and does less. Nodemailer covers more ways of
+sending, and streams attachments where `esrun-smtp` holds them in memory.
+
+| | `esrun-smtp` | nodemailer 11.4 |
+| --- | --- | --- |
+| `STARTTLS` | required | used if offered; required with `requireTLS` |
+| Certificate checks | always | on; can be turned off |
+| Connection pool | always | with `pool: true` |
+| Rate limit counts | recipients | messages |
+| DKIM keys | RSA, Ed25519 | RSA |
+| DKIM signature breaks when a header is added | by default | with `headerFieldNames` |
+| OAuth tokens | from your function | from your function, or refreshed for you |
+| Invitations, one-click unsubscribe, conversations, cancelling | yes | yes |
+| Attachments | in memory | streamed |
+| Proxies, delivery notifications (DSN), LMTP | no | yes |
+| Sending through the SES API or `sendmail` | no | yes |
+
+The next table is measured, with both clients on the same servers and the same
+time limits. Speed and memory include each client's runtime, and the server is on
+the same machine: over a network, the round trips decide the speed.
+
+{/* BEGIN bench:smtp — written by bench/smtp/run.mjs; do not hand-edit */}
+
+| | `esrun-smtp` | nodemailer |
+| --- | --- | --- |
+| A login when the server offers no TLS, by default | refused | password sent in plaintext |
+| The connection is lost before the server confirms | `ERR_SMTP_UNCONFIRMED` | `ECONNECTION` |
+| Copies the server then has | 1 | 1 |
+| The server restarted between two messages | sent | sent |
+| The server never answers the TLS handshake | stops: `ERR_SMTP_TIMEOUT` | stops: `ETIMEDOUT` |
+| The server stops reading | stops: `ERR_SMTP_TIMEOUT` | stops: `ETIMEDOUT` |
+| A reply without end | stops: `ERR_SMTP_PROTOCOL` | stops: `EPROTOCOL` |
+| Two addresses in one string | refused | sent to 2 |
+| A line break in the subject | refused | sent, adding no recipient |
+| Small messages, 50 at once over two sessions | 11,292/s | 4,156/s |
+| Peak memory, one small message | 34 MiB | 76 MiB |
+| Peak memory, one 30 MB attachment | 404 MiB | 89 MiB |
+
+<sub>`bench/smtp/run.mjs`, median of 5, Linux x64, 2026-12-30: esrun-smtp at `5f498dae` on esrun 0.52.0, nodemailer 11.4.1 on Node.js 26.15.0.</sub>
+
+{/* END bench:smtp */}
 
 ## Not here
 
