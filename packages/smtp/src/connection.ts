@@ -17,6 +17,12 @@ import { ReplyReader } from "./protocol/reply.js";
 
 type Socket = ReturnType<typeof netConnect>;
 
+/** A message is written in pieces of this size, each of which has to be taken within `timeout`. */
+const WRITE_CHUNK = 64 * 1024;
+
+/** How long closing waits for the server to go along with it, in milliseconds. */
+const CLOSE_TIMEOUT = 2000;
+
 export type Security = "tls" | "starttls" | "none";
 
 export interface ConnectionOptions {
@@ -31,7 +37,7 @@ export interface ConnectionOptions {
   name: string;
   auth?: Credentials;
   allowPlaintextAuth: boolean;
-  /** For each reply, in milliseconds. */
+  /** For connecting, for each reply, and for each piece of a message to be taken, in milliseconds. */
   timeout: number;
   /** For the reply to the end of the message, which a server may spend a while scanning. */
   dataTimeout: number;
@@ -64,6 +70,8 @@ export class SmtpConnection {
   broken = false;
   /** Messages sent over this session. */
   sent = 0;
+  /** Set once the session has been back to the pool, after which the server may have dropped it unseen. */
+  pooled = false;
 
   private constructor(socket: Socket, options: ConnectionOptions) {
     this.#socket = socket;
@@ -83,11 +91,7 @@ export class SmtpConnection {
       { hostname: options.host, port: options.port },
       { secureTransport, ...tlsOptions },
     );
-    try {
-      await socket.opened;
-    } catch (cause) {
-      throw socketError(options, cause, options.security === "tls");
-    }
+    await opened(socket, options, options.security === "tls");
     const connection = new SmtpConnection(socket, options);
     connection.encrypted = options.security === "tls";
     try {
@@ -115,11 +119,7 @@ export class SmtpConnection {
       this.#reader.release();
       this.#writer.releaseLock();
       this.#socket = this.#socket.startTls();
-      try {
-        await this.#socket.opened;
-      } catch (cause) {
-        throw socketError(this.#options, cause, true);
-      }
+      await opened(this.#socket, this.#options, true);
       this.#reader = new ReplyReader(this.#socket.readable);
       this.#writer = this.#socket.writable.getWriter();
       this.encrypted = true;
@@ -184,8 +184,13 @@ export class SmtpConnection {
         await this.#command(base64(password), [235], SmtpErrorCode.Auth, "AUTH LOGIN");
         return;
       case "XOAUTH2": {
+        const { accessToken } = credentials;
+        const token = typeof accessToken === "function" ? await accessToken() : accessToken;
+        if (typeof token !== "string" || token === "") {
+          throw new SmtpError("accessToken gave no token", { code: SmtpErrorCode.Auth });
+        }
         const reply = await this.#send(
-          `AUTH XOAUTH2 ${xoauth2(credentials.user, credentials.accessToken ?? "")}`,
+          `AUTH XOAUTH2 ${xoauth2(credentials.user, token)}`,
           this.#options.timeout,
         );
         if (reply.code === 235) return;
@@ -243,13 +248,13 @@ export class SmtpConnection {
     const replies: Reply[] = [];
     if (this.extensions.has("PIPELINING")) {
       await this.#write(`${commands.join("\r\n")}\r\n`);
-      for (let i = 0; i < commands.length; i++)
-        replies.push(await this.#read(this.#options.timeout));
+      for (const command of commands)
+        replies.push(this.#stillOpen(command, await this.#read(this.#options.timeout)));
     } else {
       // One at a time, and stop at a refused sender: the server would refuse
       // every RCPT after it, and DATA too.
       for (const [i, command] of commands.entries()) {
-        const reply = await this.#send(command, this.#options.timeout);
+        const reply = this.#stillOpen(command, await this.#send(command, this.#options.timeout));
         replies.push(reply);
         if (i === 0 && reply.code !== 250) break;
         if (command === "DATA") break;
@@ -290,11 +295,33 @@ export class SmtpConnection {
         : replyError(SmtpErrorCode.Message, "DATA", data);
     }
 
+    // The terminator is the last thing written, so a write that fails has not
+    // sent the whole message. From here on it has been, and a session lost
+    // before the reply leaves the outcome unknown (RFC 5321 §6.1).
     await this.#writeBytes(framed.bytes);
-    const final = await this.#read(this.#options.dataTimeout);
+    let final: Reply;
+    try {
+      final = await this.#read(this.#options.dataTimeout);
+    } catch (cause) {
+      throw new SmtpError(
+        `the message was sent, and the server did not confirm it: ${(cause as Error).message}. It may have been delivered`,
+        { code: SmtpErrorCode.Unconfirmed, cause },
+      );
+    }
     if (final.code !== 250) throw replyError(SmtpErrorCode.Message, "end of data", final);
     this.sent++;
     return { accepted, rejected, response: final.lines.join(" ") };
+  }
+
+  /**
+   * `reply`, unless it is `421`: the server is closing the session, which many
+   * say to one that sat idle, and which answers no command in particular
+   * (RFC 5321 §3.8). That is a lost connection, not a refused sender.
+   */
+  #stillOpen(command: string, reply: Reply): Reply {
+    if (reply.code !== 421) return reply;
+    this.broken = true;
+    throw replyError(SmtpErrorCode.Connection, command.split(":")[0] ?? command, reply);
   }
 
   /**
@@ -322,7 +349,7 @@ export class SmtpConnection {
   async close(): Promise<void> {
     if (!this.broken) {
       try {
-        await this.#send("QUIT", Math.min(this.#options.timeout, 2000));
+        await this.#send("QUIT", Math.min(this.#options.timeout, CLOSE_TIMEOUT));
       } catch {
         /* the socket is going either way */
       }
@@ -333,7 +360,7 @@ export class SmtpConnection {
     } catch {
       /* already released */
     }
-    await this.#socket.close().catch(() => {});
+    await closeSocket(this.#socket);
   }
 
   async #command(
@@ -369,15 +396,57 @@ export class SmtpConnection {
 
   async #writeBytes(bytes: Uint8Array): Promise<void> {
     try {
-      await this.#writer.write(bytes);
+      for (let at = 0; at < bytes.length; at += WRITE_CHUNK) {
+        await within(
+          this.#writer.write(bytes.subarray(at, at + WRITE_CHUNK)),
+          this.#options.timeout,
+          "the server stopped reading",
+        );
+      }
     } catch (cause) {
       this.broken = true;
+      if (cause instanceof SmtpError) throw cause;
       throw new SmtpError("the connection to the server was lost", {
         code: SmtpErrorCode.Connection,
         cause,
       });
     }
   }
+}
+
+/** `work`, or `ERR_SMTP_TIMEOUT` once `timeout` milliseconds have passed. */
+async function within<T>(work: Promise<T>, timeout: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new SmtpError(`${what} for ${timeout} ms`, { code: SmtpErrorCode.Timeout })),
+      timeout,
+    );
+  });
+  try {
+    return await Promise.race([work, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Waits for a socket to connect, its TLS handshake included, and closes one that does not. */
+async function opened(socket: Socket, options: ConnectionOptions, tls: boolean): Promise<void> {
+  try {
+    await within(
+      socket.opened,
+      options.timeout,
+      `no ${tls ? "TLS " : ""}connection to ${options.host}:${options.port}`,
+    );
+  } catch (cause) {
+    void closeSocket(socket);
+    throw cause instanceof SmtpError ? cause : socketError(options, cause, tls);
+  }
+}
+
+/** Closes a socket without waiting on a peer that has stopped answering. Never throws. */
+async function closeSocket(socket: Socket): Promise<void> {
+  await within(socket.close(), CLOSE_TIMEOUT, "the socket did not close").catch(() => {});
 }
 
 function socketError(options: ConnectionOptions, cause: unknown, tls: boolean): SmtpError {

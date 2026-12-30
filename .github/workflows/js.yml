@@ -629,3 +629,42 @@ jobs:
       - run: tsr test:s3
         env:
           ESRUN: ${{ github.workspace }}/target/debug/esrun
+
+  # The SMTP client: against a scripted server, and end to end against Mailpit
+  # with a certificate from a private authority. The script prints `export`
+  # lines, one of them a multi-line PEM, so it is evaluated in the step that
+  # uses it rather than redirected into $GITHUB_ENV.
+  smtp:
+    name: smtp client
+    needs: changes
+    if: needs.changes.outputs.js == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/smtp
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # rust-cache drops V8's prebuilt library but keeps its build state;
+      # the action explains, and makes cargo fetch the library again.
+      - uses: ./.github/actions/refetch-v8
+      - uses: ./.github/actions/setup-tsr
+      - uses: ./.github/actions/setup-esdev
+      - run: tsr build:esrun
+      - run: tsr install
+      - run: tsr build
+      - run: tsr typecheck
+      # Assigned before it is evaluated, so a server that never came up fails
+      # the step instead of skipping the tests that need it.
+      - name: test against Mailpit
+        run: |
+          settings="$(./test/mailpit-server.sh)"
+          eval "$settings"
+          tsr test:smtp
+        env:
+          ESRUN: ${{ github.workspace }}/target/debug/esrun

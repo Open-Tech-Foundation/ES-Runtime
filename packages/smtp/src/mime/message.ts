@@ -21,6 +21,7 @@ import {
   needsSmtpUtf8,
   parseAddress,
   parseAddresses,
+  parseEnvelope,
 } from "./address.js";
 import {
   base64Lines,
@@ -71,7 +72,10 @@ export interface Message {
   messageId?: string;
   /** Defaults to now. */
   date?: Date;
-  /** Overrides the addresses the server is told, which otherwise come from the fields. */
+  /**
+   * Overrides the addresses the server is told, which otherwise come from the
+   * fields. An empty `from` is the null sender, `<>`.
+   */
   envelope?: { from: string; to: string[] };
 }
 
@@ -107,11 +111,12 @@ export async function buildMessage(message: Message): Promise<Built> {
   const bcc = parseAddresses(message.bcc);
   const replyTo = parseAddresses(message.replyTo);
 
-  const envelope = message.envelope ?? {
-    from: from.address,
-    to: [...new Set([...to, ...cc, ...bcc].map((a) => a.address))],
-  };
-  for (const address of [envelope.from, ...envelope.to]) parseAddress(address);
+  const envelope = parseEnvelope(
+    message.envelope ?? {
+      from: from.address,
+      to: [...to, ...cc, ...bcc].map((a) => a.address),
+    },
+  );
   if (envelope.to.length === 0) invalid("the message has no recipients — set to, cc or bcc");
 
   const messageId = normalizeMessageId(

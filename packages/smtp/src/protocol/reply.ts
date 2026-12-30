@@ -10,8 +10,8 @@
 
 import { type Reply, SmtpError, SmtpErrorCode } from "../errors.js";
 
-/** A reply line longer than this is not a server speaking SMTP. */
-const MAX_LINE = 64 * 1024;
+/** A reply longer than this, over all its lines, is not a server speaking SMTP. */
+const MAX_REPLY = 64 * 1024;
 
 const ENHANCED = /^([245]\.\d{1,3}\.\d{1,3})(?:\s+|$)/;
 
@@ -48,6 +48,12 @@ export function parseReply(lines: string[]): Reply {
     texts.push(text);
   }
   return { code, enhanced, lines: texts };
+}
+
+function tooLong(): SmtpError {
+  return new SmtpError("the server sent a reply longer than 64 KiB", {
+    code: SmtpErrorCode.Protocol,
+  });
 }
 
 /** Splits a stream into CRLF lines and groups them into replies. */
@@ -90,8 +96,11 @@ export class ReplyReader {
 
   async #reply(): Promise<Reply> {
     const lines: string[] = [];
+    let size = 0;
     for (;;) {
       const line = await this.#line();
+      size += line.length;
+      if (size > MAX_REPLY) throw tooLong();
       lines.push(line);
       // `250-…` continues; `250 …` or a bare `250` ends.
       if (line.length < 4 || line[3] !== "-") return parseReply(lines);
@@ -106,11 +115,7 @@ export class ReplyReader {
         this.#buffer = this.#buffer.slice(end + 1);
         return line;
       }
-      if (this.#buffer.length > MAX_LINE) {
-        throw new SmtpError("the server sent a reply line longer than 64 KiB", {
-          code: SmtpErrorCode.Protocol,
-        });
-      }
+      if (this.#buffer.length > MAX_REPLY) throw tooLong();
       if (this.#ended) {
         throw new SmtpError("the server closed the connection", { code: SmtpErrorCode.Connection });
       }

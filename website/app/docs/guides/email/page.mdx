@@ -58,6 +58,17 @@ requires rather than attempts. Both are encrypted before any credential is sent.
 | Gmail, Google Workspace | `host: "smtp.gmail.com"`, `user`, and an OAuth `accessToken` (XOAUTH2) |
 | Microsoft 365 | `host: "smtp.office365.com"`, `user`, and an OAuth `accessToken` (XOAUTH2) |
 
+An OAuth access token expires, usually within an hour. Pass a function that
+returns a current one, and the transport calls it each time it logs in:
+
+```js
+const mail = createTransport({
+  host: "smtp.gmail.com",
+  user: "app@example.com",
+  accessToken: () => tokens.current(), // your OAuth client; may be async
+});
+```
+
 An internal relay whose certificate your own authority signed:
 
 ```js
@@ -156,6 +167,18 @@ try {
   if (e instanceof SmtpError && !e.permanent) await retryLater(message);
   else throw e;
 }
+```
+
+### When delivery is unknown
+
+If the connection is lost after the whole message was sent but before the server
+confirmed it, the error's code is `ERR_SMTP_UNCONFIRMED`. The message may have
+been delivered. Its `permanent` is `false`, so the loop above sends it again and
+the recipient may get it twice. For mail that must not repeat, handle that code
+separately:
+
+```js
+if (e.code === "ERR_SMTP_UNCONFIRMED") log.warn("delivery unknown", message.subject);
 ```
 
 ## Test locally

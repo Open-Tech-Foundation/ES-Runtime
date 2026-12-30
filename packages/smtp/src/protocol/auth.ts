@@ -41,8 +41,11 @@ export interface Credentials {
   user: string;
   /** For PLAIN and LOGIN. */
   password?: string;
-  /** For XOAUTH2. Obtaining and refreshing it is the OAuth provider's business. */
-  accessToken?: string;
+  /**
+   * For XOAUTH2: the token, or a function returning a current one, called at
+   * each login. Obtaining it is the OAuth provider's business.
+   */
+  accessToken?: string | (() => string | Promise<string>);
 }
 
 /**

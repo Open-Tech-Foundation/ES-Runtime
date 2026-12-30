@@ -42,12 +42,12 @@ esrun --allow-net=smtp.example.com --allow-env=SMTP_PASSWORD app.js
 | `port` | Defaults by `security`: 465, 587, or 25. |
 | `security` | `"tls"` — TLS from the first byte (port 465). `"starttls"` — plaintext, upgraded with `STARTTLS`, which the server **must** offer. `"none"` — plaintext. Defaults to `"tls"` on port 465 and `"starttls"` otherwise. |
 | `user`, `password` | A PLAIN or LOGIN login. |
-| `user`, `accessToken` | An XOAUTH2 login (Gmail, Microsoft 365). Obtaining and refreshing the token is the OAuth provider's business. |
+| `user`, `accessToken` | An XOAUTH2 login (Gmail, Microsoft 365). `accessToken` is a token, or a function (async or not) that returns a current one, called at each login. Tokens expire, so a long-running program needs the function. |
 | `ca` | Extra trust anchors (PEM), for a server whose certificate a private authority signed. |
 | `servername` | The name the certificate must carry, when it is not `host`. |
 | `allowPlaintextAuth` | Permits a login over `security: "none"`. Off by default. |
 | `name` | What `EHLO` announces. Defaults to `localhost`. |
-| `timeout` | Milliseconds per reply. Defaults to 60 000. |
+| `timeout` | Milliseconds for connecting (the TLS handshake included), for each reply, and for the server to take each 64 KiB of a message. Defaults to 60 000. |
 | `dataTimeout` | Milliseconds for the reply to the end of a message. Defaults to 600 000. |
 | `maxConnections` | Sessions open at once. Defaults to 2. |
 | `maxMessages` | Messages per session before it is replaced. Defaults to 100. |
@@ -76,13 +76,13 @@ which checks the settings at startup rather than at the first email.
 | Field | |
 | --- | --- |
 | `from` | `"ada@example.com"`, `"Ada <ada@example.com>"`, or `{ name, address }`. |
-| `to`, `cc`, `bcc`, `replyTo` | One address or a list. `bcc` goes on the envelope only, never in a header. |
+| `to`, `cc`, `bcc`, `replyTo` | One address or an array of them. A string holding several is refused. `bcc` goes on the envelope only, never in a header. |
 | `subject` | Any Unicode; encoded as RFC 2047 words when not ASCII. |
 | `text`, `html` | Either or both. Both makes `multipart/alternative`. |
 | `attachments` | `{ filename, content, contentType?, cid? }`. `content` is a string, `Uint8Array`, `ArrayBuffer`, or anything with `arrayBuffer()` — a `Blob`, or `runtime:fs`'s `file()`. With `cid`, the attachment is inline, for HTML that shows it as `<img src="cid:…">`. |
 | `headers` | Further headers by name. The ones the fields build are refused here. |
 | `messageId`, `date` | Default to `<uuid@sender's domain>` and now. |
-| `envelope` | `{ from, to }`, overriding the addresses the server is told. |
+| `envelope` | `{ from, to }`, overriding the addresses the server is told. An empty `from` is the null sender, `<>`, for bounces and automatic replies. |
 
 The message is always 7-bit — quoted-printable text, base64 attachments,
 encoded-word headers — so it is deliverable through any relay. Domains are sent
@@ -128,7 +128,8 @@ try {
 | `ERR_SMTP_UNSUPPORTED` | Needs `STARTTLS`, `SMTPUTF8` or `8BITMIME`, which the server lacks. |
 | `ERR_SMTP_INVALID_MESSAGE` | A header with a line break, no recipient, a line over 998 octets. |
 | `ERR_SMTP_DKIM` | A DKIM key that cannot sign, a `domain` or `selector` that is not a DNS name, or a message without `From`. Nothing was sent. |
-| `ERR_SMTP_TIMEOUT` | No reply within `timeout`. |
+| `ERR_SMTP_TIMEOUT` | The server did not connect, reply or read within `timeout`. |
+| `ERR_SMTP_UNCONFIRMED` | The whole message was sent, and the connection was lost or timed out before the server confirmed it. It may have been delivered, so sending it again can deliver it twice. |
 | `ERR_SMTP_PROTOCOL` | The server's reply was not SMTP. |
 | `ERR_SMTP_CLOSED` | The transport was closed. |
 
@@ -138,7 +139,8 @@ Sessions are pooled: a TLS handshake and a login are most of what one message
 costs. Up to `maxConnections` are open at once, each carries up to
 `maxMessages`, and an unused one is closed after `idleTimeout`. The idle timer
 does not keep the process alive. A pooled session the server has since dropped
-is replaced and the message retried on the new one, once. `close()` ends them
+is replaced, and the message goes on another. A message the server may already
+have is never sent again: that is `ERR_SMTP_UNCONFIRMED`. `close()` ends them
 all.
 
 With the server's `PIPELINING`, `MAIL FROM`, every `RCPT TO` and `DATA` go in one

@@ -18,7 +18,7 @@ import {
 } from "./connection.js";
 import { type DkimOptions, prepareSigner, type Signer, sign } from "./dkim.js";
 import { SmtpError, SmtpErrorCode } from "./errors.js";
-import { needsSmtpUtf8, parseAddress } from "./mime/address.js";
+import { needsSmtpUtf8, parseEnvelope } from "./mime/address.js";
 import { type Built, buildMessage, type Message } from "./mime/message.js";
 import { frame } from "./protocol/data.js";
 
@@ -35,8 +35,12 @@ export interface TransportOptions {
   security?: Security;
   user?: string;
   password?: string;
-  /** An OAuth 2.0 access token, for XOAUTH2 (Gmail, Microsoft 365). */
-  accessToken?: string;
+  /**
+   * An OAuth 2.0 access token, for XOAUTH2 (Gmail, Microsoft 365), or a
+   * function that returns a current one. The function is called at each login,
+   * so a transport outlives its tokens; what it throws, the send throws.
+   */
+  accessToken?: string | (() => string | Promise<string>);
   /** Permits a login over a connection that is not encrypted: a local relay, a test server. */
   allowPlaintextAuth?: boolean;
   /** Extra trust anchors (PEM), for a private certificate authority. */
@@ -45,7 +49,10 @@ export interface TransportOptions {
   servername?: string;
   /** What this client announces itself as in `EHLO`. Defaults to `localhost`. */
   name?: string;
-  /** Milliseconds to wait for each reply. Defaults to 60 000. */
+  /**
+   * Milliseconds to wait for the connection, for each reply, and for the
+   * server to take each 64 KiB of a message. Defaults to 60 000.
+   */
   timeout?: number;
   /** Milliseconds to wait for the reply to the end of a message. Defaults to 600 000 (RFC 5321 §4.5.3.2.6). */
   dataTimeout?: number;
@@ -91,11 +98,17 @@ export class Transport {
     if (o.user === undefined && (o.password !== undefined || o.accessToken !== undefined)) {
       throw new SmtpError("a password or accessToken needs a user", { code: SmtpErrorCode.Auth });
     }
+    const name = o.name ?? "localhost";
+    if (!/^[!-~]+$/.test(name)) {
+      throw new SmtpError(`${JSON.stringify(name)} is not a name EHLO can announce`, {
+        code: SmtpErrorCode.Connection,
+      });
+    }
     this.#options = {
       host: o.host,
       port,
       security,
-      name: o.name ?? "localhost",
+      name,
       allowPlaintextAuth: o.allowPlaintextAuth ?? false,
       timeout: o.timeout ?? 60_000,
       dataTimeout: o.dataTimeout ?? 600_000,
@@ -125,19 +138,20 @@ export class Transport {
 
   /**
    * Sends a message built elsewhere, as it is: `envelope` says who it is from
-   * and to, since a raw message's headers are not read. Lines are still
+   * and to, since a raw message's headers are not read, and an empty `from` is
+   * the null sender, `<>`. Lines are still
    * normalised to CRLF, dot-stuffed and checked for length.
    */
   async sendRaw(
     envelope: { from: string; to: string[] },
     message: string | Uint8Array,
   ): Promise<SendResult> {
-    if (envelope.to.length === 0) {
+    const parsed = parseEnvelope(envelope);
+    if (parsed.to.length === 0) {
       throw new SmtpError("the envelope has no recipients", { code: SmtpErrorCode.InvalidMessage });
     }
-    for (const address of [envelope.from, ...envelope.to]) parseAddress(address);
-    const smtpUtf8 = [envelope.from, ...envelope.to].some(needsSmtpUtf8);
-    return this.#deliver({ text: "", messageId: "", envelope, smtpUtf8 }, message);
+    const smtpUtf8 = [parsed.from, ...parsed.to].some(needsSmtpUtf8);
+    return this.#deliver({ text: "", messageId: "", envelope: parsed, smtpUtf8 }, message);
   }
 
   /**
@@ -165,12 +179,15 @@ export class Transport {
     const message = raw ?? built.text;
     const signers = await this.#prepareSigners();
     const framed = frame(signers.length === 0 ? message : await sign(message, signers));
-    // A pooled session the server has since dropped fails on its first
-    // command. That is not the message's fault, so it is tried once more on a
-    // fresh session — and only then, and only for a lost connection.
-    for (let attempt = 0; ; attempt++) {
+    // The server may have dropped a pooled session since it was last used.
+    // That is not the message's fault, so it goes on another — and since what
+    // ended one has usually ended the rest, the idle ones are let go first. A
+    // session opened for this message is not retried, which is what ends this;
+    // nor is a message the server may already have, whose error is
+    // `ERR_SMTP_UNCONFIRMED`.
+    for (;;) {
       const connection = await this.#acquire();
-      const reused = connection.sent > 0 || attempt > 0;
+      const { pooled } = connection;
       try {
         const result = await connection.sendMail(built.envelope, framed, built.smtpUtf8);
         this.#release(connection);
@@ -178,9 +195,18 @@ export class Transport {
       } catch (e) {
         this.#release(connection);
         const lost = e instanceof SmtpError && e.code === SmtpErrorCode.Connection;
-        if (lost && reused && attempt === 0) continue;
-        throw e;
+        if (!lost || !pooled) throw e;
+        this.#dropIdle();
       }
+    }
+  }
+
+  /** Closes the sessions nothing is using. */
+  #dropIdle(): void {
+    for (const { connection, timer } of this.#idle.splice(0)) {
+      clearTimeout(timer);
+      this.#open--;
+      void connection.close();
     }
   }
 
@@ -226,6 +252,7 @@ export class Transport {
       this.#wake();
       return;
     }
+    connection.pooled = true;
     const waiter = this.#waiting.shift();
     if (waiter !== undefined) {
       waiter(connection);

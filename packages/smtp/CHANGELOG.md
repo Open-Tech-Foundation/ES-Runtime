@@ -10,6 +10,37 @@ package written entirely in JavaScript over `runtime:net`. See the root
 
 ## [Unreleased]
 
+### Added
+
+- **`accessToken` can be a function** that returns a current token, async or not.
+  It is called at each login, so a transport outlives its OAuth tokens.
+- **An empty envelope `from` sends as the null sender, `<>`,** for bounces and
+  automatic replies.
+
+### Changed
+
+- **`ERR_SMTP_UNCONFIRMED` is a new error code.** The whole message was sent, and
+  the connection was lost or timed out before the server confirmed it. A timeout
+  there was `ERR_SMTP_TIMEOUT` before.
+- **A string holding several addresses is refused.** `"a@x.com,b@y.com"` went to
+  the server as one address, and `"A <a@x.com>, B <b@y.com>"` was sent to B only.
+  Pass an array.
+
+### Fixed
+
+- **A message could be delivered twice.** When a reused connection was lost after
+  the message was sent and before it was confirmed, it was sent again.
+- **`send()` could wait forever** on a server that accepted the connection and
+  never answered the TLS handshake, or stopped reading. `timeout` covers both.
+- **A send failed after the server restarted** if more than one session was
+  pooled, or if the session had only been used by `verify()`. A `421` from a
+  server closing an idle session was reported as a refused sender.
+- **`envelope` addresses are sent as bare addresses with ASCII domains.**
+  `"Ada <ada@example.com>"` was written into `MAIL FROM` as it was.
+- **Escaped quotes in a display name** were escaped a second time.
+- **A server's reply is limited to 64 KiB.** One that never ended was kept in
+  memory until the timeout.
+
 ## [0.2.2] - 2026-10-01
 
 _Dependency updates._

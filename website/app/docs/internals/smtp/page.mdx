@@ -30,7 +30,7 @@ connection uses, with no option to switch it off.
 | Framing | Normalises line endings to CRLF, dot-stuffs, appends `CRLF . CRLF`, and refuses a line over 998 octets. |
 | Session | Greeting, `EHLO` (or `HELO`), `STARTTLS` and `EHLO` again, login, one mail transaction at a time. |
 | Message | Builds the MIME tree and headers from the fields. |
-| Transport | The pool, and the one retry. |
+| Transport | The pool, and replacing sessions the server dropped. |
 
 Framing belongs to the transport, not the message builder, so that no message —
 built here or passed raw — can be framed wrongly. A line beginning with `.` in
@@ -83,14 +83,30 @@ A pipelined `DATA` can be answered `354` even when every recipient was refused.
 The server is then reading message text, and an `RSET` sent next would become
 part of it, so the client ends that empty message first.
 
-## The pool, and the one retry
+## The pool, and what is sent again
 
 A TLS handshake and a login are most of the cost of sending one message, so
 sessions are kept. A kept session can be closed by the server at any time — an
-idle limit, a restart — and the first command on it then fails with a lost
-connection. That is the pool's failure, not the message's, so the message is
-sent once more on a fresh session. Only once, and only for a lost connection:
-a refused recipient is an answer, and retrying it would send it twice.
+idle limit, a restart — and the next message on it then finds a lost connection,
+or a `421` saying so. That is the pool's failure, not the message's, so the
+message goes on another session. What ended one session has usually ended the
+others, so the idle ones are closed first. A session opened for the message is
+not retried: if that one is lost, the server is the problem.
+
+Once the whole message has been written, it is never sent again. If the
+connection is lost or times out before the reply, the server may or may not have
+taken it, and SMTP has no way to ask (RFC 5321 §6.1). Sending again risks a
+duplicate and not sending risks a loss, so the caller gets
+`ERR_SMTP_UNCONFIRMED` and decides.
+
+## Timeouts
+
+`timeout` covers every wait on the server: connecting with the TLS handshake,
+each reply, and each 64 KiB of a message being taken. The last is per piece, so a
+large message on a slow link does not time out while it is moving. The reply to
+a finished message has a limit of its own, `dataTimeout`, because servers scan
+content before answering. A reply is at most 64 KiB, which stops a server from
+filling memory with one that never ends.
 
 The idle timer is unreferenced, so a script that has sent its mail exits rather
 than waiting out `idleTimeout`.

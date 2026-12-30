@@ -1,7 +1,7 @@
 // The MIME encoders and the message builder. Encoded values were computed
 // independently (coreutils base64, Python's quopri and urllib.parse.quote).
 
-import { formatAddress, parseAddress } from "../../dist/mime/address.js";
+import { formatAddress, parseAddress, parseEnvelope } from "../../dist/mime/address.js";
 import { encodeWord, foldHeader, quotedPrintable } from "../../dist/mime/encode.js";
 import { buildMessage, formatDate } from "../../dist/mime/message.js";
 import { is, ok, report, throws } from "./assert.mjs";
@@ -107,6 +107,42 @@ await throws(
   "a line break in an address is refused",
 );
 await throws(() => parseAddress("not an address"), "no @ is refused");
+is(
+  parseAddress('"Doe, \\"JD\\" Jane" <j@x.io>').name,
+  'Doe, "JD" Jane',
+  "a quoted name loses its quotes and escapes",
+);
+is(
+  formatAddress(parseAddress('"Doe, \\"JD\\" Jane" <j@x.io>')),
+  '"Doe, \\"JD\\" Jane" <j@x.io>',
+  "and is written back as it was",
+);
+is(parseAddress("Doe, Jane <j@x.io>").name, "Doe, Jane", "an unquoted comma in a name is kept");
+for (const several of [
+  "a@x.io,b@y.io",
+  "a@x.io;b@y.io",
+  "a@x.io, B <b@y.io>",
+  "A <a@x.io>, B <b@y.io>",
+  '"A" <a@x.io>, "B" <b@y.io>',
+]) {
+  await throws(() => parseAddress(several), `${several} is refused: a list goes in an array`);
+}
+is(parseAddress('"a,b"@x.io').address, '"a,b"@x.io', "a quoted local part may hold a comma");
+
+// --- the envelope ---------------------------------------------------------------
+is(
+  parseEnvelope({ from: "Ada <ada@x.io>", to: ["b@bücher.example", "B <b@bücher.example>"] }),
+  { from: "ada@x.io", to: ["b@xn--bcher-kva.example"] },
+  "an envelope is bare addresses with ASCII domains, each once",
+);
+for (const from of ["", "<>"]) {
+  is(
+    parseEnvelope({ from, to: ["b@x.io"] }).from,
+    "",
+    `${JSON.stringify(from)} is the null sender`,
+  );
+}
+await throws(() => parseEnvelope({ from: "a@x.io", to: [""] }), "an empty recipient is refused");
 await throws(
   () => parseAddress({ name: "x\r\nBcc: y@z.io", address: "a@b.io" }),
   "a line break in a name is refused",

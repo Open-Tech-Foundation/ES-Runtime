@@ -336,6 +336,118 @@ for (const [extensions, credentials, mechanism] of [
   server.close();
 }
 
+// --- a message is never sent twice, nor lost with a stale session ----------------------
+
+for (const reused of [false, true]) {
+  const label = reused ? "on a reused session" : "on a new session";
+  const server = await startServer({ unconfirmed: reused ? 2 : 1 });
+  const mail = plain(server.port);
+  if (reused) await mail.send(message);
+  const before = server.state.messages.length;
+  const e = await rejects(
+    () => mail.send(message),
+    SmtpErrorCode.Unconfirmed,
+    `a connection lost before the confirmation, ${label}`,
+  );
+  ok(e?.permanent === false, `${label}: is worth deciding about, not permanent`);
+  is(server.state.messages.length - before, 1, `${label}: the message was not sent again`);
+  await mail.send(message);
+  is(server.state.messages.length - before, 2, `${label}: the next one goes on a fresh session`);
+  await mail.close();
+  server.close();
+}
+
+for (const how of ["dropOnMail", "goodbyeOnMail"]) {
+  for (const extensions of [["PIPELINING"], []]) {
+    const label = `${how}, ${extensions[0] ?? "no pipelining"}`;
+    const server = await startServer({ [how]: [1], extensions });
+    const mail = plain(server.port);
+    await mail.verify();
+    await mail.send(message);
+    is(server.state.messages.length, 1, `${label}: a verified session dropped since is replaced`);
+    await mail.close();
+    server.close();
+  }
+}
+
+{
+  // A restarted server: every pooled session is dead, not only the first tried.
+  const server = await startServer({ dropOnMail: [1, 2, 3] });
+  const mail = plain(server.port, { maxConnections: 3 });
+  await Promise.all([mail.verify(), mail.verify(), mail.verify()]);
+  is(server.state.connections, 3, "three sessions pooled");
+  await mail.send(message);
+  is(server.state.messages.length, 1, "all of them dropped: the message still goes, once");
+  is(server.state.connections, 4, "on one new session");
+  await mail.close();
+  server.close();
+}
+{
+  // A session opened for the message is not retried: this server never works.
+  const server = await startServer({ dropOnMail: [1, 2, 3, 4, 5] });
+  const mail = plain(server.port);
+  await rejects(() => mail.send(message), SmtpErrorCode.Connection, "a server that always drops");
+  is(server.state.connections, 1, "is tried once");
+  await mail.close();
+  server.close();
+}
+
+// --- the envelope and the login --------------------------------------------------------
+
+{
+  const server = await startServer();
+  const mail = plain(server.port);
+  const to = ["Grace <grace@bücher.example>"];
+  await mail.sendRaw({ from: "Ada <ada@example.com>", to }, "Subject: x\r\n\r\nbody");
+  await mail.send({ ...message, envelope: { from: "", to } });
+  is(
+    server.state.commands.filter((c) => /^(MAIL|RCPT)/.test(c)).map((c) => c.split(" SIZE")[0]),
+    [
+      "MAIL FROM:<ada@example.com>",
+      "RCPT TO:<grace@xn--bcher-kva.example>",
+      "MAIL FROM:<>",
+      "RCPT TO:<grace@xn--bcher-kva.example>",
+    ],
+    "the envelope goes as bare addresses, and an empty sender as <>",
+  );
+  await mail.close();
+  server.close();
+}
+{
+  const server = await startServer();
+  let calls = 0;
+  const mail = plain(server.port, {
+    user: "user",
+    accessToken: async () => {
+      calls++;
+      return "token";
+    },
+    allowPlaintextAuth: true,
+    maxMessages: 1,
+  });
+  await mail.send(message);
+  await mail.send(message);
+  is(calls, 2, "an accessToken function is called for each login");
+  await mail.close();
+  const failing = (accessToken) =>
+    plain(server.port, { user: "user", accessToken, allowPlaintextAuth: true });
+  await rejects(() => failing(() => "").send(message), SmtpErrorCode.Auth, "an empty token");
+  const refused = new Error("the provider is down");
+  let thrown;
+  await failing(() => Promise.reject(refused))
+    .send(message)
+    .catch((e) => {
+      thrown = e;
+    });
+  ok(thrown === refused, "what the function throws, the send throws");
+  server.close();
+}
+await rejects(
+  async () => plain(1, { name: "x\r\nMAIL FROM:<a@b.io>" }),
+  SmtpErrorCode.Connection,
+  "a line break in the EHLO name",
+);
+
 // --- a server that never answers -----------------------------------------------------
 
 {
@@ -352,10 +464,69 @@ for (const [extensions, credentials, mechanism] of [
     "no greeting times out",
   );
   ok(Date.now() - started < 2000, "on time");
+  const handshake = Date.now();
+  await rejects(
+    () => plain(port, { timeout: 200, security: "tls" }).send(message),
+    SmtpErrorCode.Timeout,
+    "a TLS handshake never answered times out",
+  );
+  ok(Date.now() - handshake < 2000, "on time too");
   for (const socket of held) await socket.close();
   silent.close();
 }
 
+{
+  // Reads commands until DATA, then nothing: a large message fills the buffers.
+  const stuck = listen({ hostname: "127.0.0.1", port: 0 });
+  const { port } = await stuck.addr;
+  const held = [];
+  (async () => {
+    for await (const socket of stuck) {
+      held.push(socket);
+      const writer = socket.writable.getWriter();
+      const reader = socket.readable.getReader();
+      const say = (line) => writer.write(new TextEncoder().encode(`${line}\r\n`));
+      await say("220 ready");
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const data = new TextDecoder().decode(value).startsWith("DATA");
+        await say(data ? "354 go" : "250 ok");
+        if (data) break;
+      }
+    }
+  })().catch(() => {});
+  const started = Date.now();
+  await rejects(
+    () =>
+      plain(port, { timeout: 500, dataTimeout: 60_000 }).send({
+        ...message,
+        attachments: [{ filename: "large.bin", content: new Uint8Array(30_000_000) }],
+      }),
+    SmtpErrorCode.Timeout,
+    "a server that stops reading times out",
+  );
+  ok(Date.now() - started < 10_000, "before the reply to the message would have");
+  for (const socket of held) await socket.close().catch(() => {});
+  stuck.close();
+}
+{
+  // Continuation lines without end, which would otherwise be kept in memory
+  // until the timeout.
+  const endless = listen({ hostname: "127.0.0.1", port: 0 });
+  const { port } = await endless.addr;
+  (async () => {
+    for await (const socket of endless) {
+      const writer = socket.writable.getWriter();
+      const lines = new TextEncoder().encode(`220-${"x".repeat(1000)}\r\n`.repeat(100));
+      (async () => {
+        for (;;) await writer.write(lines);
+      })().catch(() => {});
+    }
+  })().catch(() => {});
+  await rejects(() => plain(port).send(message), SmtpErrorCode.Protocol, "an endless reply");
+  endless.close();
+}
 {
   await rejects(() => plain(1).send(message), SmtpErrorCode.Connection, "nothing listening");
 }

@@ -694,6 +694,14 @@ They are **two layers, not two alternatives**, and the layering is the load-bear
 
 **Verification:** both algorithms are deterministic, so unit tests reproduce RFC 8463 Appendix A's two published signatures byte for byte from its keys (the RSA one PKCS#1), and its body hash; a verifier in the tests checks signatures made here, that relay changes (an added `Received`, refolding, trailing whitespace) keep them valid and that forgeries (a second `From`, an added `Cc`, a changed or extended body) do not; the protocol tests check both signatures on a sent and a raw message and a bad key failing before sending; Mailpit checks both on the message as the receiving server stored it.
 
+**Amendment (delivery, 2026-12-31; accepted):**
+
+- **A message the server may already have is never sent again.** The pool's retry covered any lost connection, so one lost between the end of the message and its `250` sent the message twice. That case is now `ERR_SMTP_UNCONFIRMED`, not permanent. **Rejected: retrying, as a mail server's queue does** — a queue is entitled to prefer a duplicate to a loss; a client library cannot know which its caller prefers.
+- **A stale pooled session is replaced however many are stale,** and whether the server hung up or said `421` first. Only a session opened for the message ends the attempt.
+- **`timeout` covers connecting, the TLS handshake and writing,** not only replies. A reply is capped at 64 KiB.
+- **`accessToken` may be a function,** called at each login. Tokens last about an hour and a transport as long as the program. **Rejected: refreshing the token here** — that is each provider's protocol, as decided above.
+- **`envelope` addresses are parsed like the message's,** and an empty `from` is `<>`. A string holding several addresses is refused rather than split: splitting on commas is wrong for quoted names.
+
 ---
 
 ### D135 — Tailwind CSS in `esdev`: the project's compiler, our scanner, the CSS pipeline we already have · *Proposed (2026-09-26)* · *extends D67*

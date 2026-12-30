@@ -26,6 +26,13 @@ const defaults = {
   // Close the connection after this many messages, as a server enforcing a
   // per-session limit or an idle disconnect would.
   dropAfter: Infinity,
+  // Take this message (counted over all sessions) and hang up instead of
+  // confirming it.
+  unconfirmed: 0,
+  // On these sessions (counted from 1), answer MAIL FROM by hanging up, or
+  // with 421 first.
+  dropOnMail: [],
+  goodbyeOnMail: [],
 };
 
 export async function startServer(options = {}) {
@@ -37,14 +44,14 @@ export async function startServer(options = {}) {
   (async () => {
     for await (const socket of server) {
       state.connections++;
-      session(socket, behaviour, state).catch(() => {});
+      session(socket, behaviour, state, state.connections).catch(() => {});
     }
   })().catch(() => {});
 
   return { ...state, state, close: () => server.close() };
 }
 
-async function session(socket, b, state) {
+async function session(socket, b, state, id) {
   const writer = socket.writable.getWriter();
   const encoder = new TextEncoder();
   const say = (line) => writer.write(encoder.encode(`${line}\r\n`));
@@ -70,6 +77,10 @@ async function session(socket, b, state) {
       await say("250 test.local");
     } else if (verb === "AUTH") {
       authed = await auth(line, b, say, lines, state);
+    } else if (verb === "MAIL" && (b.dropOnMail.includes(id) || b.goodbyeOnMail.includes(id))) {
+      if (b.goodbyeOnMail.includes(id)) await say("421 4.4.2 idle too long, closing");
+      await socket.close();
+      return;
     } else if (verb === "MAIL") {
       envelope = {
         from: /<([^>]*)>/.exec(line)?.[1],
@@ -104,6 +115,10 @@ async function session(socket, b, state) {
       }
       state.messages.push({ ...envelope, data: body.join("\r\n"), authed });
       envelope = null;
+      if (state.messages.length === b.unconfirmed) {
+        await socket.close();
+        return;
+      }
       await say(
         b.final === 250
           ? `250 2.0.0 queued as Q${state.messages.length}`

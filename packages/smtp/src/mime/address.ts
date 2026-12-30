@@ -24,7 +24,7 @@ export function parseAddress(input: AddressInput): Address {
   if (typeof input === "string") {
     const angle = /^\s*(.*?)\s*<([^<>]+)>\s*$/.exec(input);
     if (angle !== null) {
-      name = (angle[1] ?? "").replace(/^"(.*)"$/, "$1");
+      name = displayName(angle[1] ?? "", input);
       address = angle[2] ?? "";
     } else {
       address = input.trim();
@@ -39,6 +39,36 @@ export function parseAddress(input: AddressInput): Address {
   return { name, address: normalizeDomain(address) };
 }
 
+/** The name before `<address>`, out of its quotes and their escapes. */
+function displayName(text: string, input: string): string {
+  const quoted = /^"((?:[^"\\]|\\.)*)"$/.exec(text);
+  if (quoted !== null) return (quoted[1] ?? "").replace(/\\(.)/g, "$1");
+  // `a@x.io, B <b@y.io>` would otherwise be one recipient, B, with a strange
+  // name, and the other would never be told.
+  if (/[<>]/.test(text) || /@.*,/.test(text)) severalAddresses(input);
+  return text;
+}
+
+function severalAddresses(input: string): never {
+  invalid(`${JSON.stringify(input)} is more than one address — pass a list`);
+}
+
+/**
+ * The addresses the server is told, without names and with ASCII domains. An
+ * empty `from` is the null sender, `<>`, which a bounce or an automatic reply
+ * uses so that nothing answers it (RFC 5321 §4.5.5).
+ */
+export function parseEnvelope(envelope: { from: string; to: string[] }): {
+  from: string;
+  to: string[];
+} {
+  const from = envelope.from.trim();
+  return {
+    from: from === "" || from === "<>" ? "" : parseAddress(from).address,
+    to: [...new Set(envelope.to.map((address) => parseAddress(address).address))],
+  };
+}
+
 export function parseAddresses(input: AddressInput | AddressInput[] | undefined): Address[] {
   if (input === undefined) return [];
   return (Array.isArray(input) ? input : [input]).map(parseAddress);
@@ -49,7 +79,7 @@ export function parseAddresses(input: AddressInput | AddressInput[] | undefined)
  * a server is the authority on which addresses exist, and a client rejecting
  * a valid-but-unusual one is worse than letting the server say no. What is
  * refused here is only what would break the protocol line it is written into —
- * a line break, an angle bracket, whitespace — or has no `@` at all.
+ * a line break, an angle bracket, whitespace — or is not one address at all.
  */
 function checkAddress(address: string): void {
   if (/[\r\n]/.test(address))
@@ -57,6 +87,8 @@ function checkAddress(address: string): void {
   if (/[<>\s]/.test(address)) invalid(`${JSON.stringify(address)} is not an address`);
   const at = address.lastIndexOf("@");
   if (at <= 0 || at === address.length - 1) invalid(`${JSON.stringify(address)} is not an address`);
+  // Outside a quoted local part, neither can be in one address.
+  if (!address.startsWith('"') && /[,;@]/.test(address.slice(0, at))) severalAddresses(address);
 }
 
 /**
