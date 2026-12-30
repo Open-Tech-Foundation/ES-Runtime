@@ -984,7 +984,18 @@ async fn execute(bin: &'static str, config: Config) -> Result<(), RunError> {
         .with_env(env_overlay, options.env_override)
         .with_env_defaults(options.env_defaults.clone());
     if let Some(names) = config.scopes.get(&Capability::Env) {
-        system_process = system_process.with_env_allowlist(names.clone());
+        // A withheld variable reads as `undefined`, which looks like one nobody
+        // set. The operator, who did set it, is told (D308); the program is not.
+        system_process = system_process
+            .with_env_allowlist(names.clone())
+            .on_withheld_env(move |name| {
+                let name = name.escape_debug();
+                eprintln!(
+                    "{bin}: warning: the program read the environment variable {name}, which is \
+                     set but not granted, so it is undefined there. Add {name} to --allow-env \
+                     to grant it."
+                );
+            });
     }
     let process = Arc::new(system_process);
     // Filesystem view for runtime:fs: relative paths resolve under the entry's

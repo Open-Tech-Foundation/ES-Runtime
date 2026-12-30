@@ -840,6 +840,77 @@ fn allow_env_narrows_the_environment_to_the_named_variables() {
     assert!(s.contains("names ESRUN_SCOPE_PORT\n"), "{s}");
 }
 
+/// A variable that is set but not granted reads as `undefined`, which looks
+/// like one nobody set. The operator is told on stderr, once and by name; the
+/// value is not printed, and the program sees no difference (D308).
+#[test]
+fn reading_a_withheld_variable_warns_the_operator_once() {
+    let program = "-e=import { env } from 'runtime:process'; \
+         console.log(env.ESRUN_MISS_URL, env.ESRUN_MISS_URL, 'ESRUN_MISS_URL' in env, \
+           env.ESRUN_MISS_UNSET, env.ESRUN_MISS_PORT, 'ESRUN_MISS_IN' in env, \
+           Object.keys(env).join());";
+    let run = |grant: &str| {
+        let out = esrun()
+            .env("ESRUN_MISS_URL", "postgres://hunter2")
+            .env("ESRUN_MISS_IN", "x")
+            .env("ESRUN_MISS_PORT", "8080")
+            .env_remove("ESRUN_MISS_UNSET")
+            .args(["--deny-all", grant, program])
+            .output()
+            .expect("spawn esrun");
+        assert!(out.status.success(), "stderr: {}", stderr(&out));
+        (stdout(&out), stderr(&out))
+    };
+    let (out, err) = run("--allow-env=ESRUN_MISS_PORT");
+    assert_eq!(
+        out.trim(),
+        "undefined undefined false undefined 8080 false ESRUN_MISS_PORT"
+    );
+    assert_eq!(err.matches("esrun: warning:").count(), 2, "{err}");
+    assert!(err.contains("Add ESRUN_MISS_URL to --allow-env"), "{err}");
+    assert!(err.contains("Add ESRUN_MISS_IN to --allow-env"), "{err}");
+    assert!(!err.contains("ESRUN_MISS_UNSET"), "{err}");
+    assert!(!err.contains("hunter2"), "{err}");
+
+    // The whole environment granted withholds nothing, so nothing is said.
+    let (_, err) = run("--allow-env");
+    assert_eq!(err, "");
+}
+
+/// A worker that shares the host's environment is told of the same way, and one
+/// handed an `env` of its own is not: that is all the environment it has.
+#[test]
+fn a_workers_withheld_variable_warns_unless_its_env_was_handed_to_it() {
+    write(
+        "env_miss_worker.mjs",
+        "import { env } from 'runtime:process'; postMessage(String(env.ESRUN_MISS_WORKER));",
+    );
+    let run = |options: &str| {
+        let main = write(
+            &format!("env_miss_{}.mjs", options.len()),
+            &format!(
+                "const w = new Worker(new URL('./env_miss_worker.mjs', import.meta.url), {options}); \
+                 console.log(await new Promise((r) => {{ w.onmessage = (e) => r(e.data); }})); \
+                 w.terminate();"
+            ),
+        );
+        let out = esrun()
+            .env("ESRUN_MISS_WORKER", "set")
+            .args(["--allow-imports", "--allow-workers", "--allow-env=HOME"])
+            .arg(main)
+            .output()
+            .expect("spawn esrun");
+        assert_eq!(stdout(&out).trim(), "undefined", "stderr: {}", stderr(&out));
+        stderr(&out)
+    };
+    let shared = run("{ permissions: ['env'] }");
+    assert!(
+        shared.contains("Add ESRUN_MISS_WORKER to --allow-env"),
+        "{shared}"
+    );
+    assert_eq!(run("{ env: { OTHER: '1' } }"), "");
+}
+
 #[test]
 fn a_scoped_grant_still_reports_the_capability_as_granted() {
     // `has("env")` answers "is the door open", which it is — the narrowing is

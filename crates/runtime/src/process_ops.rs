@@ -117,6 +117,20 @@ pub(crate) fn install(
         .requires(Capability::Env),
     )?;
 
+    // A read of a name `process_env` did not include. It answers nothing: the
+    // host may tell its operator the variable is withheld, never the guest
+    // (D308).
+    let p = process.clone();
+    engine.register_op(
+        OpDecl::sync("process_env_missed", move |args| {
+            if let (Ok(proc), Some(Value::String(name))) = (require(&p), args.first()) {
+                proc.env_missed(name);
+            }
+            Ok(Value::Undefined)
+        })
+        .requires(Capability::Env),
+    )?;
+
     // Ungated (D65), where it used to require `Env`. The arguments are the
     // command line the user typed to start *this* program — the same line the
     // permission flags are on — not a read of host state the flags exist to

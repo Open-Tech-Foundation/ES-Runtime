@@ -1446,6 +1446,12 @@ impl es_runtime_providers::Process for WorkerProcess {
             None => self.inner.env(),
         }
     }
+    fn env_missed(&self, name: &str) {
+        // An `env` the parent handed over withholds nothing: it is all there is.
+        if self.env.is_none() {
+            self.inner.env_missed(name);
+        }
+    }
     fn provided_env(&self) -> Option<Vec<(String, String)>> {
         self.env.clone()
     }

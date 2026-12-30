@@ -77,6 +77,11 @@ until the API freeze (SPEC §14).
 
 ### Fixed
 
+- **A variable left out of `--allow-env=<names>` no longer goes missing in
+  silence (D308).** It still reads as `undefined`, and now `esrun` prints a
+  warning naming it on standard error, once, when the program reads it and it is
+  set. The program itself still cannot tell that it exists.
+
 - **A durable worker whose shard was lost comes back without `ERR_DB_BUSY`
   (D307).** The next call could open the worker's database while its last write
   was still being finished, and fail with "the database is locked by another

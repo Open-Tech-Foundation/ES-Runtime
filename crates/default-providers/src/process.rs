@@ -16,10 +16,13 @@
 //! after the overlay is merged, so a `--env-file` value is no way around it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use es_runtime_providers::{BoxFuture, Process, ProviderError, StdStream};
+
+/// Receives the name of a withheld variable the program read.
+type WithheldReport = Box<dyn Fn(&str) + Send + Sync>;
 
 /// A [`Process`] reading the host environment/cwd/platform, with caller-provided
 /// program arguments, an optional env overlay, and a recorded exit code.
@@ -44,6 +47,11 @@ pub struct SystemProcess {
     ///
     /// [`with_env_allowlist`]: SystemProcess::with_env_allowlist
     env_allow: Option<BTreeSet<String>>,
+    /// Told the first time a program reads a variable that is set and that
+    /// `env_allow` leaves out.
+    on_withheld: Option<WithheldReport>,
+    /// The withheld names not reported yet; `None` until the first miss.
+    unreported: Mutex<Option<Vec<String>>>,
     exit: Arc<ExitCell>,
 }
 
@@ -63,6 +71,8 @@ impl SystemProcess {
             env_override: false,
             env_defaults: Vec::new(),
             env_allow: None,
+            on_withheld: None,
+            unreported: Mutex::new(None),
             exit: Arc::new(ExitCell::default()),
         }
     }
@@ -111,6 +121,35 @@ impl SystemProcess {
         self.env_allow = Some(names.into_iter().map(Into::into).collect());
         self
     }
+
+    /// Calls `report` with the name of a variable the program read, when it is
+    /// set but [`with_env_allowlist`](Self::with_env_allowlist) withholds it —
+    /// once for each variable (D308). `report` is for the operator: nothing of
+    /// it may reach the program, which must not learn that the variable exists.
+    #[must_use]
+    pub fn on_withheld_env(mut self, report: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.on_withheld = Some(Box::new(report));
+        self
+    }
+
+    /// The names that are set and that the allowlist leaves out.
+    fn withheld(&self) -> Vec<String> {
+        let Some(allow) = &self.env_allow else {
+            return Vec::new();
+        };
+        merge_env(
+            std::env::vars(),
+            &self.env_overlay,
+            self.env_override,
+            &self.env_defaults,
+            None,
+            cfg!(windows),
+        )
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| !allow.iter().any(|a| same_name(a, name, cfg!(windows))))
+        .collect()
+    }
 }
 
 impl Process for SystemProcess {
@@ -123,6 +162,23 @@ impl Process for SystemProcess {
             self.env_allow.as_ref(),
             cfg!(windows),
         )
+    }
+
+    fn env_missed(&self, name: &str) {
+        let Some(report) = &self.on_withheld else {
+            return;
+        };
+        let found = {
+            let mut unreported = self.unreported.lock().unwrap_or_else(|e| e.into_inner());
+            let names = unreported.get_or_insert_with(|| self.withheld());
+            names
+                .iter()
+                .position(|n| same_name(n, name, cfg!(windows)))
+                .map(|at| names.swap_remove(at))
+        };
+        if let Some(name) = found {
+            report(&name);
+        }
     }
 
     fn args(&self) -> Vec<String> {
@@ -504,6 +560,32 @@ mod tests {
             .with_env(vec![(key.into(), "v".into())], false)
             .with_env_allowlist(["ESRUN_TEST_EXACT", "ESRUN_TEST_EXACT_KEY_2"]);
         assert_eq!(get(&p.env(), key), None);
+    }
+
+    /// Only a variable that is set and left out is reported, and once: one that
+    /// is not set reads as `undefined` truthfully.
+    #[test]
+    fn a_withheld_variable_is_reported_once_when_read() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        let (kept, withheld) = ("ESRUN_TEST_MISS_KEPT", "ESRUN_TEST_MISS_WITHHELD");
+        let p = SystemProcess::new(vec![])
+            .with_env(
+                vec![(kept.into(), "a".into()), (withheld.into(), "b".into())],
+                false,
+            )
+            .with_env_allowlist([kept, "ESRUN_TEST_MISS_GRANTED_UNSET"])
+            .on_withheld_env(move |name| log.lock().unwrap().push(name.to_string()));
+        for name in [
+            kept,
+            withheld,
+            withheld,
+            "ESRUN_TEST_MISS_UNSET",
+            "ESRUN_TEST_MISS_GRANTED_UNSET",
+        ] {
+            p.env_missed(name);
+        }
+        assert_eq!(*seen.lock().unwrap(), [withheld]);
     }
 
     #[test]

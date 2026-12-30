@@ -275,6 +275,11 @@ on Linux and macOS, ignoring case on Windows, where `--allow-env=PATH` grants
 the variable the OS spells `Path`. Windows holds one variable per name whatever
 its case, so a grant still reaches exactly one variable.
 
+When a program reads a variable that is set but not in the list, it gets
+`undefined`, and esrun prints a warning naming the variable on standard error,
+once for each. The value is not printed, and the program cannot see the warning.
+A variable that is not set gives no warning.
+
 <Callout type="note" title="A scoped grant is still a grant">
   `--allow-env=HOME` reports `permissions.has("env") === true`. The capability
   is what opens the door; the list is what the provider then declines to hand

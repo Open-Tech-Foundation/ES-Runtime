@@ -72,8 +72,9 @@ function unmask(value) {
 // module evaluation would fix it before a worker's arguments arrive.
 //
 // `nameOf(target, key)` maps a key to the one the target holds it under —
-// identity for everything but `env` on Windows (D195).
-function seeded(target, fill, onWrite, nameOf = (_t, k) => k) {
+// identity for everything but `env` on Windows (D195). `onMiss(key)` hears of a
+// read of a name the target does not have.
+function seeded(target, fill, onWrite, nameOf = (_t, k) => k, onMiss) {
   let done = false;
   const seed = () => {
     if (done) return;
@@ -85,12 +86,22 @@ function seeded(target, fill, onWrite, nameOf = (_t, k) => k) {
   // Every trap that can observe or mutate the target seeds first, so the value
   // is indistinguishable from one built eagerly.
   return new Proxy(target, {
-    get: (t, k, r) => (seed(), Reflect.get(t, nameOf(t, k), r)),
+    get: (t, k, r) => {
+      seed();
+      const name = nameOf(t, k);
+      if (onMiss !== undefined && !(name in t)) onMiss(k);
+      return Reflect.get(t, name, r);
+    },
     set: (t, k, v, r) => (
       seed(),
       Reflect.set(t, nameOf(t, k), onWrite === undefined ? v : onWrite(k, v), r)
     ),
-    has: (t, k) => (seed(), Reflect.has(t, nameOf(t, k))),
+    has: (t, k) => {
+      seed();
+      const found = Reflect.has(t, nameOf(t, k));
+      if (onMiss !== undefined && !found) onMiss(k);
+      return found;
+    },
     deleteProperty: (t, k) => (seed(), Reflect.deleteProperty(t, nameOf(t, k))),
     ownKeys: (t) => (seed(), Reflect.ownKeys(t)),
     getOwnPropertyDescriptor: (t, k) => {
@@ -146,18 +157,28 @@ function envName(target, key) {
   return Object.keys(target).find((name) => name.toUpperCase() === upper) ?? key;
 }
 
+// Whether `env` is the host's, which may withhold variables, rather than one a
+// parent handed over, which is all there is.
+let envIsHosts = false;
+
 const env = seeded({}, (target) => {
   // A worker its parent handed an `env` reads that, and needs no capability for
   // it: those values came from the parent, which already held them. Everyone
   // else reads the host environment, which does need `Env` — the call below is
   // the one that throws when it was not granted.
   const provided = ops.process_env_provided();
-  for (const [key, value] of provided ?? ops.process_env()) {
+  const pairs = provided ?? ops.process_env();
+  envIsHosts = provided === null;
+  for (const [key, value] of pairs) {
     // Masked by the same key convention either way. A parent that unwrapped a
     // Secret to pass it on does not thereby unmask it for the worker.
     target[envName(target, key)] = toEnvValue(key, value);
   }
-}, toEnvValue, envName);
+}, toEnvValue, envName, (key) => {
+  // `undefined` is all the program learns. A host that withholds the variable
+  // (`--allow-env=<names>`) tells whoever started it (D308).
+  if (envIsHosts && typeof key === "string") ops.process_env_missed(key);
+});
 
 // What actually gets stored for an assignment to `env`, applied to the host
 // snapshot *and* to anything written later.

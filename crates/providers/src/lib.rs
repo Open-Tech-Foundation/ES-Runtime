@@ -553,6 +553,15 @@ pub trait Process: Send + Sync {
     /// Environment as `(name, value)` pairs — a snapshot taken at first read.
     fn env(&self) -> Vec<(String, String)>;
 
+    /// The program read `name`, and [`env`](Self::env) does not hold it.
+    ///
+    /// For a host that withholds variables to tell its **operator** so (D308).
+    /// It returns nothing on purpose: whether the host has the variable is what
+    /// the program was not granted.
+    fn env_missed(&self, name: &str) {
+        let _ = name;
+    }
+
     /// Program arguments (the user args, excluding the runtime binary and the
     /// entry script / `-e` code), in order.
     fn args(&self) -> Vec<String>;
