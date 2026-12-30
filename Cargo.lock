@@ -3203,6 +3203,8 @@ dependencies = [
 [[package]]
 name = "otf-http-client"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "673cf354321d31346b9b94ba6dec21b16bbb2cd9ae009f4ad3cae482a29e629c"
 dependencies = [
  "bytes",
  "futures-util",
@@ -3216,6 +3218,8 @@ dependencies = [
 [[package]]
 name = "otf-http-net"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cff68a3ee4f15b26c22ad3dbdbe5efee6b239c3876980bd34b6917a8b29c142e"
 dependencies = [
  "aws-lc-rs",
  "rustls",
@@ -3228,10 +3232,14 @@ dependencies = [
 [[package]]
 name = "otf-http-proto"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68b6c6f728a747f7aa75794d70034c7927cb8cc191c8f2c4e37aa17ca6123766"
 
 [[package]]
 name = "otf-http-server"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d632710a7e80710827e1d34e57814dfef4a8052aab1e991d757f69bed532208"
 dependencies = [
  "bytes",
  "futures-util",
@@ -3244,6 +3252,8 @@ dependencies = [
 [[package]]
 name = "otf-http-ws"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "642fc6c601e61f6766643d06d93f1c3f4238f7b56adf2fbf6ee4a83811f21f64"
 dependencies = [
  "aws-lc-rs",
  "bytes",

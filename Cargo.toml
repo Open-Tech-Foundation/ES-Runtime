@@ -265,12 +265,12 @@ zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2
 es-runtime-common = { path = "crates/common", version = "0.52.0" }
 es-runtime-bson = { path = "crates/bson", version = "0.52.0" }
 es-runtime-json = { path = "crates/json", version = "0.52.0" }
-# OTF HTTP (../HTTP), linked until its 0.1.0 release (M5), then from crates.io.
-otf-http-proto = { path = "../HTTP/crates/otf-http-proto", version = "0.1.0" }
-otf-http-net = { path = "../HTTP/crates/otf-http-net", version = "0.1.0" }
-otf-http-ws = { path = "../HTTP/crates/otf-http-ws", version = "0.1.0" }
-otf-http-client = { path = "../HTTP/crates/otf-http-client", version = "0.1.0" }
-otf-http-server = { path = "../HTTP/crates/otf-http-server", version = "0.1.0" }
+# OTF HTTP: the HTTP, TLS and WebSocket stack shared with the OTF browser.
+otf-http-proto = "0.1.0"
+otf-http-net = "0.1.0"
+otf-http-ws = "0.1.0"
+otf-http-client = "0.1.0"
+otf-http-server = "0.1.0"
 es-runtime-engine = { path = "crates/engine", version = "0.52.0" }
 es-runtime-providers = { path = "crates/providers", version = "0.52.0" }
 es-runtime = { path = "crates/runtime", version = "0.52.0" }

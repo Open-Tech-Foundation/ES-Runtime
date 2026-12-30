@@ -39,7 +39,7 @@ until the API freeze (SPEC §14).
   `--tls-profile` work as before. `fetch`, the `--otel` exporter and esdev's
   downloads use `otf-http-client`; `runtime:http`'s HTTP/1.1 and HTTP/2
   connections are served by `otf-http-server`, and WebSocket connections run
-  on `otf-http-ws`. ES-Runtime's own `es-runtime-http` crate is removed; its
+  on `otf-http-ws`. They come from crates.io at 0.1.0. ES-Runtime's own `es-runtime-http` crate is removed; its
   protocol code, tests, fuzz targets and HPACK corpus live in OTF HTTP. What a program can notice:
   - `fetch` offers and decodes **Zstandard**: `Accept-Encoding` is now
     `gzip, deflate, br, zstd`.
