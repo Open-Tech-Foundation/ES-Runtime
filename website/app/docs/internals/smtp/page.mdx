@@ -212,11 +212,11 @@ the same machine: over a network, the round trips decide the speed.
 | A reply without end | stops: `ERR_SMTP_PROTOCOL` | stops: `EPROTOCOL` |
 | Two addresses in one string | refused | sent to 2 |
 | A line break in the subject | refused | sent, adding no recipient |
-| Small messages, 50 at once over two sessions | 11,292/s | 4,156/s |
-| Peak memory, one small message | 34 MiB | 76 MiB |
-| Peak memory, one 30 MB attachment | 404 MiB | 89 MiB |
+| Small messages, 50 at once over two sessions | 10,215/s | 3,739/s |
+| Peak memory, one small message | 32 MiB | 74 MiB |
+| Peak memory, one 30 MB attachment | 83 MiB | 87 MiB |
 
-<sub>`bench/smtp/run.mjs`, median of 5, Linux x64, 2026-12-30: esrun-smtp at `5f498dae` on esrun 0.52.0, nodemailer 11.4.1 on Node.js 26.15.0.</sub>
+<sub>`bench/smtp/run.mjs`, median of 5, Linux x64, 2026-12-30: esrun-smtp at `d0fadfb0` on esrun 0.52.0, nodemailer 11.4.1 on Node.js 26.15.0.</sub>
 
 {/* END bench:smtp */}
 
