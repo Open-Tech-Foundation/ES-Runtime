@@ -1,10 +1,10 @@
-# CI for the JavaScript in this repo: the database drivers
-# (packages/postgres, packages/mysql, packages/mongodb, packages/redis, packages/valkey) and the pure-JS half of
-# `runtime:serialization` (crates/runtime/js).
+# CI for the JavaScript in this repo: the npm packages (the database drivers and
+# the network clients under packages/), the `esdev create` templates, and the
+# pure-JS half of `runtime:serialization` (crates/runtime/js).
 #
-# Split out of ci.yml so it can be skipped when nothing here changed. These jobs
-# cost two V8-linked builds and four service containers, and they used to run on
-# every push — including a docs-only change, where they can tell you nothing.
+# Split out of ci.yml so it can be skipped when nothing here changed. `esrun` is
+# built once and shared: a new package needs a server and a step, not another
+# build — and a small client goes in the `clients` job rather than its own.
 #
 # On a pull request or push to main they run only when the JavaScript, its
 # tooling, or the runtime surface they exercise actually changed. A change to
@@ -65,6 +65,8 @@ jobs:
             echo "js=false" >> "$GITHUB_OUTPUT"
           fi
 
+  # Biome over the JS packages (config: biome.json). Formatting and lint in one
+  # pass — `biome check` is what `tsr lint` runs locally.
   biome:
     name: biome (lint + format)
     needs: changes
@@ -81,19 +83,12 @@ jobs:
       - run: tsr install
       - run: tsr lint:ci
 
-  # The PostgreSQL driver (packages/postgres). Two halves, deliberately.
-  #
-  # The unit tests need no database: a wire codec is checkable on its own, and
-  # the cases worth pinning — a message split across three chunks, a quoted NULL
-  # inside an array, RFC 7677's published SCRAM vectors — are precisely the ones
-  # a live server will not produce on demand. The integration tests need a real
-  # server, because the point of the package is that it speaks to one.
   # The pure-JS half of `runtime:serialization` (the Protobuf implementation) is
   # written in TypeScript under crates/runtime/js and bundled into the embedded
   # module. Its own test suite is not reachable from `cargo test`, so without
   # this job the largest hand-written JS subsystem in the repo gates on nothing.
   js:
-    name: js (test + bundle)
+    name: js (test + bundle + typecheck)
     needs: changes
     if: needs.changes.outputs.js == 'true'
     runs-on: ubuntu-latest
@@ -113,6 +108,9 @@ jobs:
       # until a behaviour bug. Rebuild and require the tree to be unchanged.
       - run: tsr build
       - run: git diff --exit-code -- crates/runtime/src/runtime_modules/serialization.js crates/dev-cli/src/dom/std-color.js
+      # After build: the Valkey package is checked against the Redis package's
+      # built declarations.
+      - run: tsr typecheck
 
   # Every template `esdev create` writes, created with its real dependencies and
   # then typechecked, tested, built and served — the first five minutes of a
@@ -141,11 +139,35 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - run: tsr test:templates
 
-  # Biome over the JS packages (config: biome.json). Formatting and lint in one
-  # pass — `biome check` is what `tsr lint` runs locally.
+  # The `esrun` every job below tests with, built once. Each used to build its
+  # own, which was half of its time. The debug binary, not release: these tests
+  # check behaviour rather than speed. Its debug information is dropped, which
+  # is most of its size and only adds line numbers to a Rust backtrace.
+  esrun:
+    name: build esrun
+    needs: changes
+    if: needs.changes.outputs.js == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # rust-cache drops V8's prebuilt library but keeps its build state;
+      # the action explains, and makes cargo fetch the library again.
+      - uses: ./.github/actions/refetch-v8
+      - uses: ./.github/actions/setup-tsr
+      - run: tsr build:esrun
+      - run: strip --strip-debug -o "$RUNNER_TEMP/esrun" target/debug/esrun
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: esrun-debug
+          path: ${{ runner.temp }}/esrun
+          if-no-files-found: error
+          retention-days: 1
+
+  # The PostgreSQL driver (packages/postgres), against a real server.
   postgres:
     name: postgres driver
-    needs: changes
+    needs: [changes, esrun]
     if: needs.changes.outputs.js == 'true'
     runs-on: ubuntu-latest
     services:
@@ -163,35 +185,11 @@ jobs:
           --health-retries 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # rust-cache drops V8's prebuilt library but keeps its build state;
-      # the action explains, and makes cargo fetch the library again.
-      - uses: ./.github/actions/refetch-v8
-      # The debug binary, not release: these tests check behaviour rather than
-      # speed, and a release build of v8 is not worth the minutes here.
-      - uses: ./.github/actions/setup-tsr
-      - uses: ./.github/actions/setup-esdev
-      - run: tsr build:esrun
-      - run: tsr install
-      - run: tsr build
-      # After build: the Valkey package is checked against the Redis package's
-      # built declarations.
-      - run: tsr typecheck
-      - run: tsr test:protocol
-        env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
+      - uses: ./.github/actions/setup-driver
       - run: tsr test:postgres
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           PG_URL: postgres://postgres:esrun@127.0.0.1:5432/esrun_test?sslmode=disable
       - run: tsr test:postgres-pooler
-        env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
       # The ORM adapters also run on CockroachDB. Started by hand, because a
       # service cannot be given the command it needs.
       - name: Start CockroachDB
@@ -205,17 +203,14 @@ jobs:
           exit 1
       - run: tsr test:drizzle
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           PG_URL: postgres://postgres:esrun@127.0.0.1:5432/esrun_test?sslmode=disable
           COCKROACH_URL: postgres://root@127.0.0.1:26257/defaultdb?sslmode=disable
       - run: tsr test:prisma
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           PG_URL: postgres://postgres:esrun@127.0.0.1:5432/esrun_test?sslmode=disable
           COCKROACH_URL: postgres://root@127.0.0.1:26257/defaultdb?sslmode=disable
       - run: tsr test:kysely
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           PG_URL: postgres://postgres:esrun@127.0.0.1:5432/esrun_test?sslmode=disable
           COCKROACH_URL: postgres://root@127.0.0.1:26257/defaultdb?sslmode=disable
 
@@ -225,7 +220,7 @@ jobs:
   # plaintext), and the suite runs unchanged against MariaDB locally.
   mysql:
     name: mysql driver
-    needs: changes
+    needs: [changes, esrun]
     if: needs.changes.outputs.js == 'true'
     runs-on: ubuntu-latest
     services:
@@ -253,50 +248,27 @@ jobs:
           --health-retries 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # rust-cache drops V8's prebuilt library but keeps its build state;
-      # the action explains, and makes cargo fetch the library again.
-      - uses: ./.github/actions/refetch-v8
-      - uses: ./.github/actions/setup-tsr
-      - uses: ./.github/actions/setup-esdev
-      - run: tsr build:esrun
-      - run: tsr install
-      - run: tsr build
-      # After build: the Valkey package is checked against the Redis package's
-      # built declarations.
-      - run: tsr typecheck
+      - uses: ./.github/actions/setup-driver
       - run: tsr test:mysql
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           MYSQL_URL: mysql://root:esrun@127.0.0.1:3306/esrun_test?ssl-mode=DISABLED&allowPublicKeyRetrieval=true
       - run: tsr test:drizzle
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           MYSQL_URL: mysql://root:esrun@127.0.0.1:3306/?ssl-mode=DISABLED&allowPublicKeyRetrieval=true
       - run: tsr test:prisma
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           MYSQL_URL: mysql://root:esrun@127.0.0.1:3306/?ssl-mode=DISABLED&allowPublicKeyRetrieval=true
       - run: tsr test:kysely
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           MYSQL_URL: mysql://root:esrun@127.0.0.1:3306/?ssl-mode=DISABLED&allowPublicKeyRetrieval=true
       - run: tsr test:drizzle
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           MYSQL_URL: mysql://root:esrun@127.0.0.1:3307/?ssl-mode=DISABLED&allowPublicKeyRetrieval=true
       - run: tsr test:prisma
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           MYSQL_URL: mysql://root:esrun@127.0.0.1:3307/?ssl-mode=DISABLED&allowPublicKeyRetrieval=true
       - run: tsr test:kysely
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           MYSQL_URL: mysql://root:esrun@127.0.0.1:3307/?ssl-mode=DISABLED&allowPublicKeyRetrieval=true
 
   # The MongoDB driver (packages/mongodb, the runtime's built-in driver), against
@@ -307,7 +279,7 @@ jobs:
   # three-member replica set (test/replica-set.sh) runs the replica-set tests.
   mongodb:
     name: mongodb driver (${{ matrix.mongo }})
-    needs: changes
+    needs: [changes, esrun]
     if: needs.changes.outputs.js == 'true'
     runs-on: ubuntu-latest
     strategy:
@@ -338,30 +310,7 @@ jobs:
           docker run -d --name with-auth -p 27018:27017 -e MONGO_INITDB_ROOT_USERNAME=root \
             -e MONGO_INITDB_ROOT_PASSWORD=esrun mongo:${{ matrix.mongo }}
       - if: steps.kernel.outputs.runs == 'true'
-        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - if: steps.kernel.outputs.runs == 'true'
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - if: steps.kernel.outputs.runs == 'true'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # rust-cache drops V8's prebuilt library but keeps its build state;
-      # the action explains, and makes cargo fetch the library again.
-      - if: steps.kernel.outputs.runs == 'true'
-        uses: ./.github/actions/refetch-v8
-      - if: steps.kernel.outputs.runs == 'true'
-        uses: ./.github/actions/setup-tsr
-      - if: steps.kernel.outputs.runs == 'true'
-        uses: ./.github/actions/setup-esdev
-      - if: steps.kernel.outputs.runs == 'true'
-        run: tsr build:esrun
-      - if: steps.kernel.outputs.runs == 'true'
-        run: tsr install
-      - if: steps.kernel.outputs.runs == 'true'
-        run: tsr build
-      - if: steps.kernel.outputs.runs == 'true'
-        run: tsr typecheck
+        uses: ./.github/actions/setup-driver
       # The image restarts mongod after creating the root user; wait until both
       # servers answer. Asked from inside each container, so a probe neither
       # starts a container of its own nor depends on host networking; on a
@@ -387,7 +336,6 @@ jobs:
       - if: steps.kernel.outputs.runs == 'true'
         run: tsr test:mongodb
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           MONGODB_URL: mongodb://127.0.0.1:27017/esrun_test
           MONGODB_AUTH_URL: mongodb://root:esrun@127.0.0.1:27018/
       # mongodb+srv:// against the seedlist suite's public DNS records, which
@@ -399,8 +347,6 @@ jobs:
         run: echo "MONGODB_SRV_CA=$(packages/mongodb/test/srv-replica-set.sh ${{ matrix.mongo }})" >> "$GITHUB_ENV"
       - if: steps.kernel.outputs.runs == 'true'
         run: tsr test:mongodb-srv
-        env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
 
   # The Redis driver (packages/redis). Split the same way as the PostgreSQL job
   # above, for the same reason — but it needs three servers rather than one,
@@ -413,7 +359,7 @@ jobs:
   # arguments after it.
   redis:
     name: redis driver
-    needs: changes
+    needs: [changes, esrun]
     if: needs.changes.outputs.js == 'true'
     runs-on: ubuntu-latest
     services:
@@ -430,25 +376,7 @@ jobs:
         working-directory: packages/redis
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # rust-cache drops V8's prebuilt library but keeps its build state;
-      # the action explains, and makes cargo fetch the library again.
-      - uses: ./.github/actions/refetch-v8
-      # The debug binary, not release: these tests check behaviour rather than
-      # speed, and a release build of v8 is not worth the minutes here.
-      - uses: ./.github/actions/setup-tsr
-      - uses: ./.github/actions/setup-esdev
-      - run: tsr build:esrun
-      - run: tsr install
-      - run: tsr build
-      # After build: the Valkey package is checked against the Redis package's
-      # built declarations.
-      - run: tsr typecheck
+      - uses: ./.github/actions/setup-driver
 
       # The password-protected server, for the handshake half. A failed `HELLO`
       # has to be told apart from a wrong password, and only a server that wants
@@ -487,12 +415,8 @@ jobs:
       - name: start the sentinel deployment
         run: ./test/sentinel-server.sh >> "$GITHUB_ENV"
 
-      - run: tsr test:protocol
-        env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
       - run: tsr test:redis
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           REDIS_URL: redis://127.0.0.1:6379
           REDIS_AUTH_URL: redis://:esrun@127.0.0.1:6380
 
@@ -503,7 +427,7 @@ jobs:
   # the same scripts, started from the Valkey image.
   valkey:
     name: valkey driver (${{ matrix.image }})
-    needs: changes
+    needs: [changes, esrun]
     if: needs.changes.outputs.js == 'true'
     runs-on: ubuntu-latest
     strategy:
@@ -527,25 +451,7 @@ jobs:
         working-directory: packages/redis
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # rust-cache drops V8's prebuilt library but keeps its build state;
-      # the action explains, and makes cargo fetch the library again.
-      - uses: ./.github/actions/refetch-v8
-      # The debug binary, not release: these tests check behaviour rather than
-      # speed, and a release build of v8 is not worth the minutes here.
-      - uses: ./.github/actions/setup-tsr
-      - uses: ./.github/actions/setup-esdev
-      - run: tsr build:esrun
-      - run: tsr install
-      - run: tsr build
-      # After build: the Valkey package is checked against the Redis package's
-      # built declarations.
-      - run: tsr typecheck
+      - uses: ./.github/actions/setup-driver
 
       # The password-protected server, for the handshake half. A failed `HELLO`
       # has to be told apart from a wrong password, and only a server that wants
@@ -586,85 +492,57 @@ jobs:
 
       - run: tsr test:redis
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           REDIS_URL: redis://127.0.0.1:6379
           REDIS_AUTH_URL: redis://:esrun@127.0.0.1:6380
       - run: tsr test:valkey
         env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
           VALKEY_URL: valkey://127.0.0.1:6379
 
-  # The S3 client: the signer against the AWS test suite, the client against a
-  # fake S3, and the end-to-end suite against RustFS. Started by its script
-  # rather than as a service container, so the job uses the same pinned image
-  # and generated secret a developer does — redirected into $GITHUB_ENV for the
-  # reason the Redis job gives: a server that never came up fails the step.
-  s3:
-    name: s3 client
-    needs: changes
+  # The network clients, one after another: each suite takes seconds, so a job
+  # apiece would be mostly setup. Each runs its unit tests against a scripted
+  # server and then end to end against a real one, started by its own script so
+  # the job uses the image and settings a developer does. The settings are
+  # assigned before they are evaluated: a server that never came up then fails
+  # the step, where it would otherwise skip the tests that need it.
+  #
+  # One client's failure does not hide the others' results.
+  clients:
+    name: clients (s3, smtp, rabbitmq, mqtt, nats)
+    needs: [changes, esrun]
     if: needs.changes.outputs.js == 'true'
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: packages/s3
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # rust-cache drops V8's prebuilt library but keeps its build state;
-      # the action explains, and makes cargo fetch the library again.
-      - uses: ./.github/actions/refetch-v8
-      - uses: ./.github/actions/setup-tsr
-      - uses: ./.github/actions/setup-esdev
-      - run: tsr build:esrun
-      - run: tsr install
-      - run: tsr build
-      - run: tsr typecheck
-      - name: start the S3 server
-        run: ./test/s3-server.sh --plain >> "$GITHUB_ENV"
-      - run: tsr test:s3
-        env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
-
-  # The SMTP client: against a scripted server, and end to end against Mailpit
-  # with a certificate from a private authority. The script prints `export`
-  # lines, one of them a multi-line PEM, so it is evaluated in the step that
-  # uses it rather than redirected into $GITHUB_ENV.
-  smtp:
-    name: smtp client
-    needs: changes
-    if: needs.changes.outputs.js == 'true'
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: packages/smtp
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # rust-cache drops V8's prebuilt library but keeps its build state;
-      # the action explains, and makes cargo fetch the library again.
-      - uses: ./.github/actions/refetch-v8
-      - uses: ./.github/actions/setup-tsr
-      - uses: ./.github/actions/setup-esdev
-      - run: tsr build:esrun
-      - run: tsr install
-      - run: tsr build
-      - run: tsr typecheck
-      # Assigned before it is evaluated, so a server that never came up fails
-      # the step instead of skipping the tests that need it.
-      - name: test against Mailpit
+      - id: setup
+        uses: ./.github/actions/setup-driver
+      - name: s3
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
-          settings="$(./test/mailpit-server.sh)"
+          settings="$(packages/s3/test/s3-server.sh)"
+          eval "$settings"
+          tsr test:s3
+      - name: smtp
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          settings="$(packages/smtp/test/mailpit-server.sh)"
           eval "$settings"
           tsr test:smtp
-        env:
-          ESRUN: ${{ github.workspace }}/target/debug/esrun
+      - name: rabbitmq
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          settings="$(packages/rabbitmq/test/rabbitmq-server.sh)"
+          eval "$settings"
+          tsr test:rabbitmq
+      - name: mqtt
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          settings="$(packages/mqtt/test/mosquitto-server.sh)"
+          eval "$settings"
+          tsr test:mqtt
+      - name: nats
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          settings="$(packages/nats/test/nats-server.sh)"
+          eval "$settings"
+          tsr test:nats
