@@ -6176,3 +6176,20 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 **Rejected:** *a table of what each browser supports,* to remove more fallbacks. It is out of date as soon as it is written, to save a few bytes.
 
 **Consequences:** a stylesheet that repeats a property with different values is slightly larger.
+
+### D313 — Decorators compile, and a file means the same however it is run · *Accepted (2026-12-31)* · *replaces esdev's refusal of decorators*
+
+**Context:** no engine has decorators or `accessor` fields. esdev refused decorators in a run and compiled `accessor` with code of its own, because the compiler lowered only TypeScript's older form. A build did neither: it left both in its output, and it did compile the older form when `tsconfig.json` asked for it, which a run refused. Oxc 0.164 compiles the standard form.
+
+**Decision:**
+- **Standard decorators always compile,** in JavaScript as well as TypeScript. The bundler alone compiles them only when `tsconfig.json` names a target.
+- **`experimentalDecorators` is honoured in a run as in a build,** with `emitDecoratorMetadata` and `useDefineForClassFields`, through the bundler's own reading of the tsconfig. The two forms are called with different arguments, so a run that compiled one as the other would test different code from the code that ships.
+- **The helpers come from the copy inside the bundler,** for a run too. They are never looked up in `node_modules`, and a library build carries them.
+- **`esrun` still compiles nothing.**
+
+**Rejected:**
+- *Keeping esdev's own `accessor` compiler.* The compiler now does it, including the computed and private names ours refused.
+- *Writing the helpers into this repository.* A second copy could differ from the one a bundle gets.
+- *Applying `useDefineForClassFields` to every file in a run.* A build does; a run does so only for a file with decorators, or a project on the older ones. Doing it everywhere changes how existing tests run and belongs in a decision of its own.
+
+**Consequences:** a JavaScript file that contains both `class` and `@` is parsed to see whether it uses decorators, and is still loaded unchanged when it does not. The proposal is not final, so its behaviour can change with the compiler.

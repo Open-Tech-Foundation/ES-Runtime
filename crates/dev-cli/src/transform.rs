@@ -46,6 +46,9 @@ pub struct TypeStripper {
     /// What `import.meta.env` is replaced with, as a JSON object — `esdev
     /// test`'s, compiled in as a bundle's is (D226). `None` leaves it alone.
     import_meta_env: Option<String>,
+    /// Finds the tsconfig a file is under, for how its decorators and class
+    /// fields compile. `None` compiles standard decorators.
+    tsconfig: Option<std::sync::Arc<crate::alias::Aliases>>,
 }
 
 /// Replaces `import.meta.env` with an object, as a bundler's `define` does:
@@ -257,8 +260,8 @@ fn contains_jsx(program: &oxc::ast::ast::Program<'_>) -> bool {
     found.0
 }
 
-/// The message for the first decorator in a program, if it has one.
-fn first_decorator(program: &oxc::ast::ast::Program<'_>) -> Option<String> {
+/// Whether a program uses decorators or `accessor` fields, which no engine has.
+fn uses_decorators(program: &oxc::ast::ast::Program<'_>) -> bool {
     use oxc::ast_visit::Visit;
 
     #[derive(Default)]
@@ -268,228 +271,14 @@ fn first_decorator(program: &oxc::ast::ast::Program<'_>) -> Option<String> {
         fn visit_decorator(&mut self, _it: &oxc::ast::ast::Decorator<'a>) {
             self.0 = true;
         }
+        fn visit_accessor_property(&mut self, _it: &oxc::ast::ast::AccessorProperty<'a>) {
+            self.0 = true;
+        }
     }
 
     let mut found = Found::default();
     found.visit_program(program);
-    found.0.then(unsupported_decorators)
-}
-
-/// Lowers class auto-accessors — `accessor x = 1` — into what they are defined
-/// to be: a private field, and the getter and setter pair that reads it.
-///
-/// V8 has not shipped the keyword (it belongs to the decorators proposal), and
-/// neither has the transformer this build uses, so without this a file carrying
-/// one dies in the engine with `Unexpected identifier` and no idea which line
-/// meant what. The rewrite runs before semantic analysis, so scopes and symbols
-/// are built from the result.
-///
-/// A computed or private key is refused rather than guessed at: `accessor [k]`
-/// has to evaluate its key exactly once, which needs a temporary in the class's
-/// scope.
-struct LowerAccessors<'a> {
-    allocator: &'a oxc::allocator::Allocator,
-    /// The program's own counter, so a node made here is numbered as one of its.
-    node_ids: oxc::syntax::node::NodeIdCounter<'a>,
-    /// Whether anything was actually rewritten.
-    lowered: bool,
-    /// What could not be lowered, reported instead of miscompiled.
-    refused: Option<String>,
-}
-
-impl<'a> oxc::ast_visit::VisitMut<'a> for LowerAccessors<'a> {
-    fn visit_class(&mut self, class: &mut oxc::ast::ast::Class<'a>) {
-        use oxc::allocator::Vec as ArenaVec;
-        use oxc::ast::ast::*;
-        use oxc::ast::builder::AstBuilder;
-        use oxc::span::SPAN;
-
-        oxc::ast_visit::walk_mut::walk_class(self, class);
-        if !class
-            .body
-            .body
-            .iter()
-            .any(|element| matches!(element, ClassElement::AccessorProperty(_)))
-        {
-            return;
-        }
-        let builder = AstBuilder::from_counter(self.allocator, self.node_ids);
-        let mut lowered: ArenaVec<'a, ClassElement<'a>> = ArenaVec::new_in(&builder);
-        let elements = std::mem::replace(&mut class.body.body, ArenaVec::new_in(&builder));
-        for element in elements {
-            let ClassElement::AccessorProperty(accessor) = element else {
-                lowered.push(element);
-                continue;
-            };
-            let accessor = accessor.unbox();
-            if !accessor.decorators.is_empty() {
-                self.refused = Some(unsupported_decorators());
-                return;
-            }
-            let name = match &accessor.key {
-                PropertyKey::StaticIdentifier(ident) => ident.name,
-                _ => {
-                    self.refused = Some(
-                        "this file has an `accessor` whose name is computed or private, which \
-                         esdev does not compile yet. A plain `accessor name = …` does."
-                            .to_string(),
-                    );
-                    return;
-                }
-            };
-            // The backing field's name cannot collide with a private name the
-            // class already has, and it is not observable: a private field is
-            // reachable only from inside the class body.
-            let backing = oxc::str::Ident::from_str_in(&format!("{name}_accessor"), &builder);
-            lowered.push(ClassElement::new_property_definition(
-                SPAN,
-                PropertyDefinitionType::PropertyDefinition,
-                ArenaVec::new_in(&builder),
-                PropertyKey::new_private_identifier(SPAN, backing, &builder),
-                None,
-                accessor.value,
-                accessor.r#static,
-                false,
-                false,
-                false,
-                false,
-                false,
-                None,
-                &builder,
-            ));
-            let read = Expression::new_private_field_expression(
-                SPAN,
-                Expression::new_this_expression(SPAN, &builder),
-                PrivateIdentifier::new(SPAN, backing, &builder),
-                false,
-                &builder,
-            );
-            let getter = Function::boxed(
-                SPAN,
-                FunctionType::FunctionExpression,
-                None,
-                false,
-                false,
-                false,
-                None,
-                None,
-                FormalParameters::boxed(
-                    SPAN,
-                    FormalParameterKind::FormalParameter,
-                    ArenaVec::new_in(&builder),
-                    None,
-                    &builder,
-                ),
-                None,
-                Some(FunctionBody::boxed(
-                    SPAN,
-                    ArenaVec::new_in(&builder),
-                    oxc::allocator::Vec::from_array_in(
-                        [Statement::new_return_statement(SPAN, Some(read), &builder)],
-                        &builder,
-                    ),
-                    &builder,
-                )),
-                &builder,
-            );
-            lowered.push(ClassElement::new_method_definition(
-                SPAN,
-                MethodDefinitionType::MethodDefinition,
-                ArenaVec::new_in(&builder),
-                PropertyKey::new_static_identifier(SPAN, name, &builder),
-                getter,
-                MethodDefinitionKind::Get,
-                accessor.r#static,
-                false,
-                false,
-                None,
-                &builder,
-            ));
-            let written = oxc::str::Ident::from_str_in("value", &builder);
-            let assign = Expression::new_assignment_expression(
-                SPAN,
-                AssignmentOperator::Assign,
-                AssignmentTarget::new_private_field_expression(
-                    SPAN,
-                    Expression::new_this_expression(SPAN, &builder),
-                    PrivateIdentifier::new(SPAN, backing, &builder),
-                    false,
-                    &builder,
-                ),
-                Expression::new_identifier(SPAN, written, &builder),
-                &builder,
-            );
-            let setter = Function::boxed(
-                SPAN,
-                FunctionType::FunctionExpression,
-                None,
-                false,
-                false,
-                false,
-                None,
-                None,
-                FormalParameters::boxed(
-                    SPAN,
-                    FormalParameterKind::FormalParameter,
-                    oxc::allocator::Vec::from_array_in(
-                        [FormalParameter::new(
-                            SPAN,
-                            ArenaVec::new_in(&builder),
-                            BindingPattern::new_binding_identifier(SPAN, written, &builder),
-                            None,
-                            None,
-                            false,
-                            None,
-                            false,
-                            false,
-                            &builder,
-                        )],
-                        &builder,
-                    ),
-                    None,
-                    &builder,
-                ),
-                None,
-                Some(FunctionBody::boxed(
-                    SPAN,
-                    ArenaVec::new_in(&builder),
-                    oxc::allocator::Vec::from_array_in(
-                        [Statement::new_expression_statement(SPAN, assign, &builder)],
-                        &builder,
-                    ),
-                    &builder,
-                )),
-                &builder,
-            );
-            lowered.push(ClassElement::new_method_definition(
-                SPAN,
-                MethodDefinitionType::MethodDefinition,
-                ArenaVec::new_in(&builder),
-                PropertyKey::new_static_identifier(SPAN, name, &builder),
-                setter,
-                MethodDefinitionKind::Set,
-                accessor.r#static,
-                false,
-                false,
-                None,
-                &builder,
-            ));
-        }
-        class.body.body = lowered;
-        self.lowered = true;
-    }
-}
-
-/// What to say when a file uses decorators.
-pub fn unsupported_decorators() -> String {
-    "this file uses decorators, which esdev does not compile yet.\n\n\
-     They are a stage-3 proposal the engine has not shipped, and the compiler \
-     this build uses lowers only TypeScript's older, experimental form — which \
-     is not the one a modern library is written in. Until it lands, a class \
-     that needs one can say the same thing in plain JavaScript: a static \
-     `properties` or `observedAttributes` in place of `@property`, and \
-     `customElements.define(name, Class)` in place of `@customElement`."
-        .to_string()
+    found.0
 }
 
 /// The `@jsx…` pragmas in a source's comments, in the order they appear.
@@ -553,6 +342,56 @@ impl TypeStripper {
         self
     }
 
+    /// Compiles decorators and class fields the way each file's tsconfig says,
+    /// as a build does.
+    #[must_use]
+    pub fn configured_by(mut self, tsconfig: std::sync::Arc<crate::alias::Aliases>) -> Self {
+        self.tsconfig = Some(tsconfig);
+        self
+    }
+
+    /// How the classes of the file at `path` compile (D313).
+    ///
+    /// Standard decorators, unless the file's tsconfig asks for TypeScript's
+    /// older ones, and class fields the way that tsconfig says, which is what
+    /// a decorator on a field works through. The merge is the bundler's own,
+    /// so a class is the same one in a run and in a build.
+    fn class_options(&self, path: &Path, decorated: bool) -> Result<TransformOptions, String> {
+        let base = rolldown_common::BundlerTransformOptions {
+            decorator: Some(rolldown_common::DecoratorOptions {
+                lower: Some(true),
+                ..rolldown_common::DecoratorOptions::default()
+            }),
+            ..rolldown_common::BundlerTransformOptions::default()
+        };
+        let tsconfig = self
+            .tsconfig
+            .as_ref()
+            .and_then(|tsconfig| tsconfig.tsconfig_of(path))
+            .filter(|found| {
+                decorated || found.compiler_options.experimental_decorators == Some(true)
+            });
+        let options = match tsconfig {
+            None => base,
+            Some(tsconfig) => {
+                let (merged, _) = rolldown_common::merge_tsconfig(base, &tsconfig, false);
+                rolldown_common::BundlerTransformOptions {
+                    decorator: merged.decorator,
+                    assumptions: merged.assumptions,
+                    typescript: merged.typescript.map(|typescript| {
+                        rolldown_common::TypeScriptOptions {
+                            remove_class_fields_without_initializer: typescript
+                                .remove_class_fields_without_initializer,
+                            ..rolldown_common::TypeScriptOptions::default()
+                        }
+                    }),
+                    ..rolldown_common::BundlerTransformOptions::default()
+                }
+            }
+        };
+        TransformOptions::try_from(options)
+    }
+
     /// A stripper that imports `modules` before `entry` runs.
     ///
     /// **Prepended, and on the entry's own first line.** A setup file exists to
@@ -578,6 +417,7 @@ impl TypeStripper {
             )),
             jsx: JsxSettings::default(),
             import_meta_env: None,
+            tsconfig: None,
         }
     }
 
@@ -770,10 +610,10 @@ impl TypeStripper {
         // `mock.module` calls resolved from this file, and hoisted above its
         // imports when they are at its top level (D101).
         let source = crate::module_mocks::rewrite(&source, Path::new(path)).unwrap_or(source);
-        // A plain `.js` is left alone unless it might hold an auto-accessor,
-        // which the engine cannot parse. The word is the trigger, not the
-        // answer: the parse below decides, and a file that turns out to have
-        // none is returned byte for byte as it always was.
+        // A plain `.js` is left alone unless it might hold a decorator or an
+        // auto-accessor, which the engine cannot parse. The text is the
+        // trigger, not the answer: the parse below decides, and a file that
+        // turns out to have neither is returned byte for byte.
         let module_type = module_type
             .filter(|kind| matches!(*kind, "js" | "jsx" | "ts" | "tsx"))
             // An `-e` snippet runs under the synthetic `[eval]` id, which
@@ -793,7 +633,9 @@ impl TypeStripper {
             .import_meta_env
             .as_ref()
             .filter(|_| source.contains("import.meta.env"));
-        if javascript && !source.contains("accessor") && env_text.is_none() {
+        let may_decorate =
+            source.contains("class") && (source.contains('@') || source.contains("accessor"));
+        if javascript && !may_decorate && env_text.is_none() {
             return Ok((
                 if prelude.is_empty() {
                     source
@@ -825,26 +667,7 @@ impl TypeStripper {
         }
         let mut program = parsed.program;
 
-        // Decorators and auto-accessors, neither of which the engine has: one
-        // is refused with what to write instead, the other is lowered into the
-        // private field and accessor pair it is defined to be.
-        if let Some(decorator) = first_decorator(&program) {
-            return Err(decorator);
-        }
-        let lowered = {
-            use oxc::ast_visit::VisitMut;
-            let mut lowering = LowerAccessors {
-                allocator: &allocator,
-                node_ids: program.next_node_id,
-                lowered: false,
-                refused: None,
-            };
-            lowering.visit_program(&mut program);
-            if let Some(refused) = lowering.refused {
-                return Err(refused);
-            }
-            lowering.lowered
-        };
+        let decorated = uses_decorators(&program);
         let replaced = match env_text {
             None => false,
             Some(object) => {
@@ -863,9 +686,9 @@ impl TypeStripper {
                 replacing.replaced
             }
         };
-        // The word was in a comment or a name, so this is the ordinary
+        // The text was in a comment or a name, so this is the ordinary
         // JavaScript file it was before: hand back the bytes, not a reprint.
-        if javascript && !lowered && !replaced {
+        if javascript && !decorated && !replaced {
             return Ok((
                 if prelude.is_empty() {
                     source
@@ -890,6 +713,7 @@ impl TypeStripper {
             .semantic
             .into_scoping();
 
+        let mut options = self.class_options(path, decorated)?;
         let settings = self.jsx.with_pragmas(&source);
         let Some(jsx) = settings.options() else {
             // Only a file that actually contains JSX is refused; a `.jsx` that
@@ -897,7 +721,7 @@ impl TypeStripper {
             if contains_jsx(&program) {
                 return Err(unconfigured_jsx());
             }
-            let result = Transformer::new(&allocator, path, &TransformOptions::default())
+            let result = Transformer::new(&allocator, path, &options)
                 .build_with_scoping(scoping, &mut program);
             if let Some(error) = first_error(&result.diagnostics, path, &source) {
                 return Err(error);
@@ -905,10 +729,7 @@ impl TypeStripper {
             let (code, map) = print(&program, path, registration);
             return Ok((format!("{prelude}{code}"), map));
         };
-        let options = TransformOptions {
-            jsx,
-            ..TransformOptions::default()
-        };
+        options.jsx = jsx;
         let result =
             Transformer::new(&allocator, path, &options).build_with_scoping(scoping, &mut program);
         if let Some(error) = first_error(&result.diagnostics, path, &source) {
@@ -1302,10 +1123,8 @@ mod tests {
         assert!(out.contains("h(\"div\""), "{out}");
     }
 
-    /// The keyword belongs to the decorators proposal, which V8 has not shipped
-    /// — so a file carrying one used to die in the engine on `Unexpected
-    /// identifier`, naming nothing. TypeScript, Babel and SWC all lower it, and
-    /// a Lit suite of 4,000 lines could not be loaded without it.
+    /// No engine has the keyword, so a file carrying one would stop in V8 on
+    /// `Unexpected identifier`, naming nothing.
     #[test]
     fn an_auto_accessor_becomes_a_field_and_a_pair() {
         let out = strip(
@@ -1316,31 +1135,38 @@ mod tests {
         assert!(!out.contains("accessor value"), "{out}");
         assert!(out.contains("get value()"), "{out}");
         assert!(out.contains("set value("), "{out}");
-        assert!(out.contains("#value_accessor"), "{out}");
         // The static one keeps its `static`, on all three members.
         assert_eq!(out.matches("static").count(), 3, "{out}");
     }
 
     #[test]
-    fn a_javascript_file_with_an_accessor_is_compiled_after_all() {
-        // `.js` is normally returned byte for byte, and still is when the word
-        // turns out to be a comment or a name rather than the keyword.
-        let out = strip("app.js", "export class Box { accessor value = 1; }").unwrap();
-        assert!(out.contains("get value()"), "{out}");
-        let untouched = "// accessor is only a word here\nexport const accessor = 1;\n";
+    fn a_javascript_file_is_compiled_only_for_what_the_engine_lacks() {
+        let accessor = strip("app.js", "export class Box { accessor value = 1; }").unwrap();
+        assert!(accessor.contains("get value()"), "{accessor}");
+        let decorated = strip("app.js", "const d = (v) => v;\n@d class Box {}").unwrap();
+        assert!(!decorated.contains("@d"), "{decorated}");
+        // The same text as comments and names is not either of them.
+        let untouched = "/** @param accessor of a class */\nexport const accessor = 'a@b.class';\n";
         assert_eq!(strip("app.js", untouched).unwrap(), untouched);
     }
 
     #[test]
-    fn decorators_are_refused_by_name() {
-        // Guessing is not an option: the transformer this build uses lowers
-        // only TypeScript's older form, which is not what a modern library is
-        // written in, and compiling one as the other would change what runs.
-        let err = strip("app.ts", "@tag class Box {}").unwrap_err();
-        assert!(err.contains("decorators"), "{err}");
-        assert!(err.contains("customElements.define"), "{err}");
-        let member = strip("app.ts", "class Box { @logged run() {} }").unwrap_err();
-        assert!(member.contains("decorators"), "{member}");
+    fn a_standard_decorator_compiles_to_helper_calls() {
+        let out = strip("app.ts", "const d = (v: any) => v;\n@d export class Box {}").unwrap();
+        assert!(!out.contains("@d"), "{out}");
+        assert!(
+            out.contains("@oxc-project/runtime/helpers/decorateElement"),
+            "{out}"
+        );
+    }
+
+    /// Standard decorators have no parameter form; only TypeScript's older
+    /// ones do, and the file's tsconfig has to ask for those.
+    #[test]
+    fn a_parameter_decorator_is_refused_where_it_is_written() {
+        let err = strip("app.ts", "class Box {\n  run(@d x: number) {}\n}").unwrap_err();
+        assert!(err.contains("ecorator"), "{err}");
+        assert!(err.contains(":2:"), "{err}");
     }
 
     #[test]

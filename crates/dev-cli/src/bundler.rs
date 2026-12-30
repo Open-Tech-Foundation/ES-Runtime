@@ -667,12 +667,11 @@ pub fn translate(
             _ => TreeshakeOptions::default(),
         },
         transform: Some(rolldown_common::BundlerTransformOptions {
-            // Left as written. The bundler would compile standard decorators
-            // when the project's tsconfig.json names a target, and a module run
-            // unbundled refuses them, so what a file means would depend on how
-            // it was run and on a setting that is TypeScript's.
+            // Always compiled, as a module run unbundled is (D313): no engine
+            // has them. The bundler alone would leave them as written unless
+            // the project's tsconfig.json names a target.
             decorator: Some(rolldown_common::DecoratorOptions {
-                lower: Some(false),
+                lower: Some(true),
                 ..rolldown_common::DecoratorOptions::default()
             }),
             ..jsx_transform(&options.jsx_settings, options.jsx.refresh).unwrap_or_default()

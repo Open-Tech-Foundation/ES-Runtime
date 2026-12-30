@@ -318,7 +318,8 @@ pub(crate) async fn launch(
                     ..es_runtime_cli_common::args::RunOptions::default()
                 },
                 transform: Some(Arc::new(Recording {
-                    inner: crate::transform::TypeStripper::new(),
+                    inner: crate::transform::TypeStripper::new()
+                        .configured_by(Arc::clone(&resolution.alias)),
                     files: Arc::clone(&recorded),
                 })),
                 // A plugin is source somebody is editing, like everything else
@@ -326,8 +327,9 @@ pub(crate) async fn launch(
                 bundler_style_resolution: true,
                 package_converter: Some(resolution.converter),
                 specifier_alias: Some(resolution.alias),
-                // The plugins themselves are not put through the plugins.
-                module_hooks: None,
+                // The plugins themselves are not put through the plugins; what
+                // compiling one calls is all it needs.
+                module_hooks: Some(Arc::new(crate::helpers::Helpers)),
                 extensions: crate::guest::extensions_hosting(hosted),
                 observer: None,
                 inspector: None,

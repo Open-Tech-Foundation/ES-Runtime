@@ -69,6 +69,8 @@ rolldown_error.workspace = true
 tokio-rustls.workspace = true
 # The vocabulary a hot update is assembled in. See the workspace manifest.
 rolldown_utils.workspace = true
+# The helpers compiled decorators call, for a module run unbundled.
+rolldown_plugin_oxc_runtime.workspace = true
 oxc_resolver.workspace = true
 rustc-hash.workspace = true
 # Which shard a test file falls in, by the hash Jest and Vitest shard with.

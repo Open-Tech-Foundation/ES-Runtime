@@ -47,6 +47,15 @@ pub struct Aliases {
     named: bool,
 }
 
+impl std::fmt::Debug for Aliases {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Aliases")
+            .field("project", &self.project)
+            .field("root", &self.root)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Aliases {
     /// `tsconfig` names the one file to read, when looking would find none
     /// ([`crate::settings::Source::tsconfig`]); `None` finds the tsconfig that
@@ -97,9 +106,10 @@ impl Aliases {
         })
     }
 
-    /// `tsconfig.json`'s mapping for `specifier`, written in `importer`.
-    fn tsconfig_alias(&self, specifier: &str, importer: &Path) -> Option<String> {
-        if importer
+    /// The `tsconfig.json` that applies to `file`, as the build decides it:
+    /// none for an installed package's, and none from outside the project.
+    pub fn tsconfig_of(&self, file: &Path) -> Option<std::sync::Arc<oxc_resolver::TsConfig>> {
+        if file
             .components()
             .any(|part| part.as_os_str() == "node_modules")
         {
@@ -111,14 +121,19 @@ impl Aliases {
         {
             return None;
         }
-        let tsconfig = self.resolver.find_tsconfig(importer).ok()??;
+        let tsconfig = self.resolver.find_tsconfig(file).ok()??;
         if let Some(root) = &self.root
             && !self.named
             && !tsconfig.path().starts_with(root)
         {
             return None;
         }
-        tsconfig
+        Some(tsconfig)
+    }
+
+    /// `tsconfig.json`'s mapping for `specifier`, written in `importer`.
+    fn tsconfig_alias(&self, specifier: &str, importer: &Path) -> Option<String> {
+        self.tsconfig_of(importer)?
             .resolve_path_alias_or_base_url(specifier)
             .iter()
             .find_map(|candidate| probe(candidate))

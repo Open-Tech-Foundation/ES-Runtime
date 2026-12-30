@@ -28,6 +28,13 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Added
 
+- **Decorators (D313).** Standard decorators compile in `esdev <file>`,
+  `esdev test`, `esdev start` and `esdev build`. A project whose `tsconfig.json`
+  sets `experimentalDecorators` gets TypeScript's older ones in all four, where
+  only a build compiled them. `accessor` fields with a computed or private name
+  compile too. **Fixed with it:** a build left standard decorators and
+  `accessor` fields in its output, which no engine runs.
+
 - **`esdev create` sets up a linter and formatter (D309).** Choose Oxc, Biome,
   ESLint with Prettier, or, in a project that uses Bun, `bun lint` and `bun fmt`.
   `--lint=<name>` answers it unattended; with no answer nothing is added. The

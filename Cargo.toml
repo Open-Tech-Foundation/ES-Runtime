@@ -359,6 +359,10 @@ rolldown_error = "=1.6.0"
 # do it. Already in the graph via rolldown itself, so this adds no crate. Pinned with it for the same reason
 # `rolldown_common` is: these are the types its signatures name.
 rolldown_utils = "=1.6.0"
+# The helpers compiled decorators call, which rolldown carries in the binary.
+# Named so a module run unbundled gets the copy a bundle does. Already in the
+# graph via rolldown; pinned with it.
+rolldown_plugin_oxc_runtime = "=1.6.0"
 # The resolver rolldown resolves with. `esdev` converts a CommonJS package it
 # is asked to load unbundled, and has to find the package the way `esdev build`
 # would before converting it — naming the resolver the bundler already uses

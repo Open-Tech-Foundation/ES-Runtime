@@ -66,6 +66,7 @@ mod dts;
 mod frame;
 mod global_setup;
 mod guest;
+mod helpers;
 mod html;
 mod import_policy;
 mod init;

@@ -36,7 +36,7 @@ use es_runtime_default_providers::ExtraConditions;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use es_runtime_cli_common::run::{SourceTransform, SpecifierAlias};
+use es_runtime_cli_common::run::SourceTransform;
 
 use crate::config::{PluginSpec, Project, Start, Target, TestSettings};
 use crate::transform::{JsxSettings, TypeStripper};
@@ -432,13 +432,16 @@ impl Source {
     /// the one way `esdev` assembles one, so a setting the project states
     /// reaches every run or none.
     pub async fn run_config(&self, run: Run) -> Result<es_runtime_cli_common::Config, String> {
-        let stripper = run.stripper.compiling_jsx(self.jsx.clone());
+        let resolution = self.resolution(crate::resolve::unbundled(&run.site));
+        let stripper = run
+            .stripper
+            .compiling_jsx(self.jsx.clone())
+            .configured_by(Arc::clone(&resolution.alias));
         // The passes a build would run, so a module means the same thing
         // unbundled (D148): the plugins' and esdev's own `resolve`, `load` and
         // `transform`, then the compiler.
         let pipeline = crate::unbundled::pipeline(self, &run.site, Arc::new(stripper)).await?;
         let transform: Arc<dyn SourceTransform> = pipeline.clone();
-        let resolution = self.resolution(crate::resolve::unbundled(&run.site));
         Ok(es_runtime_cli_common::Config {
             source: run.source,
             args: run.args,
@@ -470,7 +473,7 @@ impl Source {
 
 /// The loader hooks a project's unbundled runs share.
 pub struct Resolution {
-    pub alias: Arc<dyn SpecifierAlias>,
+    pub alias: Arc<crate::alias::Aliases>,
     pub converter: Arc<dyn es_runtime_cli_common::run::PackageConverter>,
     /// The packages the project loads from outside it, as its own modules load
     /// (D234, D303).
