@@ -52,6 +52,12 @@ until the API freeze (SPEC §14).
 
 ### Fixed
 
+- **A durable worker whose shard was lost comes back without `ERR_DB_BUSY`
+  (D307).** The next call could open the worker's database while its last write
+  was still being finished, and fail with "the database is locked by another
+  writer", most often on a slow disk. That call, `delete()` and `shutdown()` now
+  wait for the write.
+
 - **A timer waits its whole delay when other work ran before it (D304).**
   `setTimeout(fn, 50)` after 100 ms of work in the same turn fired at once, and
   so could a program's first timer, the first tick of `setInterval`, and

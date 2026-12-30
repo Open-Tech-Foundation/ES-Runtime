@@ -6067,3 +6067,13 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - *Writing the sources in ASCII.* It holds until the next em dash, and keeps the comments in every isolate.
 
 **Consequences:** `toString()` of a built-in function shows no comments. A regular expression directly after `)`, `]` or `}` is not supported in these files. The code cache for a user's own program is a separate matter, not decided here.
+
+### D307 — A lost shard's workers finish closing before their files are opened again · *Accepted (2026-12-30)* · *amends D122*
+
+**Context:** a call that followed a lost shard sometimes failed with `ERR_DB_BUSY`, "the database is locked by another writer", most often on a slow disk. The databases are the host's, not the shard's. When a shard is lost the host drops its workers and closes their connections, which first finishes any write in flight. An eviction leaves its closing where the next open waits for it; a lost shard did not, so the next call opened a second connection beside the first. If the write outlasted the retries, about 0.4 s, the call failed. If the open got in first, the new worker would have kept a copy of the state from before that write.
+
+**Decision:** every closing is recorded in the one place, however it began, and everything that touches the file waits for it: the next open, `delete()` and `shutdown()`. A transaction the shard had open is rolled back before its connection closes.
+
+**Rejected: more retries.** They hide the error on a disk fast enough and do nothing about the stale copy.
+
+**Consequences:** the first call after a lost shard may wait for the lost worker's last write, which is the time it needs to be right. No API changes. Tested by ending a shard with a 30 MB write in flight, which failed every time before.

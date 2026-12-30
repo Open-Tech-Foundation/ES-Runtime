@@ -1890,9 +1890,12 @@ class LiveWorker {
     if (this.closing) return this.closing;
     this.controller.abort(error);
     // A transaction the shard had open is rolled back: nobody is left to end it.
-    this.remoteTx?.fail(error);
+    const tx = this.remoteTx;
+    tx?.fail(error);
     this.remoteTx = null;
     this.closing = (async () => {
+      // The rollback is statements on this connection, so it ends first.
+      await tx?.done.catch(() => {});
       try {
         await this.state.close();
       } catch {
@@ -2326,7 +2329,22 @@ async function evictIdle() {
 // is the *next* materialization opening a second connection to the same file
 // while the first is still flushing, so the closing is left where the opener
 // looks for it.
-const closing = new Map();
+//
+// The same holds however the closing began. A worker whose shard died may still
+// have its last write in flight, and a second connection opened beside it was
+// refused as locked, or read the state from before that write (D307).
+const closing = new Map(); // key -> promise
+
+function leaveClosing(k, done) {
+  const entry = handled(done).then(
+    () => {},
+    () => {},
+  );
+  closing.set(k, entry);
+  void entry.then(() => {
+    if (closing.get(k) === entry) closing.delete(k);
+  });
+}
 
 async function evict(worker, reason) {
   const k = key(worker.cls, worker.id);
@@ -2338,12 +2356,8 @@ async function evict(worker, reason) {
       await touch(worker.cls, worker.id, worker.state.bytes);
     }
   })();
-  closing.set(k, handled(done));
-  try {
-    await done;
-  } finally {
-    if (closing.get(k) === done) closing.delete(k);
-  }
+  leaveClosing(k, done);
+  await done;
 }
 
 // Writes the catalog's copy of a worker's alarm. `early` is the first of the two
@@ -2408,7 +2422,7 @@ async function materialize(cls, id) {
 
   const starting = (async () => {
     const db = await registryDb();
-    await closing.get(k)?.catch(() => {});
+    await closing.get(k);
     await evictIdle();
 
     const name = storageName(cls);
@@ -2723,6 +2737,8 @@ class DurableWorker {
     const db = await registryDb();
     const held = live.get(key(this, id));
     if (held) await evict(held, "deleted");
+    // Or closing already: idle, or its shard was lost.
+    else await closing.get(key(this, id));
     closeOwned(key(this, id), "deleted");
     const file = fileKey(id);
     const dir = `${registry.dir}/${name}/${file.slice(0, 2)}`;
@@ -3034,12 +3050,19 @@ async function hostSide(shard, message) {
       }
       return collection[message.op](...message.args);
     }
-    case "tx-begin":
+    case "tx-begin": {
       if (worker.remoteTx !== null) {
         throw new TypeError("a transaction is already open on this durable worker");
       }
-      worker.remoteTx = await state.remoteTransaction();
+      const tx = await state.remoteTransaction();
+      if (shard.dead) {
+        // Lost while it began: `abandon` had no transaction to end.
+        tx.fail?.(new DurableError("this shard is gone", DurableErrorCode.ShardLost));
+        return null;
+      }
+      worker.remoteTx = tx;
       return null;
+    }
     case "tx-end": {
       const tx = worker.remoteTx;
       worker.remoteTx = null;
@@ -3102,7 +3125,8 @@ function loseShard(shard, error) {
   shard.waiting.clear();
   for (const [key, worker] of shard.workers) {
     if (live.get(key) === worker) live.delete(key);
-    worker.abandon(lost);
+    // One already closing is an eviction's, which has left it there itself.
+    if (worker.closing === null) leaveClosing(key, worker.abandon(lost));
   }
   shard.workers.clear();
   try {
@@ -4137,6 +4161,9 @@ async function shutdown() {
     // One at a time, not `Promise.all`: closing a database checkpoints its WAL,
     // and the engine has been seen to panic when many do so at once.
     for (const worker of [...live.values()]) await evict(worker, "shutdown");
+    // And the ones already on their way out, whose files this process still
+    // holds: the directory is not given up until they are.
+    await Promise.all(closing.values());
     for (const owner of [...ownedSockets.keys()]) closeOwned(owner, "shutdown");
     if (registry) await registry.db.close();
     for (const shard of shards?.workers ?? []) {

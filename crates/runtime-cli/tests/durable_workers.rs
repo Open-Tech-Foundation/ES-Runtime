@@ -1648,6 +1648,26 @@ const SHARDED: &str = r#"
         setTimeout(() => { throw new Error("boom"); });
         await new Promise((r) => setTimeout(r, 100));
       }
+      // Sends a write that takes the host a while to commit, and ends the shard
+      // before it can have.
+      async flood(keys) {
+        const page = "x".repeat(100_000);
+        this.state.setMany(Object.fromEntries(Array.from({ length: keys }, (_, i) => ["k" + i, page])));
+        setTimeout(() => { throw new Error("boom"); });
+        await new Promise(() => {});
+      }
+      async flooded() { return this.state.keys({ prefix: "k" }).length; }
+      async crashInTransaction() {
+        await this.state.transaction(async () => {
+          await this.state.set("halfway", 1);
+          await this.state.collection("lines").insert({ id: "halfway", qty: 1 });
+          setTimeout(() => { throw new Error("boom"); });
+          await new Promise(() => {});
+        });
+      }
+      async halfway() {
+        return [this.state.has("halfway"), await this.state.collection("lines").count()].join(" ");
+      }
       async stop(reason) { this.state.set("stopped", reason); }
       async stopped() { return this.state.get("stopped") ?? "never"; }
       async signalled() { return this.ctx.signal.aborted; }
@@ -1881,6 +1901,89 @@ fn a_shard_that_crashes_loses_only_the_call_in_flight() {
            await shutdown();"#,
     );
     assert_eq!(ok(&out).trim(), "ERR_DURABLE_SHARD_LOST true\nkept");
+}
+
+/// The database of a worker whose shard died is still finishing its last write
+/// when the next call arrives (D307). The replacement waits for it: opening the
+/// file beside it was refused as locked, or read the state from before it.
+#[test]
+fn a_replacement_waits_for_the_lost_workers_last_write() {
+    let base = sharded("shard-handover");
+    let out = run_sharded(
+        &base,
+        "app.mjs",
+        1,
+        r#"configure({ stateLimit: 64 * 1024 * 1024 });
+           const c = Cart.get("c");
+           await c.add("before");
+           try { await c.flood(300); console.log("returned"); } catch (e) { console.log(e.code); }
+           console.log(await c.flooded(), await c.add("after"));
+           await shutdown();"#,
+    );
+    assert_eq!(ok(&out).trim(), "ERR_DURABLE_SHARD_LOST\n300 2");
+}
+
+/// Deleting a worker waits for the same write, so what is deleted stays so.
+#[test]
+fn deleting_a_worker_whose_shard_died_leaves_nothing_behind() {
+    let base = sharded("shard-lost-delete");
+    let out = run_sharded(
+        &base,
+        "app.mjs",
+        1,
+        r#"configure({ stateLimit: 64 * 1024 * 1024 });
+           const c = Cart.get("c");
+           await c.add("before");
+           try { await c.flood(300); console.log("returned"); } catch (e) { console.log(e.code); }
+           console.log(await Cart.delete("c"), await c.flooded(), await c.add("new"));
+           await shutdown();"#,
+    );
+    assert_eq!(ok(&out).trim(), "ERR_DURABLE_SHARD_LOST\ntrue 0 1");
+}
+
+/// `shutdown()` gives the directory up, so it too waits: the directory can be
+/// used again at once, and the write is there.
+#[test]
+fn shutdown_waits_for_a_lost_workers_last_write() {
+    let base = sharded("shard-lost-shutdown");
+    let out = run_sharded(
+        &base,
+        "app.mjs",
+        1,
+        r#"configure({ stateLimit: 64 * 1024 * 1024 });
+           const c = Cart.get("c");
+           try { await c.flood(300); console.log("returned"); } catch (e) { console.log(e.code); }
+           await shutdown();
+           console.log(await c.flooded());
+           await shutdown();"#,
+    );
+    assert_eq!(ok(&out).trim(), "ERR_DURABLE_SHARD_LOST\n300");
+}
+
+/// A transaction the shard had open when it died is rolled back, and holds up
+/// nothing afterwards.
+#[test]
+fn a_transaction_open_when_the_shard_dies_is_rolled_back() {
+    let base = sharded("shard-lost-tx");
+    let out = run_sharded(
+        &base,
+        "app.mjs",
+        1,
+        r#"const c = Cart.get("c");
+           await c.add("before");
+           for (let i = 0; i < 3; i++) {
+             try { await c.crashInTransaction(); console.log("returned"); }
+             catch (e) { console.log(e.code); }
+             console.log(await c.halfway(), await c.add("after"));
+           }
+           await shutdown();"#,
+    );
+    assert_eq!(
+        ok(&out).trim(),
+        "ERR_DURABLE_SHARD_LOST\nfalse 0 2\n\
+         ERR_DURABLE_SHARD_LOST\nfalse 0 3\n\
+         ERR_DURABLE_SHARD_LOST\nfalse 0 4"
+    );
 }
 
 /// A worker on a shard reaches other workers — and `list`/`delete` — through
