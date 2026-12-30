@@ -106,9 +106,16 @@ fn reply(query: &[u8], over_tcp: bool) -> Option<Vec<u8>> {
 /// Before each real reply over UDP it sends one with the wrong id, which a
 /// resolver must ignore.
 fn dns_server() -> u16 {
-    let udp = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let port = udp.local_addr().unwrap().port();
-    let tcp = TcpListener::bind(("127.0.0.1", port)).unwrap();
+    // The kernel picks a free UDP port, but the same TCP port may be taken by
+    // another test running at the same time; pick again until both are ours.
+    let (udp, port, tcp) = (0..100)
+        .find_map(|_| {
+            let udp = UdpSocket::bind("127.0.0.1:0").ok()?;
+            let port = udp.local_addr().ok()?.port();
+            let tcp = TcpListener::bind(("127.0.0.1", port)).ok()?;
+            Some((udp, port, tcp))
+        })
+        .expect("a port free on both UDP and TCP");
     thread::spawn(move || {
         let mut buffer = [0u8; 1500];
         loop {
