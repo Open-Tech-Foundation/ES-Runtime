@@ -15,3 +15,10 @@ build-cli = "build --release -p es-runtime-cli"
 build-dev = "build --release -p es-runtime-dev-cli"
 # Build the whole workspace (library + CLI), optimized
 build-all = "build --release --workspace"
+
+# x86-64 builds are for x86-64-v3, which includes AVX2: the processors the
+# install page names. For every x86-64 target, so releases, tests and benchmarks
+# run the same code. A RUSTFLAGS variable replaces this rather than adding to
+# it, so a command that sets one repeats the option.
+[target.'cfg(target_arch = "x86_64")']
+rustflags = ["-C", "target-cpu=x86-64-v3"]

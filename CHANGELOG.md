@@ -33,6 +33,12 @@ until the API freeze (SPEC §14).
 
 ### Changed
 
+- **Breaking: on x86-64, a processor with AVX2 is required** (x86-64-v3: Intel
+  Core from 2013, AMD from 2015). On an older one `esrun` stops with an illegal
+  instruction error. A virtual machine may need its processor type set to the
+  host's. Any 64-bit ARM processor works. See
+  [Requirements](https://esrun.opentechf.org/docs/install#requirements).
+
 - **HTTP, TLS and WebSocket run on OTF HTTP's crates** (`otf-http-*`), the stack
   ES-Runtime and the OTF browser now share. TLS (server, client and the trust
   store) comes from `otf-http-net`; `--tls-ca`, `--tls-crl` and
@@ -76,6 +82,9 @@ until the API freeze (SPEC §14).
   module's URL, line and column.
 
 ### Fixed
+
+- **`install.ps1` installs `esrun` on Windows arm64.** It refused, saying there
+  was no such build; there is one.
 
 - **A variable left out of `--allow-env=<names>` no longer goes missing in
   silence (D308).** It still reads as `undefined`, and now `esrun` prints a

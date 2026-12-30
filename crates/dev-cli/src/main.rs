@@ -25,6 +25,7 @@
 //! `--flag=value` — a value is never a separate argument — and esdev's flags
 //! come **before** the script, since everything after it belongs to the script.
 
+#![forbid(unsafe_code)]
 // A CLI's whole job is to talk to the terminal.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 

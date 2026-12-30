@@ -75,8 +75,11 @@ COPY --from=ghcr.io/open-tech-foundation/esrun:latest /usr/local/bin/esrun /usr/
 The base needs glibc 2.39 or newer and nothing more: `esrun` links only the C
 runtime, and it carries its own TLS trust roots, so `ca-certificates` is not
 required for outbound HTTPS. `debian:13-slim` and `ubuntu:24.04` qualify;
-Alpine and other musl-based images do not. See
-[Platforms](/docs/install#platforms).
+Alpine and other musl-based images do not.
+
+An image does not change what the processor must have: on x86-64, the machine
+running the container needs AVX2. See
+[Requirements](/docs/install#requirements).
 
 ## Grants
 

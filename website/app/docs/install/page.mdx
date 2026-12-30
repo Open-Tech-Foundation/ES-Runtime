@@ -36,6 +36,26 @@ export const installTabs = [
 One command installs both binaries into `~/.es-runtime/bin`, checksum-verified:
 **`esrun`**, the server runtime, and **`esdev`**, the development toolchain.
 
+## Requirements
+
+| | |
+| --- | --- |
+| x86-64 processor | x86-64-v3, which includes AVX2: Intel Core from 2013 (Haswell), AMD from 2015 (Excavator, and every Ryzen) |
+| ARM processor | Any 64-bit one |
+| Linux | glibc 2.39 or newer: Ubuntu 24.04, Debian 13 and later |
+
+Many Pentium, Celeron and Atom processors made since 2013 do not have AVX2.
+Nothing checks for it: on a processor without it, `esrun` and `esdev` stop with
+an illegal instruction error. To see whether a Linux machine has it, run
+`grep -m1 -o avx2 /proc/cpuinfo`, which prints `avx2` if so.
+
+**Virtual machines** can hide AVX2 from the system they run, even when the
+host's processor has it. Set the machine's processor type to the host's: `host`
+in Proxmox VE, `host-passthrough` in libvirt.
+
+Older Linux distributions, and musl-based ones such as Alpine, are not
+supported; the installer says so before downloading.
+
 ## Install
 
 <Tabs tabs={installTabs} />
@@ -74,9 +94,7 @@ exercised differs:
 | Windows arm64 | Built in CI, not tested |
 | FreeBSD | Upcoming, no binary yet |
 
-ES-Runtime targets modern servers. On Linux it needs **glibc 2.39 or newer**:
-Ubuntu 24.04, Debian 13 and later. Older distributions, and musl-based ones
-such as Alpine, are not supported; the installer says so before downloading.
+What each one needs of the machine is under [Requirements](#requirements).
 
 A problem on any of them is worth [reporting](https://github.com/Open-Tech-Foundation/ES-Runtime#reporting-issues).
 

@@ -57,15 +57,6 @@ $arch = switch ($env:PROCESSOR_ARCHITECTURE) {
 }
 $target = "windows-$arch"
 
-# Binaries with no release asset for this platform. `esdev` builds for
-# windows-arm64 and `esrun` does not (release.toml), so the default install of
-# both has to say which one is missing and why - a bare download failure would
-# read as a broken installer.
-$Unavailable = @{}
-if ($target -eq 'windows-arm64') {
-  $Unavailable['esrun'] = 'esrun is not published for windows-arm64 yet (esdev is). Deploy from an x64 machine, or run esrun under emulation.'
-}
-
 # The newest release tag for one binary, e.g. `esrun@0.24.0`.
 #
 # Tags come back newest-first, so the first match wins. `esrun` also answers to
@@ -135,15 +126,8 @@ function Install-One($bin) {
   }
 }
 
-# A binary with no asset for this platform is skipped with its reason when the
-# user asked for everything, and is a hard error when they asked for it by name.
 $installed = @()
 foreach ($bin in $Bins) {
-  if ($Unavailable.ContainsKey($bin)) {
-    if ($Bins.Count -eq 1) { throw $Unavailable[$bin] }
-    Write-Host "skipping $bin - $($Unavailable[$bin])" -ForegroundColor Yellow
-    continue
-  }
   Install-One $bin
   $installed += $bin
 }

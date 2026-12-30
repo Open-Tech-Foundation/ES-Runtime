@@ -1165,7 +1165,7 @@ cargo run --release --example buffer_churn -p es-runtime-engine -- --no-concurre
 For a profile with function names, build `cargo build --profile profiling -p
 es-runtime-cli` (release settings, unstripped). Call graphs through Rust code
 need frame pointers as well: `CARGO_TARGET_DIR=target/fp RUSTFLAGS="-C
-force-frame-pointers=yes" cargo build --profile profiling -p es-runtime-cli`,
+target-cpu=x86-64-v3 -C force-frame-pointers=yes" cargo build --profile profiling -p es-runtime-cli`,
 then `perf record -g`.
 
 Without root, `perf` needs `kernel.perf_event_paranoid` at 2 or below (Debian

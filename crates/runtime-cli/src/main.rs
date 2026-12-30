@@ -31,6 +31,7 @@
 //! esrun --version | --help
 //! ```
 
+#![forbid(unsafe_code)]
 // A CLI's whole job is to talk to the terminal.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 

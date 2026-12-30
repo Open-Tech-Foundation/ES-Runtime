@@ -53,6 +53,12 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ### Changed
 
+- **Breaking: on x86-64, a processor with AVX2 is required** (x86-64-v3: Intel
+  Core from 2013, AMD from 2015). On an older one `esdev` stops with an illegal
+  instruction error. A virtual machine may need its processor type set to the
+  host's. Any 64-bit ARM processor works. See
+  [Requirements](https://esrun.opentechf.org/docs/install#requirements).
+
 - **The live-reload channel, `esdev inspect` and `esdev test --browser`'s
   WebDriver BiDi client use `otf-http-ws`,** the WebSocket code the runtime and
   the OTF browser share. Nothing about them changes for a project.

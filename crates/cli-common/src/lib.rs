@@ -12,6 +12,7 @@
 //! internal: it is published only because the binaries depend on it, and carries
 //! no stability promise of its own.
 
+#![forbid(unsafe_code)]
 // These crates' whole job is to talk to the terminal.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 

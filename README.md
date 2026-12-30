@@ -27,6 +27,15 @@
   a debugger. It runs your program on exactly `esrun`'s runtime, and is **not a
   deployment target**.
 
+## Requirements
+
+- **x86-64:** a processor with AVX2 (x86-64-v3) — Intel Core from 2013, AMD from
+  2015 — or **ARM:** any 64-bit processor.
+- **Linux:** glibc 2.39 or newer (Ubuntu 24.04, Debian 13).
+
+Details, and what each release is tested on:
+[Installation](https://esrun.opentechf.org/docs/install#requirements).
+
 ## Install
 
 Prebuilt, checksum-verified binaries into `~/.es-runtime/bin` — **`esrun`**, the

@@ -16,8 +16,11 @@ esrun --allow-listen=0.0.0.0:8080 dist/server.js            # on the server
 
 Every target follows the same steps:
 
-1. **Install `esrun`**. See [Installation](/docs/install), which also shows how
-   to pin a version; on Linux it needs glibc 2.39 or newer.
+1. **Install `esrun`** on a server that meets the
+   [requirements](/docs/install#requirements): on x86-64, a processor with AVX2,
+   and on Linux, glibc 2.39 or newer. On a virtual machine, set the processor
+   type to the host's, since a generic one can hide AVX2.
+   [Installation](/docs/install) also shows how to pin a version.
 2. **Copy the bundle** — the `dist/` directory — and nothing else. Pages,
    stylesheets and images the server sends are built into it; see
    [Static files](/docs/http/static).
