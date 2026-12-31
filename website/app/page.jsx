@@ -412,8 +412,11 @@ export default function HomePage() {
         <div className="mx-auto max-w-6xl px-6 py-20 lg:py-24">
           <div className="mb-12 text-center">
             <h2 className="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
-              <span className="text-brand-600 dark:text-brand-400">Durable workers</span>: addressable state that outlives the process.
+              State without infrastructure
             </h2>
+            <p className="mt-4 text-lg text-zinc-600 dark:text-zinc-400">
+              <span className="font-semibold text-brand-600 dark:text-brand-400">Durable workers</span>: addressable state that outlives the process.
+            </p>
           </div>
           <div className="mx-auto max-w-5xl rounded-2xl bg-zinc-900 p-6 shadow-xl ring-1 ring-white/10 sm:p-8 dark:shadow-none">
             <DurableDiagram />
@@ -455,8 +458,11 @@ export default function HomePage() {
         <div className="mx-auto max-w-6xl px-6 py-20 lg:py-24">
           <div className="mb-12 text-center">
             <h2 className="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
-              <span className="text-brand-600 dark:text-brand-400">Isolates</span>: plugins, customer rules and code a model wrote, in a box that can only compute.
+              Run code you don't control
             </h2>
+            <p className="mt-4 text-lg text-zinc-600 dark:text-zinc-400">
+              <span className="font-semibold text-brand-600 dark:text-brand-400">Isolates</span>: plugins, customer rules and code a model wrote, in a box that can only compute.
+            </p>
           </div>
           <div className="mx-auto max-w-5xl rounded-2xl bg-zinc-900 p-6 shadow-xl ring-1 ring-white/10 sm:p-8 dark:shadow-none">
             <IsolatesDiagram />
