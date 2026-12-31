@@ -18,6 +18,9 @@ until the API freeze (SPEC §14).
 
 ### Changed
 
+- **Landing page section headings name the features.** "Durable workers" and
+  "Isolates" are now the highlighted headings of their sections, and the images
+  section reads "Native Image Processing, without unsafe system libraries".
 - **Site benchmark data re-measured for esrun 0.53.0 and esdev 0.34.0.** A full
   `bench/publish.sh` run across all 18 sections (with PostgreSQL 18.6 and MySQL
   8.4) regenerates `website/src/benchmarks.js` and the README table from real

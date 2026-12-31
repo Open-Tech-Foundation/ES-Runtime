@@ -235,7 +235,7 @@ const isolatePoints = [
   },
   {
     title: "Only what you hand it",
-    body: "host functions are the one way out. Hand over getUser(id), not fetch: each runs in your program, with your permissions.",
+    body: "Host functions are the one way out. Hand over getUser(id), not fetch: each runs in your program, with your permissions.",
   },
   {
     title: "Stopped when it runs away",
@@ -412,11 +412,8 @@ export default function HomePage() {
         <div className="mx-auto max-w-6xl px-6 py-20 lg:py-24">
           <div className="mb-12 text-center">
             <h2 className="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
-              State without infrastructure
+              <span className="text-brand-600 dark:text-brand-400">Durable workers</span>: addressable state that outlives the process.
             </h2>
-            <p className="mt-4 text-lg text-zinc-600 dark:text-zinc-400">
-              Durable workers: addressable state that outlives the process.
-            </p>
           </div>
           <div className="mx-auto max-w-5xl rounded-2xl bg-zinc-900 p-6 shadow-xl ring-1 ring-white/10 sm:p-8 dark:shadow-none">
             <DurableDiagram />
@@ -458,11 +455,8 @@ export default function HomePage() {
         <div className="mx-auto max-w-6xl px-6 py-20 lg:py-24">
           <div className="mb-12 text-center">
             <h2 className="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
-              Run code you don't control
+              <span className="text-brand-600 dark:text-brand-400">Isolates</span>: plugins, customer rules and code a model wrote, in a box that can only compute.
             </h2>
-            <p className="mt-4 text-lg text-zinc-600 dark:text-zinc-400">
-              Isolates: plugins, customer rules and code a model wrote, in a box that can only compute.
-            </p>
           </div>
           <div className="mx-auto max-w-5xl rounded-2xl bg-zinc-900 p-6 shadow-xl ring-1 ring-white/10 sm:p-8 dark:shadow-none">
             <IsolatesDiagram />
@@ -500,7 +494,7 @@ export default function HomePage() {
         <div className="mx-auto max-w-6xl px-6 py-20 lg:py-24">
           <div className="mb-12 text-center">
             <h2 className="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
-              Images, without native code
+              Native Image Processing, without unsafe system libraries
             </h2>
             <p className="mt-4 text-lg text-zinc-600 dark:text-zinc-400">
               Resize, convert, watermark with text or images, rotate and animate with runtime:images. No sharp, no libvips.
