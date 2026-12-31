@@ -4,13 +4,13 @@
 // Sources, all vendored under public/img/brands/ so the site makes no
 // external requests: SQLite, PostgreSQL, MySQL, MariaDB, MongoDB, Redis, Rust,
 // TypeScript, YAML, JSON, V8, CSS and XML from devicons/devicon (MIT); TOML,
-// WebAssembly, JavaScript, RabbitMQ, MQTT and NATS from Simple Icons (CC0); Valkey's
+// WebAssembly, JavaScript, RabbitMQ, MQTT, NATS, Drizzle and Prisma from Simple Icons (CC0); Valkey's
 // mark from valkey.io (img/Valkey-logo.svg; a trademark of LF Projects, LLC). The JSX tile is that
 // JavaScript mark with an "x" added. MessagePack, Protobuf, CSV, CBOR, HTTP,
 // WebSocket, images, PDFs, archives, durable state, object storage (a bucket:
 // the client speaks to any S3-compatible store, and no free S3 mark exists), the toolchain, the sandbox, isolates, mail,
 // hashing, CSRF, webhooks, two-factor codes, test running, the test DOM, watching, browser runs, plugins, HMR, OXC builds,
-// minifying and capabilities have no official artwork, so they keep
+// minifying, capabilities and Kysely have no official artwork, so they keep
 // original monochrome glyphs — the same deal as RuntimeIcon's `oj` tile. PDF
 // is the one coloured exception: an original red document marked "PDF" (the
 // format is ISO 32000 and has no logo; Adobe's Acrobat mark is not used).
@@ -365,6 +365,23 @@ export default function StackIcon({ name }) {
           <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="m22 2-7 20-4-9-9-4Z" />
             <path d="M22 2 11 13" />
+          </svg>
+        </span>
+      )}
+      {name === "drizzle" && (
+        <img src="/img/brands/drizzle.svg" alt="" aria-hidden="true" draggable="false" className={CHIP} />
+      )}
+      {name === "prisma" && (
+        <img src="/img/brands/prisma.svg" alt="" aria-hidden="true" draggable="false" className={CHIP} />
+      )}
+      {name === "kysely" && (
+        <span className={TILE}>
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="5" rx="1" />
+            <rect x="14" y="3" width="7" height="5" rx="1" />
+            <rect x="8.5" y="16" width="7" height="5" rx="1" />
+            <path d="M6.5 8v2a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V8" />
+            <path d="M12 12v4" />
           </svg>
         </span>
       )}

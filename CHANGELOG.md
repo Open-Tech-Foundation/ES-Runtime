@@ -11,6 +11,11 @@ until the API freeze (SPEC §14).
 
 ## [Unreleased]
 
+### Added
+
+- **An ORM card on the landing page's "Why ES-Runtime?" section**, with tiles
+  for the Drizzle, Prisma and Kysely adapters linking to their guides.
+
 ### Changed
 
 - **Site benchmark data re-measured for esrun 0.53.0 and esdev 0.34.0.** A full

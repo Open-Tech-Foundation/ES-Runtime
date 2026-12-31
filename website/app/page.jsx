@@ -102,6 +102,15 @@ const groups = [
     ],
   },
   {
+    name: "ORM",
+    desc: "Drizzle, Prisma and Kysely adapters on runtime:db — your schema and queries, on our drivers.",
+    tiles: [
+      { icon: "drizzle", label: "Drizzle", to: "/docs/db/drizzle" },
+      { icon: "prisma", label: "Prisma", to: "/docs/db/prisma" },
+      { icon: "kysely", label: "Kysely", to: "/docs/db/kysely" },
+    ],
+  },
+  {
     name: "Speak",
     desc: "Parsers for every format your API touches.",
     tiles: [
@@ -343,7 +352,7 @@ export default function HomePage() {
               Develop top-right on purpose. Cards keep their own heights. */}
           <div className="mx-auto grid max-w-5xl gap-6 sm:grid-cols-2">
             {[
-              ["Connect", "Store", "Speak", "Ships with", "Secure"],
+              ["Connect", "Store", "ORM", "Speak", "Ships with", "Secure"],
               ["Develop", "Run on", "Built-in Utils", "Message", "Observe"],
             ].map((column, ci) => (
               <div className="space-y-6">
