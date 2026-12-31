@@ -43,10 +43,10 @@ costs time a script that never fetches should not pay.
 | | |
 | --- | --- |
 | `User-Agent` | `ES-Runtime/<version>`, matching `navigator.userAgent` so a server sees the identity the guest reports. A request that sets its own overrides it. |
-| `Accept-Encoding` | `gzip, br, deflate`; `identity` with a `Range` |
+| `Accept-Encoding` | `gzip, deflate, br, zstd`; `identity` with a `Range` |
 | HTTP version | 1.1 or 2, negotiated by ALPN over TLS. A server that answers HTTP/1.0 is refused |
 | `TE` | `trailers`, so an HTTP/1.1 server may send them |
-| Connect timeout | 30s, DNS, TCP and TLS together |
+| Connect timeout | 30s, DNS, TCP and TLS together; tries addresses 250ms apart, alternating IPv6 and IPv4 (RFC 8305) |
 | TCP keepalive | 60s on pooled connections |
 | `TCP_NODELAY` | On |
 | Proxy | Only with [`--proxy`](/api/cli#outbound-proxy): `http:` forwarded, `https:` tunnelled with `CONNECT`. esrun reads no variable; esdev reads `HTTP(S)_PROXY` |
@@ -90,7 +90,7 @@ one is left to the caller.
 
 ## Content codings
 
-`Accept-Encoding: gzip, br, deflate` goes out; a response in any of those
+`Accept-Encoding: gzip, deflate, br, zstd` goes out; a response in any of those
 arrives **decoded**, with `Content-Encoding` and `Content-Length` dropped from
 the headers — because those would otherwise describe bytes the guest never sees.
 This is Fetch's "decode" step.
@@ -100,8 +100,9 @@ Two details that are easy to get wrong and are not:
 - **Decoding keys off the response**, not off who asked. A server that
   compresses without being asked is still handled.
 - **An unknown coding passes through untouched**, headers intact. If a server
-  answers `zstd`, the guest gets the compressed bytes and the header that says
-  so — the honest answer, since pretending to have decoded it would be a lie.
+  answers with a coding the client does not decode, the guest gets the
+  compressed bytes and the header that says so — the honest answer, since
+  pretending to have decoded it would be a lie.
 
 - **`decompress: false` turns it off**, and nothing else does (D210). The
   coding of an object store's GET is not negotiated: S3 returns the
@@ -112,15 +113,10 @@ Two details that are easy to get wrong and are not:
   compresses a range anyway sent a coding, and the body error is the truth
   about it.
 
-Decoding happens as the body streams, at most 64 KiB at a time, so a small
-compressed body that expands enormously is handed over in bounded pieces rather
-than in one allocation. A `HEAD`, a `204`, a `304` or an empty body is not
+Decoding happens as the body streams, only as it is read, so a decompression
+bomb costs a bounded amount of memory, and a decoded response body stops at
+**1 GiB** with an error. A `HEAD`, a `204`, a `304` or an empty body is not
 decoded; a corrupt one fails as a body error rather than producing garbage.
-
-`zstd` is deliberately not negotiated. The three codings offered are exactly the
-set `CompressionStream` implements, which is what Fetch's decode step needs a
-client to understand; advertising a fourth would mean carrying a codec present
-for no other reason.
 
 ## Redirects
 

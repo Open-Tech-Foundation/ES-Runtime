@@ -98,19 +98,24 @@ A 64 KiB file per response, external load generator on separate cores. Bun and D
 
 <RpsChart server="staticserver" title="HTTP requests/sec · 64 KiB static file" />
 
-<Callout type="warning" title="Two samples, not one table">
-  Bare plain-text is the earlier sample, Hono JSON the 2026-10-01 refresh —
-  compare down a column, never across it. Higher is better.
+<Callout type="warning" title="Historical snapshot — separate from the chart above">
+  The table below is an earlier snapshot (bare plain-text, and Hono JSON from
+  the 2026-10-01 refresh). The chart above renders the latest
+  `benchmarks.js` run (`esrun 0.53.0`). Compare down a column, never across
+  it. Higher is better.
 </Callout>
 
-| Runtime | Bare server req/sec | Through Hono req/sec |
+| Runtime | Bare server req/sec | Through Hono req/sec (2026-10-01) |
 | --- | ---: | ---: |
 | Deno | 85,070 | 69,741 |
 | Bun | 82,615 | 73,951 |
 | esrun | 49,537 | 50,601 |
 | Node | 29,558 | 30,872 |
 
-The Hono column serves `{"message":"Hello, World!"}` through unmodified npm ESM off `node_modules` — esrun at 50,601 req/s against Bun's 73,951.
+In the latest run above, Hono serves `{"message":"Hello, World!"}` through
+unmodified npm ESM off `node_modules` — esrun at{" "}
+{bench.results_rps.hono.esrun.toLocaleString("en-US")} req/s against Bun's{" "}
+{bench.results_rps.hono.bun.toLocaleString("en-US")}.
 
 esrun, Bun and Deno each saturate ~one core here — a per-request gap, not a core-count one. The stable measure is server CPU time per request:
 

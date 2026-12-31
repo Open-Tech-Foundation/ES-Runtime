@@ -29,6 +29,15 @@ until the API freeze (SPEC §14).
 
 ### Fixed
 
+- **Stale documentation on the website.** Regenerated `website/src/versions.js`
+  for `esrun 0.53.0` and `esdev 0.34.0`; updated `fetch`'s `Accept-Encoding`
+  (`gzip, deflate, br, zstd`), `zstd` decoding, 1 GiB decoded response limit,
+  and 250 ms RFC 8305 connect staggering on the globals and fetch internals
+  pages; updated `@opentf/esdev-plugin-react` to `0.3.0` on the HMR page;
+  removed the stale `otf-pixels 0.3.0` reference from the Bun migration guide;
+  and clarified the historical `2026-10-01` Hono snapshot on the benchmarks page
+  so it cites live `benchmarks.js` values alongside `<RpsChart />`.
+
 - **The benchmark publisher's Elysia bundle builds with esdev 0.34.** The
   shared bundle carries a Node-only `@hono/node-server` branch whose `node:http`,
   `node:http2` and `node:stream` imports esdev now refuses. `bench/gen-bench-data.sh`

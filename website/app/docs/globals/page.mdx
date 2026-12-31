@@ -263,10 +263,10 @@ A request with `tls` uses connections of its own. `rejectUnauthorized` is a
 
 | | |
 | --- | --- |
-| Sent | `Accept-Encoding: gzip, br, deflate` |
-| Decoded | `gzip`, `br`, `deflate` — off the response's `Content-Encoding` |
+| Sent | `Accept-Encoding: gzip, deflate, br, zstd` |
+| Decoded | `gzip`, `deflate`, `br`, `zstd` — off the response's `Content-Encoding` (1 GiB decoded limit) |
 | Stripped | `Content-Encoding`, `Content-Length` |
-| Passed through | any other coding (`zstd`, …), headers intact |
+| Passed through | any other coding, headers intact |
 
 Requests carry `User-Agent: ES-Runtime/<version>` unless you set your own. Both
 are properties of the default transport.
