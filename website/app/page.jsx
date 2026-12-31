@@ -103,7 +103,7 @@ const groups = [
   },
   {
     name: "ORM",
-    desc: "Drizzle, Prisma and Kysely adapters on runtime:db — your schema and queries, on our drivers.",
+    desc: "Separate first-party packages for Drizzle, Prisma and Kysely — your schema and queries, backed by runtime:db drivers.",
     tiles: [
       { icon: "drizzle", label: "Drizzle", to: "/docs/db/drizzle" },
       { icon: "prisma", label: "Prisma", to: "/docs/db/prisma" },

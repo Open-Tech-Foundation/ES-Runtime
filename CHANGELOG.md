@@ -14,7 +14,7 @@ until the API freeze (SPEC §14).
 ### Added
 
 - **An ORM card on the landing page's "Why ES-Runtime?" section**, with tiles
-  for the Drizzle, Prisma and Kysely adapters linking to their guides.
+  for the separate Drizzle, Prisma and Kysely packages linking to their guides.
 
 ### Changed
 
