@@ -36,7 +36,11 @@ until the API freeze (SPEC §14).
   pages; updated `@opentf/esdev-plugin-react` to `0.3.0` on the HMR page;
   removed the stale `otf-pixels 0.3.0` reference from the Bun migration guide;
   and clarified the historical `2026-10-01` Hono snapshot on the benchmarks page
-  so it cites live `benchmarks.js` values alongside `<RpsChart />`.
+  so it cites live `benchmarks.js` values alongside `<RpsChart />`; and updated
+  the comparison page against `esrun 0.53.0`, `esdev 0.34.0`, `Node 26.15.0`,
+  `Bun 1.5.0` and `Deno 2.9.9` (removing the removed
+  `--experimental-transform-types` flag, renaming `Built-in Redis client` to
+  `First-party Redis client`, and clarifying Deno's worker permissions).
 
 - **The benchmark publisher's Elysia bundle builds with esdev 0.34.** The
   shared bundle carries a Node-only `@hono/node-server` branch whose `node:http`,

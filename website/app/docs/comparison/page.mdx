@@ -18,13 +18,13 @@ Dev tooling lives in [`esdev`](/esdev), never in production.
 **Runtimes measured** — unless a section names its own versions, as the later
 ones do, each was checked against:
 
-- esrun 0.51.0
+- esrun 0.53.0
 - Node.js 26.15.0 (LTS)
-- Bun 1.4.5
-- Deno 2.9.7
-- esdev 0.32.0 (development binary)
+- Bun 1.5.0
+- Deno 2.9.9
+- esdev 0.34.0 (development binary)
 
-All on Linux x86-64, 2026-12-10.
+All on Linux x86-64, 2026-12-31.
 
 Rows marked **probed** are produced by `bench/compare/features.sh`, which calls
 each API on each runtime, and the table below by `bench/compare/gaps.sh`, which
@@ -116,8 +116,9 @@ local-only binary. `esrun` runs the bundle; nothing below ships to production.
 **CommonJS** works because `esdev` converts packages to ES modules on first
 import; `esrun` runs the bundle where that is already settled.
 
-**TypeScript on Node** strips erasable syntax only — `enum` and `namespace`
-need `--experimental-transform-types`.
+**TypeScript on Node** strips erasable syntax only — `enum` fails with
+`TypeScript enum is not supported in strip-only mode`, and
+`--experimental-transform-types` no longer exists in Node 26.15.
 
 **Bundler:** `deno bundle` works but warns it is experimental — hence <Partial />.
 
@@ -169,7 +170,7 @@ See [Cookies](/docs/http/basics#cookies).
 
 **On the signed / sealed row.** esrun signs (HMAC-SHA256) and seals (AES-256-GCM)
 with key rotation and a server-checked expiry. Deno only signs, through the
-unstable `@std/http/unstable-signed-cookie`; Bun 1.4.5 and Node 26 have neither.
+unstable `@std/http/unstable-signed-cookie`; Bun 1.5.0 and Node 26 have neither.
 
 **On the CSRF row.** esrun and Bun ship `CSRF.generate`/`verify` with the same
 shape. esrun requires the secret and the session ID, and checks `Sec-Fetch-Site`
@@ -178,12 +179,12 @@ and `Origin` when given the request; Bun makes both optional. Deno's `@std/http`
 
 **On the webhook row.** esrun signs and verifies Standard Webhooks, HMAC (`v1`)
 and Ed25519 (`v1a`), byte-compatible with the spec's reference library. Bun
-1.4.5, Node 26 and Deno's `@std/http` and `@std/crypto` have no webhook API.
+1.5.0, Node 26 and Deno's `@std/http` and `@std/crypto` have no webhook API.
 See [Webhooks](/docs/guides/webhooks).
 
 **On the TOTP row.** esrun generates and checks RFC 6238 codes, writes
 `otpauth://` URIs and makes backup codes, matching the `otpauth` library's codes
-and URIs. Bun 1.4.5, Node 26 and Deno's `@std/crypto` have no TOTP API; Deno's
+and URIs. Bun 1.5.0, Node 26 and Deno's `@std/crypto` have no TOTP API; Deno's
 `@std/encoding` has base32 only. See
 [Two-factor sign-in](/docs/guides/hashing#two-factor-sign-in).
 
@@ -200,7 +201,7 @@ Databases, images, PDFs and mail: in the runtime, in a first-party package, or n
 | --- | :---: | :---: | :---: | :---: |
 | Built-in SQLite | <Yes /> | <Yes /> | <Yes /> | <Yes /> |
 | Built-in Postgres / MySQL client | <Yes /> | <No /> | <Yes /> | <No /> |
-| Built-in Redis client | <Yes /> | <No /> | <Yes /> | <No /> |
+| First-party Redis client | <Yes /> | <No /> | <Yes /> | <No /> |
 | Runtime-provided database driver kit | <Yes /> | <No /> | <No /> | <No /> |
 | First-party SMTP client | <Yes /> | <No /> | <No /> | <No /> |
 | Built-in image processing | <Yes /> | <No /> | <Yes /> | <Partial /> |
@@ -234,8 +235,10 @@ Concurrency, isolation between workers, durable state, and self-exports.
 | Built-in OpenTelemetry export | <Yes /> | <No /> | <No /> | <Yes /> |
 
 **On the worker rows.** Deno's web `Worker` has no `unref()` or memory limit;
-its `node:worker_threads` has both, hence <Partial />. Bun's compatibility page
-says its `Worker` ignores `resourceLimits`.
+its `node:worker_threads` has both, and per-worker permissions exist only
+through `deno: { permissions }` (which can narrow, not grant beyond the parent),
+hence <Partial />. Bun's compatibility page says its `Worker` ignores
+`resourceLimits`.
 
 **On the durable workers row.** Addressable instances with storage, alarms and
 hibernating WebSockets — the Durable Objects model, self-hosted. The other
@@ -449,7 +452,7 @@ node bench/db/redis/features.mjs node-redis    # the Redis table; the script
 ```
 
 `features.sh` prints one answer per row and runtime. This is its output for the
-versions above, 2026-12-10:
+versions above, 2026-12-31:
 
 | Row | esrun | Node.js | Bun | Deno |
 | --- | --- | --- | --- | --- |
