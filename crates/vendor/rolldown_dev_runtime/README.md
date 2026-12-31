@@ -1,7 +1,7 @@
 # Rolldown's development runtime
 
 `dev-runtime.js` is `src/runtime/runtime-extra-dev-common.js` of
-[rolldown_plugin_hmr](https://crates.io/crates/rolldown_plugin_hmr) 1.5.1 (MIT,
+[rolldown_plugin_hmr](https://crates.io/crates/rolldown_plugin_hmr) 1.6.0 (MIT,
 see `LICENSE`), unchanged. It is the module registry a page runs in development;
 esdev's hot reload (`crates/dev-cli/src/html.rs`) builds on it.
 

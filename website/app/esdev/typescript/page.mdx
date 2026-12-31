@@ -134,14 +134,36 @@ in `compilerOptions.types`.
 `jsconfig.json`, which is read when there is no `tsconfig.json` beside it. See
 [Imports](/esdev/test/imports#aliases) for the rules.
 
-## Class syntax ahead of the engine
+## Decorators
 
-| | |
+`esdev` compiles decorators and `accessor` fields the same way in
+`esdev <file>`, `esdev test`, `esdev start` and `esdev build`, in TypeScript and
+in JavaScript.
+
+```ts
+import { LitElement, html } from "lit";
+import { customElement, property } from "lit/decorators.js";
+
+@customElement("hello-world")
+export class HelloWorld extends LitElement {
+  @property() accessor name = "world";
+
+  render() {
+    return html`<h1>Hello, ${this.name}</h1>`;
+  }
+}
+```
+
+Which decorators a file uses is decided by the `tsconfig.json` it is under:
+
+| `tsconfig.json` | Compiled as |
 | --- | --- |
-| `accessor x = 1` | Compiled — into the private field and the getter/setter pair it is defined to be, on the prototype for an instance accessor and on the constructor for a `static` one. V8 has not shipped the keyword, so without this it would be a syntax error at load. |
-| `@decorator` | Refused, by name, with what to write instead. Standard decorators are a stage-3 proposal the engine has not shipped and the compiler does not yet lower; TypeScript's older `experimentalDecorators` form is a different language feature and compiling one as the other would change what runs. |
+| Nothing | Standard decorators, whatever `target` says |
+| `"experimentalDecorators": true` | TypeScript's older decorators, parameter decorators included |
+| `"emitDecoratorMetadata": true` as well | The same, with `design:type` metadata for a library that reads it |
 
-A web component that would use `@customElement` and `@property` says the same
-thing in plain JavaScript today — `customElements.define(name, Class)` and a
-static `properties` or `observedAttributes` — and both are read at definition
-time, the way a browser reads them.
+The two are called with different arguments, so follow what your library asks
+for. One that decorates plain fields with the older form usually needs
+`"useDefineForClassFields": false` too, which `esdev` applies.
+
+`esrun` runs what `esdev build` produces. It does not compile decorators itself.

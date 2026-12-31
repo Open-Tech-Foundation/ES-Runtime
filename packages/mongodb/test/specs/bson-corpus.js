@@ -10,9 +10,10 @@
 // not run. Where JavaScript cannot represent a value the way BSON does, the
 // case is listed in DIFFERENCES with the reason, and anything else that fails
 // fails the run.
-import { BSON } from "runtime:serialization";
-import { args } from "runtime:process";
+
 import { file, readDir } from "runtime:fs";
+import { args } from "runtime:process";
+import { BSON } from "runtime:serialization";
 
 const verbose = args.includes("--verbose");
 const root = new URL("./upstream/source/", import.meta.url).pathname;
@@ -45,7 +46,8 @@ function same(a, b) {
 
 function check(name, ok, detail = "") {
   if (ok) {
-    if (Object.hasOwn(DIFFERENCES, name)) failures.push(`${name} — passes now; remove it from DIFFERENCES`);
+    if (Object.hasOwn(DIFFERENCES, name))
+      failures.push(`${name} — passes now; remove it from DIFFERENCES`);
     results.pass++;
     if (verbose) console.log(`  ok   ${name}`);
     return;
@@ -86,16 +88,24 @@ async function corpus() {
         check(name, false, `decode: ${decoded.error.message}`);
         continue;
       }
-      const expected = suite.deprecated ? (c.converted_bson && bytes(c.converted_bson)) : cB;
+      const expected = suite.deprecated ? c.converted_bson && bytes(c.converted_bson) : cB;
       if (expected) {
         const encoded = attempt(() => BSON.encode(decoded.value));
-        check(name, !encoded.error && same(encoded.value, expected), encoded.error?.message ?? "bytes differ");
+        check(
+          name,
+          !encoded.error && same(encoded.value, expected),
+          encoded.error?.message ?? "bytes differ",
+        );
       } else {
         results.skip++;
       }
       if (c.degenerate_bson && !suite.deprecated) {
         const again = attempt(() => BSON.encode(BSON.decode(bytes(c.degenerate_bson))));
-        check(`${name} (degenerate)`, !again.error && same(again.value, cB), again.error?.message ?? "bytes differ");
+        check(
+          `${name} (degenerate)`,
+          !again.error && same(again.value, cB),
+          again.error?.message ?? "bytes differ",
+        );
       }
       if (decimal) decimalText(name, c, decoded.value[suite.test_key]);
     }
@@ -103,7 +113,11 @@ async function corpus() {
       const name = `${entry.name}: ${c.description}`;
       const input = bytes(c.bson);
       const decoded = attempt(() => BSON.decode(input));
-      check(name, decoded.error?.name === "SyntaxError", decoded.error ? decoded.error.message : "decoded");
+      check(
+        name,
+        decoded.error?.name === "SyntaxError",
+        decoded.error ? decoded.error.message : "decoded",
+      );
       check(`${name} (validate)`, BSON.validate(input) === false, "validated");
     }
     for (const c of suite.parseErrors ?? []) {
@@ -125,15 +139,26 @@ function decimalText(name, c, value) {
   check(`${name} (toString)`, value.toString() === text(c.canonical_extjson), value.toString());
   if (c.lossy) return;
   const parsed = attempt(() => new BSON.Decimal128(text(c.canonical_extjson)).bytes);
-  check(`${name} (parse)`, !parsed.error && same(parsed.value, stored), parsed.error?.message ?? "bytes differ");
+  check(
+    `${name} (parse)`,
+    !parsed.error && same(parsed.value, stored),
+    parsed.error?.message ?? "bytes differ",
+  );
   if (c.degenerate_extjson) {
     const again = attempt(() => new BSON.Decimal128(text(c.degenerate_extjson)).bytes);
-    check(`${name} (parse degenerate)`, !again.error && same(again.value, stored), again.error?.message ?? "bytes differ");
+    check(
+      `${name} (parse degenerate)`,
+      !again.error && same(again.value, stored),
+      again.error?.message ?? "bytes differ",
+    );
   }
 }
 
 const VECTOR = {
-  "0x27": { make: (v) => BSON.Binary.fromFloat32Array(v.map(number)), read: (b) => [...b.toFloat32Array()] },
+  "0x27": {
+    make: (v) => BSON.Binary.fromFloat32Array(v.map(number)),
+    read: (b) => [...b.toFloat32Array()],
+  },
   "0x03": { make: (v) => BSON.Binary.fromInt8Array(v), read: (b) => [...b.toInt8Array()] },
   "0x10": { make: (v, p) => BSON.Binary.fromPackedBits(v, p), read: (b) => [...b.toPackedBits()] },
 };
@@ -153,12 +178,20 @@ async function vectors() {
       const padding = c.padding ?? 0;
       if (c.valid) {
         const made = attempt(() => BSON.encode({ [suite.test_key]: kind.make(c.vector, padding) }));
-        check(`${name} (encode)`, !made.error && same(made.value, bytes(c.canonical_bson)), made.error?.message ?? "bytes differ");
+        check(
+          `${name} (encode)`,
+          !made.error && same(made.value, bytes(c.canonical_bson)),
+          made.error?.message ?? "bytes differ",
+        );
         const binary = BSON.decode(bytes(c.canonical_bson))[suite.test_key];
         const read = attempt(() => kind.read(binary));
         const want = c.vector.map((v) => Math.fround(number(v)));
         const got = read.value?.map((v) => (c.dtype_hex === "0x27" ? Math.fround(v) : v));
-        check(`${name} (decode)`, !read.error && same(got, want) && binary.buffer[1] === padding, read.error?.message ?? String(got));
+        check(
+          `${name} (decode)`,
+          !read.error && same(got, want) && binary.buffer[1] === padding,
+          read.error?.message ?? String(got),
+        );
         continue;
       }
       // An invalid vector cannot be made, and invalid bytes cannot be read as one.
@@ -188,7 +221,8 @@ console.log(
 );
 
 for (const name of Object.keys(DIFFERENCES)) {
-  if (!used.has(name) && !failures.some((f) => f.startsWith(name))) failures.push(`${name} — not in the corpus; remove it`);
+  if (!used.has(name) && !failures.some((f) => f.startsWith(name)))
+    failures.push(`${name} — not in the corpus; remove it`);
 }
 for (const f of failures) console.log(`  FAIL ${f}`);
 if (failures.length > 0) throw new Error(`${failures.length} BSON corpus checks failed`);

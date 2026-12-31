@@ -14,6 +14,7 @@
  */
 
 import { SmtpError, SmtpErrorCode } from "../errors.js";
+import { Base64File } from "../protocol/pieces.js";
 import {
   type Address,
   type AddressInput,
@@ -21,15 +22,9 @@ import {
   needsSmtpUtf8,
   parseAddress,
   parseAddresses,
+  parseEnvelope,
 } from "./address.js";
-import {
-  base64Lines,
-  encodeWord,
-  foldHeader,
-  isSevenBit,
-  needsEncoding,
-  quotedPrintable,
-} from "./encode.js";
+import { encodeWord, foldHeader, isSevenBit, needsEncoding, quotedPrintable } from "./encode.js";
 
 /** A `Blob`, or anything read the same way. */
 export interface BlobLike {
@@ -54,6 +49,16 @@ export interface Attachment {
   cid?: string;
 }
 
+export interface Unsubscribe {
+  /**
+   * An `https:` URL that unsubscribes the recipient on a `POST`, with no login
+   * or confirmation: the one-click unsubscribe of RFC 8058.
+   */
+  url?: string | URL;
+  /** An address that unsubscribes whoever writes to it. */
+  email?: string;
+}
+
 export interface Message {
   from: AddressInput;
   to?: AddressInput | AddressInput[];
@@ -65,13 +70,34 @@ export interface Message {
   text?: string;
   html?: string;
   attachments?: Attachment[];
+  /**
+   * An iCalendar invitation, update or cancellation, which mail clients show
+   * with buttons to answer it (RFC 6047). Its `METHOD` line says which it is
+   * and is required; an event to download is an attachment instead.
+   */
+  calendar?: string;
+  /** The Message-ID this answers, which files the message in the same conversation. */
+  inReplyTo?: string;
+  /**
+   * The conversation's earlier Message-IDs, oldest first: a list, or the
+   * `References` header of the message being answered. `inReplyTo` is added.
+   */
+  references?: string | string[];
+  /**
+   * How to leave a mailing list: mail clients show it as a button. Each
+   * recipient needs their own, so send one message per recipient.
+   */
+  unsubscribe?: Unsubscribe;
   /** Further headers, by name. The ones built from the fields above are refused here. */
   headers?: Record<string, string>;
   /** Defaults to `<uuid@sender's domain>`. */
   messageId?: string;
   /** Defaults to now. */
   date?: Date;
-  /** Overrides the addresses the server is told, which otherwise come from the fields. */
+  /**
+   * Overrides the addresses the server is told, which otherwise come from the
+   * fields. An empty `from` is the null sender, `<>`.
+   */
   envelope?: { from: string; to: string[] };
 }
 
@@ -100,18 +126,30 @@ const RESERVED = new Set([
   "content-disposition",
 ]);
 
+/** A built message as it is sent: its files not yet encoded. */
+export interface Composed extends Omit<Built, "text"> {
+  /** The headers are in the first, whole. */
+  content: Array<string | Base64File>;
+}
+
 export async function buildMessage(message: Message): Promise<Built> {
+  const { content, ...built } = await composeMessage(message);
+  return { text: content.join(""), ...built };
+}
+
+export async function composeMessage(message: Message): Promise<Composed> {
   const from = parseAddress(message.from);
   const to = parseAddresses(message.to);
   const cc = parseAddresses(message.cc);
   const bcc = parseAddresses(message.bcc);
   const replyTo = parseAddresses(message.replyTo);
 
-  const envelope = message.envelope ?? {
-    from: from.address,
-    to: [...new Set([...to, ...cc, ...bcc].map((a) => a.address))],
-  };
-  for (const address of [envelope.from, ...envelope.to]) parseAddress(address);
+  const envelope = parseEnvelope(
+    message.envelope ?? {
+      from: from.address,
+      to: [...to, ...cc, ...bcc].map((a) => a.address),
+    },
+  );
   if (envelope.to.length === 0) invalid("the message has no recipients — set to, cc or bcc");
 
   const messageId = normalizeMessageId(
@@ -135,10 +173,15 @@ export async function buildMessage(message: Message): Promise<Built> {
       ),
     );
   }
-  headers.push(`Message-ID: ${messageId}`, "MIME-Version: 1.0");
+  headers.push(`Message-ID: ${messageId}`);
+  headers.push(...threadHeaders(message), ...unsubscribeHeaders(message.unsubscribe));
+  headers.push("MIME-Version: 1.0");
+  const built = new Set(
+    headers.map((header) => header.slice(0, header.indexOf(":")).toLowerCase()),
+  );
   for (const [name, value] of Object.entries(message.headers ?? {})) {
     if (!/^[!-9;-~]+$/.test(name)) invalid(`${JSON.stringify(name)} is not a header name`);
-    if (RESERVED.has(name.toLowerCase())) {
+    if (RESERVED.has(name.toLowerCase()) || built.has(name.toLowerCase())) {
       invalid(
         `the ${name} header is built from the message's fields — set those instead of headers["${name}"]`,
       );
@@ -148,8 +191,10 @@ export async function buildMessage(message: Message): Promise<Built> {
   }
 
   const body = await bodyPart(message);
+  const content: Array<string | Base64File> = [`${headers.join("\r\n")}\r\n`];
+  serialize(body, content);
   return {
-    text: `${headers.join("\r\n")}\r\n${serialize(body)}`,
+    content,
     messageId,
     envelope,
     smtpUtf8: [envelope.from, ...envelope.to].some(needsSmtpUtf8),
@@ -160,8 +205,8 @@ export async function buildMessage(message: Message): Promise<Built> {
 
 interface Part {
   headers: string[];
-  /** A leaf's encoded body, or a multipart's children. */
-  body: string | Part[];
+  /** A leaf's encoded body, a file, or a multipart's children. */
+  body: string | Base64File | Part[];
 }
 
 async function bodyPart(message: Message): Promise<Part> {
@@ -172,6 +217,8 @@ async function bodyPart(message: Message): Promise<Part> {
   const texts: Part[] = [];
   if (message.text !== undefined) texts.push(textPart("text/plain", message.text));
   if (message.html !== undefined) texts.push(textPart("text/html", message.html));
+  // Last, as the richest: a client shows the last alternative it understands.
+  if (message.calendar !== undefined) texts.push(calendarPart(message.calendar));
   if (texts.length === 0) texts.push(textPart("text/plain", ""));
 
   let part: Part = texts.length === 1 ? (texts[0] as Part) : multipart("alternative", texts);
@@ -195,6 +242,17 @@ function textPart(type: string, text: string): Part {
   };
 }
 
+/** The method is on the part as well as in it, and the two must agree (RFC 6047 §2.4). */
+function calendarPart(calendar: string): Part {
+  const method = /^METHOD:([A-Za-z-]+)[ \t]*$/im.exec(calendar)?.[1];
+  if (!/^BEGIN:VCALENDAR[ \t]*$/im.test(calendar) || method === undefined) {
+    invalid(
+      "calendar is not an iCalendar object with a METHOD, such as METHOD:REQUEST — to send an event as a file, attach it",
+    );
+  }
+  return textPart(`text/calendar; method=${method.toUpperCase()}`, calendar);
+}
+
 async function attachmentPart(attachment: Attachment): Promise<Part> {
   const bytes = await toBytes(attachment.content);
   const type =
@@ -216,7 +274,7 @@ async function attachmentPart(attachment: Attachment): Promise<Part> {
     checkValue("Content-ID", attachment.cid);
     headers.push(`Content-ID: <${attachment.cid.replace(/^<|>$/g, "")}>`);
   }
-  return { headers, body: base64Lines(bytes) };
+  return { headers, body: new Base64File(bytes) };
 }
 
 function multipart(subtype: string, children: Part[]): Part {
@@ -226,12 +284,25 @@ function multipart(subtype: string, children: Part[]): Part {
   };
 }
 
-function serialize(part: Part): string {
-  const head = part.headers.join("\r\n");
-  if (typeof part.body === "string") return `${head}\r\n\r\n${part.body}`;
-  const marker = /boundary="([^"]+)"/.exec(part.headers[0] ?? "")?.[1] ?? "";
-  const children = part.body.map((child) => `--${marker}\r\n${serialize(child)}`);
-  return `${head}\r\n\r\n${children.join("\r\n")}\r\n--${marker}--`;
+/** Appends a part to `content`, text onto text, so that only files are apart. */
+function serialize(part: Part, content: Array<string | Base64File>): void {
+  const add = (text: string) => {
+    const last = content.at(-1);
+    if (typeof last === "string") content[content.length - 1] = last + text;
+    else content.push(text);
+  };
+  add(`${part.headers.join("\r\n")}\r\n\r\n`);
+  if (typeof part.body === "string") add(part.body);
+  else if (part.body instanceof Base64File) content.push(part.body);
+  else {
+    const marker = /boundary="([^"]+)"/.exec(part.headers[0] ?? "")?.[1] ?? "";
+    for (const child of part.body) {
+      add(`--${marker}\r\n`);
+      serialize(child, content);
+      add("\r\n");
+    }
+    add(`--${marker}--`);
+  }
 }
 
 /**
@@ -278,6 +349,51 @@ async function toBytes(content: Attachment["content"]): Promise<Uint8Array> {
   if (content instanceof Uint8Array) return content;
   if (content instanceof ArrayBuffer) return new Uint8Array(content);
   return new Uint8Array(await content.arrayBuffer());
+}
+
+/** `In-Reply-To` and `References` (RFC 5322 §3.6.4). */
+function threadHeaders({ inReplyTo, references = [] }: Message): string[] {
+  const parent = inReplyTo === undefined ? undefined : foreignId(inReplyTo);
+  const list = typeof references === "string" ? references.trim().split(/\s+/) : references;
+  const ids = list.filter((id) => id !== "").map(foreignId);
+  if (parent !== undefined && !ids.includes(parent)) ids.push(parent);
+  return [
+    ...(parent === undefined ? [] : [foldHeader("In-Reply-To", parent)]),
+    ...(ids.length === 0 ? [] : [foldHeader("References", ids.join(" "))]),
+  ];
+}
+
+/** Another program's Message-ID. Only its shape is checked, since not all of them have an `@`. */
+function foreignId(id: string): string {
+  const bare = id.trim().replace(/^<|>$/g, "");
+  if (!/^[!-;=?-~]+$/.test(bare)) invalid(`${JSON.stringify(id)} is not a Message-ID`);
+  return `<${bare}>`;
+}
+
+/** `List-Unsubscribe` (RFC 2369), and the header that makes its URL one-click (RFC 8058). */
+function unsubscribeHeaders(unsubscribe: Unsubscribe | undefined): string[] {
+  if (unsubscribe === undefined) return [];
+  const { url, email } = unsubscribe;
+  const targets: string[] = [];
+  if (url !== undefined) {
+    const parsed = URL.canParse(url) ? new URL(url) : undefined;
+    if (parsed?.protocol !== "https:") {
+      invalid(`unsubscribe.url must be an https: URL, not ${JSON.stringify(String(url))}`);
+    }
+    targets.push(`<${parsed.href}>`);
+  }
+  if (email !== undefined) {
+    const { address } = parseAddress(email);
+    const at = address.lastIndexOf("@");
+    targets.push(
+      `<mailto:${encodeURIComponent(address.slice(0, at)).replace(/%2B/g, "+")}${address.slice(at)}>`,
+    );
+  }
+  if (targets.length === 0) invalid("unsubscribe needs a url or an email");
+  return [
+    foldHeader("List-Unsubscribe", targets.join(", ")),
+    ...(url === undefined ? [] : ["List-Unsubscribe-Post: List-Unsubscribe=One-Click"]),
+  ];
 }
 
 function normalizeMessageId(id: string): string {

@@ -1,6 +1,6 @@
 ---
 title: "Internals: SMTP"
-description: Why the SMTP client is a package, why every message is 7-bit, and what the session rules cost.
+description: Why the SMTP client is a package, why every message is 7-bit, what the session rules cost, and how it compares with nodemailer.
 ---
 
 # Internals: SMTP
@@ -27,10 +27,11 @@ connection uses, with no option to switch it off.
 | Layer | Does |
 | --- | --- |
 | Reply reader | Splits the byte stream into lines and lines into replies; lifts out the enhanced status code (`5.1.1`); times out. |
+| Pieces | A message as text and files, with each file encoded to base64 a block at a time. |
 | Framing | Normalises line endings to CRLF, dot-stuffs, appends `CRLF . CRLF`, and refuses a line over 998 octets. |
 | Session | Greeting, `EHLO` (or `HELO`), `STARTTLS` and `EHLO` again, login, one mail transaction at a time. |
 | Message | Builds the MIME tree and headers from the fields. |
-| Transport | The pool, and the one retry. |
+| Transport | The pool, and replacing sessions the server dropped. |
 
 Framing belongs to the transport, not the message builder, so that no message —
 built here or passed raw — can be framed wrongly. A line beginning with `.` in
@@ -46,6 +47,19 @@ sender cannot see it. The encoding cost is paid once, at the sender, in exchange
 for a message every relay accepts. `8BITMIME` and `SMTPUTF8` are still declared
 when a raw message or a non-ASCII mailbox needs them — and refused, before
 anything is sent, when the server does not offer them.
+
+## A large message
+
+The size has to be known before the message is sent, for `SIZE`, and so does the
+DKIM signature, which is in the first header and covers the whole body. A large
+message is therefore read up to three times: to measure it, to hash it, and to
+send it. Keeping the encoded message between them would cost several times the
+size of its attachments, so it is not kept. Files stay as the caller gave them and
+are encoded in blocks of 64 KiB by whichever step is reading.
+
+So a send needs about the size of its attachments, plus the runtime. A file is
+still read into memory first: read from disk three times, it could change in
+between, and the signature would no longer match.
 
 ## Why STARTTLS is required, not attempted
 
@@ -83,17 +97,55 @@ A pipelined `DATA` can be answered `354` even when every recipient was refused.
 The server is then reading message text, and an `RSET` sent next would become
 part of it, so the client ends that empty message first.
 
-## The pool, and the one retry
+## The pool, and what is sent again
 
 A TLS handshake and a login are most of the cost of sending one message, so
 sessions are kept. A kept session can be closed by the server at any time — an
-idle limit, a restart — and the first command on it then fails with a lost
-connection. That is the pool's failure, not the message's, so the message is
-sent once more on a fresh session. Only once, and only for a lost connection:
-a refused recipient is an answer, and retrying it would send it twice.
+idle limit, a restart — and the next message on it then finds a lost connection,
+or a `421` saying so. That is the pool's failure, not the message's, so the
+message goes on another session. What ended one session has usually ended the
+others, so the idle ones are closed first. A session opened for the message is
+not retried: if that one is lost, the server is the problem.
+
+Once the whole message has been written, it is never sent again. If the
+connection is lost or times out before the reply, the server may or may not have
+taken it, and SMTP has no way to ask (RFC 5321 §6.1). Sending again risks a
+duplicate and not sending risks a loss, so the caller gets
+`ERR_SMTP_UNCONFIRMED` and decides.
+
+## Timeouts
+
+`timeout` covers every wait on the server: connecting with the TLS handshake,
+each reply, and each 64 KiB of a message being taken. The last is per piece, so a
+large message on a slow link does not time out while it is moving. The reply to
+a finished message has a limit of its own, `dataTimeout`, because servers scan
+content before answering. A reply is at most 64 KiB, which stops a server from
+filling memory with one that never ends.
 
 The idle timer is unreferenced, so a script that has sent its mail exits rather
 than waiting out `idleTimeout`.
+
+## Cancelling
+
+SMTP has no command that stops a message part-way, so a cancelled send closes its
+session. While it is still waiting for a session there is nothing to close: a
+session that arrives late goes back to the pool. After the end of the message,
+cancelling cannot call it back, and the outcome is reported as unknown.
+
+## The sending rate
+
+`maxRecipientsPerSecond` spaces messages evenly instead of allowing a burst each
+second, and one clock covers the whole pool. It counts recipients because
+providers do, so a message to ten takes ten turns. It is per transport: two
+processes sending through one account each need their share of the limit.
+
+## A refused token
+
+An `accessToken` function is asked once more when the server refuses its token
+for good (a `5xx`), and told which token that was. The second login is on a new
+connection, because a server may close one whose login failed. The same token
+again is not sent, and there is no third attempt: repeated failures can lock an
+account.
 
 ## DKIM
 
@@ -121,6 +173,54 @@ into PKCS#8 before import, since WebCrypto imports only the latter.
 Both algorithms are deterministic, so the tests reproduce RFC 8463's published
 signatures byte for byte from its keys and message.
 
+## Compared with nodemailer
+
+[Nodemailer](https://nodemailer.com) is the usual choice on Node.js. It does not
+run on `esrun`, because it needs Node's built-in modules.
+
+`esrun-smtp` is stricter by default and does less. Nodemailer covers more ways of
+sending, and can stream attachments, which `esrun-smtp` reads into memory first.
+
+| | `esrun-smtp` | nodemailer 11.4 |
+| --- | --- | --- |
+| `STARTTLS` | required | used if offered; required with `requireTLS` |
+| Certificate checks | always | on; can be turned off |
+| Connection pool | always | with `pool: true` |
+| Rate limit counts | recipients | messages |
+| DKIM keys | RSA, Ed25519 | RSA |
+| DKIM signature breaks when a header is added | by default | with `headerFieldNames` |
+| OAuth tokens | from your function | from your function, or refreshed for you |
+| Invitations, one-click unsubscribe, conversations, cancelling | yes | yes |
+| Attachments | read into memory, encoded as they are sent | streamed |
+| Proxies, delivery notifications (DSN), LMTP | no | yes |
+| Sending through the SES API or `sendmail` | no | yes |
+
+The next table is measured, with both clients on the same servers and the same
+time limits. Speed and memory include each client's runtime, and the server is on
+the same machine: over a network, the round trips decide the speed.
+
+{/* BEGIN bench:smtp — written by bench/smtp/run.mjs; do not hand-edit */}
+
+| | `esrun-smtp` | nodemailer |
+| --- | --- | --- |
+| A login when the server offers no TLS, by default | refused | password sent in plaintext |
+| The connection is lost before the server confirms | `ERR_SMTP_UNCONFIRMED` | `ECONNECTION` |
+| Copies the server then has | 1 | 1 |
+| The server restarted between two messages | sent | sent |
+| The server never answers the TLS handshake | stops: `ERR_SMTP_TIMEOUT` | stops: `ETIMEDOUT` |
+| The server stops reading | stops: `ERR_SMTP_TIMEOUT` | stops: `ETIMEDOUT` |
+| A reply without end | stops: `ERR_SMTP_PROTOCOL` | stops: `EPROTOCOL` |
+| Two addresses in one string | refused | sent to 2 |
+| A line break in the subject | refused | sent, adding no recipient |
+| Small messages, 50 at once over two sessions | 10,215/s | 3,739/s |
+| Peak memory, one small message | 32 MiB | 74 MiB |
+| Peak memory, one 30 MB attachment | 83 MiB | 87 MiB |
+
+<sub>`bench/smtp/run.mjs`, median of 5, Linux x64, 2026-12-30: esrun-smtp at `d0fadfb0` on esrun 0.52.0, nodemailer 11.4.1 on Node.js 26.15.0.</sub>
+
+{/* END bench:smtp */}
+
 ## Not here
 
 Delivery status notifications (DSN), `CHUNKING`/`BDAT`, and receiving mail.
+Attachments are not read from a stream.

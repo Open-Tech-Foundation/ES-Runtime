@@ -2,6 +2,7 @@
 // session, including each way a server can refuse.
 import { listen } from "runtime:net";
 import { createTransport, SmtpErrorCode } from "../dist/index.js";
+import { xoauth2 } from "../dist/protocol/auth.js";
 import { startServer } from "./server.mjs";
 import { is, ok, report } from "./unit/assert.mjs";
 import { verify } from "./unit/dkim-verify.mjs";
@@ -336,6 +337,290 @@ for (const [extensions, credentials, mechanism] of [
   server.close();
 }
 
+// --- a message is never sent twice, nor lost with a stale session ----------------------
+
+for (const reused of [false, true]) {
+  const label = reused ? "on a reused session" : "on a new session";
+  const server = await startServer({ unconfirmed: reused ? 2 : 1 });
+  const mail = plain(server.port);
+  if (reused) await mail.send(message);
+  const before = server.state.messages.length;
+  const e = await rejects(
+    () => mail.send(message),
+    SmtpErrorCode.Unconfirmed,
+    `a connection lost before the confirmation, ${label}`,
+  );
+  ok(e?.permanent === false, `${label}: is worth deciding about, not permanent`);
+  is(server.state.messages.length - before, 1, `${label}: the message was not sent again`);
+  await mail.send(message);
+  is(server.state.messages.length - before, 2, `${label}: the next one goes on a fresh session`);
+  await mail.close();
+  server.close();
+}
+
+for (const how of ["dropOnMail", "goodbyeOnMail"]) {
+  for (const extensions of [["PIPELINING"], []]) {
+    const label = `${how}, ${extensions[0] ?? "no pipelining"}`;
+    const server = await startServer({ [how]: [1], extensions });
+    const mail = plain(server.port);
+    await mail.verify();
+    await mail.send(message);
+    is(server.state.messages.length, 1, `${label}: a verified session dropped since is replaced`);
+    await mail.close();
+    server.close();
+  }
+}
+
+{
+  // A restarted server: every pooled session is dead, not only the first tried.
+  const server = await startServer({ dropOnMail: [1, 2, 3] });
+  const mail = plain(server.port, { maxConnections: 3 });
+  await Promise.all([mail.verify(), mail.verify(), mail.verify()]);
+  is(server.state.connections, 3, "three sessions pooled");
+  await mail.send(message);
+  is(server.state.messages.length, 1, "all of them dropped: the message still goes, once");
+  is(server.state.connections, 4, "on one new session");
+  await mail.close();
+  server.close();
+}
+{
+  // A session opened for the message is not retried: this server never works.
+  const server = await startServer({ dropOnMail: [1, 2, 3, 4, 5] });
+  const mail = plain(server.port);
+  await rejects(() => mail.send(message), SmtpErrorCode.Connection, "a server that always drops");
+  is(server.state.connections, 1, "is tried once");
+  await mail.close();
+  server.close();
+}
+
+// --- the envelope and the login --------------------------------------------------------
+
+{
+  const server = await startServer();
+  const mail = plain(server.port);
+  const to = ["Grace <grace@bücher.example>"];
+  await mail.sendRaw({ from: "Ada <ada@example.com>", to }, "Subject: x\r\n\r\nbody");
+  await mail.send({ ...message, envelope: { from: "", to } });
+  is(
+    server.state.commands.filter((c) => /^(MAIL|RCPT)/.test(c)).map((c) => c.split(" SIZE")[0]),
+    [
+      "MAIL FROM:<ada@example.com>",
+      "RCPT TO:<grace@xn--bcher-kva.example>",
+      "MAIL FROM:<>",
+      "RCPT TO:<grace@xn--bcher-kva.example>",
+    ],
+    "the envelope goes as bare addresses, and an empty sender as <>",
+  );
+  await mail.close();
+  server.close();
+}
+{
+  const server = await startServer();
+  let calls = 0;
+  const mail = plain(server.port, {
+    user: "user",
+    accessToken: async () => {
+      calls++;
+      return "token";
+    },
+    allowPlaintextAuth: true,
+    maxMessages: 1,
+  });
+  await mail.send(message);
+  await mail.send(message);
+  is(calls, 2, "an accessToken function is called for each login");
+  await mail.close();
+
+  // A token the server refuses: the function is asked for another, once.
+  const login = async (tokens) => {
+    const asked = [];
+    const before = server.state.connections;
+    const transport = plain(server.port, {
+      user: "user",
+      accessToken: ({ refused }) => {
+        asked.push(refused);
+        return tokens[Math.min(asked.length, tokens.length) - 1];
+      },
+      allowPlaintextAuth: true,
+    });
+    const code = await transport.send(message).then(
+      () => "sent",
+      (e) => e.code,
+    );
+    await transport.close();
+    return { code, asked, connections: server.state.connections - before };
+  };
+  is(
+    await login(["old", "token"]),
+    { code: "sent", asked: [undefined, "old"], connections: 2 },
+    "a refused token is replaced and the message sent",
+  );
+  is(
+    await login(["old"]),
+    { code: SmtpErrorCode.Auth, asked: [undefined, "old"], connections: 2 },
+    "the same token again is not tried",
+  );
+  is(
+    await login(["old", "older", "token"]),
+    { code: SmtpErrorCode.Auth, asked: [undefined, "old"], connections: 2 },
+    "nor is a third",
+  );
+  is(
+    server.state.commands.filter((c) => c === `AUTH XOAUTH2 ${xoauth2("user", "old")}`).length,
+    3,
+    "each refused token was sent once",
+  );
+
+  const failing = (accessToken) =>
+    plain(server.port, { user: "user", accessToken, allowPlaintextAuth: true });
+  await rejects(() => failing(() => "").send(message), SmtpErrorCode.Auth, "an empty token");
+  const refused = new Error("the provider is down");
+  let thrown;
+  await failing(() => Promise.reject(refused))
+    .send(message)
+    .catch((e) => {
+      thrown = e;
+    });
+  ok(thrown === refused, "what the function throws, the send throws");
+  server.close();
+}
+await rejects(
+  async () => plain(1, { name: "x\r\nMAIL FROM:<a@b.io>" }),
+  SmtpErrorCode.Connection,
+  "a line break in the EHLO name",
+);
+
+// --- cancelling a send --------------------------------------------------------------------
+
+const reasonOf = (sending) =>
+  sending.then(
+    () => "sent",
+    (e) => e,
+  );
+{
+  const server = await startServer();
+  const mail = plain(server.port, { maxConnections: 1 });
+  const early = AbortSignal.abort("early");
+  is(await reasonOf(mail.send(message, { signal: early })), "early", "aborted before it starts");
+  is(server.state.connections, 0, "no connection is made");
+
+  // One session, taken: the second send waits for it and is cancelled there.
+  const waiting = new AbortController();
+  const first = mail.send(message);
+  const second = reasonOf(mail.send(message, { signal: waiting.signal }));
+  waiting.abort("changed my mind");
+  is(await second, "changed my mind", "aborted while waiting for a session");
+  await first;
+  await mail.send(message, { signal: new AbortController().signal });
+  is(server.state.messages.length, 2, "the others are sent");
+  is(server.state.connections, 1, "and the session is not lost to the cancelled one");
+  await mail.close();
+  server.close();
+}
+{
+  // Aborted by the server's side of the conversation, so there is no guessing
+  // when: `rcpt` runs as RCPT TO arrives.
+  const controller = new AbortController();
+  let abort = true;
+  const server = await startServer({
+    extensions: [],
+    rcpt: () => {
+      if (abort) controller.abort(new Error("stop"));
+      return 250;
+    },
+  });
+  const mail = plain(server.port);
+  const e = await reasonOf(mail.send(message, { signal: controller.signal }));
+  is(e.message, "stop", "aborted during the transaction");
+  is(server.state.messages.length, 0, "nothing was delivered");
+  abort = false;
+  await mail.send(message);
+  is(server.state.messages.length, 1, "the next message goes on a fresh session");
+  is(server.state.connections, 2, "since the aborted one was closed");
+  await mail.close();
+  server.close();
+}
+{
+  const controller = new AbortController();
+  const server = await startServer({
+    arrived: () => {
+      controller.abort("too late");
+      return new Promise(() => {}); // and the reply never comes
+    },
+  });
+  const mail = plain(server.port);
+  const e = await reasonOf(mail.send(message, { signal: controller.signal }));
+  is(e.code, SmtpErrorCode.Unconfirmed, "aborted after the message was sent: delivery is unknown");
+  is(e.cause, "too late", "with the reason as its cause");
+  await mail.close();
+  server.close();
+}
+
+// --- a large message ------------------------------------------------------------------------
+
+{
+  // Sent in blocks, and read again for each: if the caller changes it in
+  // between into something that cannot be sent, the half-sent message must not
+  // be finished, nor the session used again.
+  const raw = new TextEncoder().encode(`Subject: x\r\n\r\n${`${"y".repeat(70)}\r\n`.repeat(4000)}`);
+  let change = true;
+  const server = await startServer({
+    rcpt: () => {
+      if (change) raw.fill(0x7a, 200_000);
+      return 250;
+    },
+  });
+  const mail = plain(server.port);
+  const to = { from: "a@x.io", to: ["b@x.io"] };
+  await rejects(() => mail.sendRaw(to, raw), SmtpErrorCode.InvalidMessage, "changed while sending");
+  is(server.state.messages.length, 0, "the part sent is not taken for a message");
+  change = false;
+  await mail.send({
+    ...message,
+    attachments: [{ filename: "a.bin", content: new Uint8Array(300_000).fill(1) }],
+  });
+  is(server.state.connections, 2, "the next message goes on another session");
+  const [, , , encoded] = server.state.messages[0].data.split("\r\n\r\n");
+  is(
+    atob(encoded.split("\r\n--")[0].replace(/\r\n/g, "")) === "\x01".repeat(300_000),
+    true,
+    "and its attachment arrives whole",
+  );
+  await mail.close();
+  server.close();
+}
+
+// --- a sending rate ------------------------------------------------------------------------
+
+{
+  const server = await startServer();
+  const mail = plain(server.port, { maxRecipientsPerSecond: 20, maxConnections: 3 });
+  await mail.verify();
+  const started = performance.now();
+  await mail.send({ ...message, to: ["a@x.io", "b@x.io", "c@x.io"] }); // takes 150 ms
+  await Promise.all([mail.send(message), mail.send(message)]); // at 150 and 200 ms
+  const took = performance.now() - started;
+  ok(took >= 195, `recipients are paced over every session (${took.toFixed(0)} ms)`);
+  const controller = new AbortController();
+  const slow = plain(server.port, { maxRecipientsPerSecond: 0.001 });
+  await slow.send(message); // the first does not wait, or this would not end
+  const paced = reasonOf(slow.send(message, { signal: controller.signal }));
+  setTimeout(() => controller.abort("no longer"), 20);
+  is(await paced, "no longer", "a send waiting for its turn can be cancelled");
+  await slow.close();
+  await mail.close();
+  server.close();
+}
+for (const maxRecipientsPerSecond of [0, -1, Number.NaN]) {
+  let error;
+  try {
+    plain(1, { maxRecipientsPerSecond });
+  } catch (e) {
+    error = e;
+  }
+  ok(error instanceof RangeError, `maxRecipientsPerSecond: ${maxRecipientsPerSecond} is refused`);
+}
+
 // --- a server that never answers -----------------------------------------------------
 
 {
@@ -352,10 +637,69 @@ for (const [extensions, credentials, mechanism] of [
     "no greeting times out",
   );
   ok(Date.now() - started < 2000, "on time");
+  const handshake = Date.now();
+  await rejects(
+    () => plain(port, { timeout: 200, security: "tls" }).send(message),
+    SmtpErrorCode.Timeout,
+    "a TLS handshake never answered times out",
+  );
+  ok(Date.now() - handshake < 2000, "on time too");
   for (const socket of held) await socket.close();
   silent.close();
 }
 
+{
+  // Reads commands until DATA, then nothing: a large message fills the buffers.
+  const stuck = listen({ hostname: "127.0.0.1", port: 0 });
+  const { port } = await stuck.addr;
+  const held = [];
+  (async () => {
+    for await (const socket of stuck) {
+      held.push(socket);
+      const writer = socket.writable.getWriter();
+      const reader = socket.readable.getReader();
+      const say = (line) => writer.write(new TextEncoder().encode(`${line}\r\n`));
+      await say("220 ready");
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const data = new TextDecoder().decode(value).startsWith("DATA");
+        await say(data ? "354 go" : "250 ok");
+        if (data) break;
+      }
+    }
+  })().catch(() => {});
+  const started = Date.now();
+  await rejects(
+    () =>
+      plain(port, { timeout: 500, dataTimeout: 60_000 }).send({
+        ...message,
+        attachments: [{ filename: "large.bin", content: new Uint8Array(30_000_000) }],
+      }),
+    SmtpErrorCode.Timeout,
+    "a server that stops reading times out",
+  );
+  ok(Date.now() - started < 10_000, "before the reply to the message would have");
+  for (const socket of held) await socket.close().catch(() => {});
+  stuck.close();
+}
+{
+  // Continuation lines without end, which would otherwise be kept in memory
+  // until the timeout.
+  const endless = listen({ hostname: "127.0.0.1", port: 0 });
+  const { port } = await endless.addr;
+  (async () => {
+    for await (const socket of endless) {
+      const writer = socket.writable.getWriter();
+      const lines = new TextEncoder().encode(`220-${"x".repeat(1000)}\r\n`.repeat(100));
+      (async () => {
+        for (;;) await writer.write(lines);
+      })().catch(() => {});
+    }
+  })().catch(() => {});
+  await rejects(() => plain(port).send(message), SmtpErrorCode.Protocol, "an endless reply");
+  endless.close();
+}
 {
   await rejects(() => plain(1).send(message), SmtpErrorCode.Connection, "nothing listening");
 }

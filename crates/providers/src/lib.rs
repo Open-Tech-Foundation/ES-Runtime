@@ -3123,6 +3123,36 @@ pub trait EmbeddedDb: Send + Sync {
     fn close(&self, db: u64) -> BoxFuture<Result<(), ProviderError>>;
 }
 
+/// What serves in place of an npm package that cannot run here, for the errors
+/// that refuse one: the packages people reach for first, each built on Node's
+/// own modules, and the module or package that does the same work.
+#[must_use]
+pub fn alternative_to(package: &str) -> Option<&'static str> {
+    Some(match package {
+        // `pg-pool` is the part of `pg` that reaches for Node first.
+        "pg" | "pg-pool" | "postgres" | "mysql" | "mysql2" | "sqlite3" | "better-sqlite3"
+        | "mongodb" => "runtime:db",
+        "redis" | "ioredis" => "@opentf/esrun-redis",
+        "nodemailer" => "@opentf/esrun-smtp",
+        _ => return None,
+    })
+}
+
+/// The npm package a path or `file:` URL is in, or `None` for one outside
+/// `node_modules`: `…/node_modules/@scope/pkg/lib/a.js` is `@scope/pkg`.
+#[must_use]
+pub fn package_of(path: &str) -> Option<&str> {
+    let at = path.rfind("node_modules/")? + "node_modules/".len();
+    let inside = &path[at..];
+    let mut ends = inside.match_indices('/').map(|(i, _)| i);
+    let end = if inside.starts_with('@') {
+        ends.nth(1)
+    } else {
+        ends.next()
+    }?;
+    Some(&inside[..end])
+}
+
 #[cfg(test)]
 mod tests {
     /// What the guest reads as `message`: the failure, not the layer.

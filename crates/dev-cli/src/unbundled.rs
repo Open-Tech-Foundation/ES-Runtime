@@ -139,10 +139,11 @@ async fn assemble(
     if let Some(host) = crate::plugins::host(source).await? {
         passes.extend(host.passes(site));
     }
-    let resolution = source.resolution();
-    let resolver = SourceResolver::with_linked(&source.root, resolution.linked)
-        .ok()
-        .map(|resolver| resolver.with_alias(resolution.alias));
+    let resolution = source.resolution(crate::resolve::unbundled(site));
+    let resolver =
+        SourceResolver::with_linked(&source.root, resolution.linked, resolution.conditions)
+            .ok()
+            .map(|resolver| resolver.with_alias(resolution.alias));
     let mut pipeline = Pipeline::new(passes, &source.root, then, resolver, quiet);
     pipeline.dom = site.platform == Some("browser");
     pipeline.start().await?;
@@ -331,6 +332,10 @@ impl ModuleHooks for Pipeline {
         if specifier.starts_with("runtime:") {
             return Ok(None);
         }
+        // What the compiler wrote into a module, not the module's own import.
+        if let Some(helper) = crate::helpers::resolve(specifier, referrer) {
+            return Ok(Some(helper));
+        }
         let importer = Self::pass_id(referrer);
         for (pass, ctx) in self.ordered(Hook::Resolve) {
             if !Self::admits(pass, Hook::Resolve, specifier, None) {
@@ -383,6 +388,9 @@ impl ModuleHooks for Pipeline {
     }
 
     fn load(&self, specifier: &str) -> Result<Option<String>, String> {
+        if let Some(helper) = crate::helpers::load(specifier) {
+            return Ok(Some(helper));
+        }
         let virtual_module = specifier.starts_with(VIRTUAL);
         let Some(id) = Self::pass_id(specifier) else {
             return Ok(None);
@@ -422,6 +430,9 @@ impl SourceTransform for Pipeline {
     }
 
     fn transform(&self, specifier: &str, source: String) -> Result<String, String> {
+        if crate::helpers::is_helper(specifier) {
+            return Ok(source);
+        }
         // A mocked module is not the file's source at all, and the compiler
         // after this replaces it whole; a pass has nothing to say about it.
         if crate::module_mocks::synthetic(specifier).is_some() {

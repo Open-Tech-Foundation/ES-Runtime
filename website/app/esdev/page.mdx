@@ -175,8 +175,8 @@ grammar and the flags, then a link to the page that has the rest.
 ## What it does not include
 
 `esdev` does not provide a formatter, linter, task runner, or framework-specific
-dev server. `esdev create` can install dependencies while scaffolding; use your
-package manager to add or update them later. Use tools such as `oxfmt` and
-`oxlint` for formatting and linting. For custom framework servers, esdev
+dev server. `esdev create` can install dependencies while scaffolding, and
+[set up a linter and formatter](/esdev/create#linter-and-formatter); use your
+package manager to add or update them later. For custom framework servers, esdev
 exposes the bundler and watcher as `runtime:` modules. See [the bundler
 API](/api/build) and [the watcher API](/api/watch).

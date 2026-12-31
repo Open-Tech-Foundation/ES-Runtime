@@ -215,7 +215,7 @@ async fn start(
     let source = driver(&project.root, specs)?;
     // The project's resolution, without its plugin transform: a plugin module
     // is compiled by the stripper alone, since the transform is this isolate.
-    let host = launch(project.resolution(), source, "the project's plugins")
+    let host = launch(project.resolution(&[]), source, "the project's plugins")
         .await
         .map_err(|reason| match reason {
             Some(reason) => format!(
@@ -309,13 +309,17 @@ pub(crate) async fn launch(
                 // A plugin a project links from outside it loads as an
                 // installed one would.
                 linked_packages: linked,
+                // As the runtime resolves: a plugin is not something a build
+                // ships, so there is no build for it to agree with.
+                conditions: &[],
                 // D205: esdev's programs follow the developer's proxy.
                 options: es_runtime_cli_common::args::RunOptions {
                     proxy_from_env: true,
                     ..es_runtime_cli_common::args::RunOptions::default()
                 },
                 transform: Some(Arc::new(Recording {
-                    inner: crate::transform::TypeStripper::new(),
+                    inner: crate::transform::TypeStripper::new()
+                        .configured_by(Arc::clone(&resolution.alias)),
                     files: Arc::clone(&recorded),
                 })),
                 // A plugin is source somebody is editing, like everything else
@@ -323,8 +327,9 @@ pub(crate) async fn launch(
                 bundler_style_resolution: true,
                 package_converter: Some(resolution.converter),
                 specifier_alias: Some(resolution.alias),
-                // The plugins themselves are not put through the plugins.
-                module_hooks: None,
+                // The plugins themselves are not put through the plugins; what
+                // compiling one calls is all it needs.
+                module_hooks: Some(Arc::new(crate::helpers::Helpers)),
                 extensions: crate::guest::extensions_hosting(hosted),
                 observer: None,
                 inspector: None,

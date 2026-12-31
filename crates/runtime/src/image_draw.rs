@@ -465,6 +465,9 @@ fn step(
                     .unwrap_or(Affine::IDENTITY),
                 opacity: opt_number(o, "opacity", path)?.unwrap_or(1.0),
                 blend: otf_2d_engine_draw::BlendMode::SrcOver,
+                isolated: false,
+                knockout: false,
+                shadows: Vec::new(),
                 clip,
                 tag: None,
             }
@@ -584,13 +587,14 @@ pub(super) fn parse(value: Option<&Value>) -> std::result::Result<DrawStep, OpEr
 const BUNDLED_FAMILY: &str = "Noto Sans";
 
 /// The bundled fonts, parsed once per process; every call's collection
-/// shares their bytes and their fingerprints (otf-fonts D37).
+/// shares their fingerprints (otf-fonts D37), and the bytes are read in
+/// place from the program rather than copied.
 fn bundled() -> &'static [Font] {
     static FONTS: OnceLock<Vec<Font>> = OnceLock::new();
     FONTS.get_or_init(|| {
         otf_fonts_bundled::FONTS
             .iter()
-            .filter_map(|f| Font::from_bytes(Arc::from(f.data), 0).ok())
+            .filter_map(|f| Font::from_static(f.data, 0).ok())
             .collect()
     })
 }

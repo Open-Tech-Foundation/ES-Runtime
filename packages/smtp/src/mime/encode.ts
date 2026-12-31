@@ -53,14 +53,6 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-/** Base64 in 76-character lines (RFC 2045 §6.8). */
-export function base64Lines(bytes: Uint8Array): string {
-  const encoded = bytesToBase64(bytes);
-  const lines: string[] = [];
-  for (let i = 0; i < encoded.length; i += 76) lines.push(encoded.slice(i, i + 76));
-  return lines.join("\r\n");
-}
-
 /**
  * Quoted-printable (RFC 2045 §6.7) of a text's UTF-8, with CRLF line breaks
  * kept as line breaks and soft breaks (`=` at the end) keeping every encoded

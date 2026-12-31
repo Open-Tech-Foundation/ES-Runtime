@@ -21,8 +21,14 @@
  * server undoes.
  */
 
+import { Hasher } from "runtime:hashing";
 import { SmtpError, SmtpErrorCode } from "./errors.js";
 import { bytesToBase64 } from "./mime/encode.js";
+import { BLOCK } from "./protocol/data.js";
+import { Base64File, type Piece, toPieces } from "./protocol/pieces.js";
+
+const CR = 0x0d;
+const LF = 0x0a;
 
 export interface DkimOptions {
   /** The signing domain (`d=`), whose DNS publishes the public key. */
@@ -94,23 +100,26 @@ export async function prepareSigner(options: DkimOptions): Promise<Signer> {
 }
 
 /**
- * Returns `message` with a `DKIM-Signature` header prepended for each signer,
- * line breaks normalised to CRLF. Each signature is computed over the message
- * without the others, so each verifies on its own.
+ * Returns `message` with a `DKIM-Signature` header prepended for each signer.
+ * Each signature is computed over the message without the others, so each
+ * verifies on its own. The headers are in the first piece, whole.
  */
 export async function sign(
-  message: string | Uint8Array,
+  message: string | Uint8Array | Array<string | Piece>,
   signers: Signer[],
   now: Date = new Date(),
-): Promise<Uint8Array> {
-  const text = crlf(toBinary(message));
-  const { headers, body } = split(text);
-  const bodyHash = bytesToBase64(await sha256(fromBinary(canonicalBody(body))));
+): Promise<Piece[]> {
+  const pieces = toPieces(message);
+  const [first = new Uint8Array(), ...rest] = pieces;
+  if (first instanceof Base64File) dkimError("the message has no headers");
+  const { end, body } = headerEnd(first);
+  const headers = splitHeaders(crlf(toBinary(first.subarray(0, end))));
+  const bodyHash = hashBody([first.subarray(body), ...rest]);
   const signatures: string[] = [];
   for (const signer of signers) {
     signatures.push(await signature(signer, headers, bodyHash, now));
   }
-  return fromBinary(signatures.map((s) => `${s}\r\n`).join("") + text);
+  return [fromBinary(signatures.map((s) => `${s}\r\n`).join("")), ...pieces];
 }
 
 async function signature(
@@ -271,13 +280,24 @@ export interface Field {
   raw: string;
 }
 
-/** The header fields, in order, and the body after the empty line. */
-export function split(text: string): { headers: Field[]; body: string } {
-  const end = text.startsWith("\r\n") ? 0 : text.indexOf("\r\n\r\n");
-  const head = end === -1 ? text : text.slice(0, end);
-  const body = end === -1 ? "" : text.slice(end + (end === 0 ? 2 : 4));
+/** Where the headers end, and where the body starts after the empty line. */
+function headerEnd(message: Uint8Array): { end: number; body: number } {
+  let lineStart = 0;
+  for (let i = 0; i < message.length; i++) {
+    if (message[i] !== CR && message[i] !== LF) continue;
+    const next = message[i] === CR && message[i + 1] === LF ? i + 2 : i + 1;
+    if (i === lineStart) return { end: i, body: next };
+    lineStart = next;
+    i = next - 1;
+  }
+  return { end: message.length, body: message.length };
+}
+
+/** The header fields, in order. */
+export function splitHeaders(head: string): Field[] {
   const headers: Field[] = [];
-  for (const line of head === "" ? [] : head.split("\r\n")) {
+  for (const line of head.split("\r\n")) {
+    if (line === "") continue;
     const last = headers[headers.length - 1];
     if ((line.startsWith(" ") || line.startsWith("\t")) && last !== undefined) {
       last.raw += `\r\n${line}`;
@@ -285,7 +305,7 @@ export function split(text: string): { headers: Field[]; body: string } {
       headers.push({ name: line.slice(0, line.indexOf(":")).trim().toLowerCase(), raw: line });
     }
   }
-  return { headers, body };
+  return headers;
 }
 
 /**
@@ -322,11 +342,76 @@ export function canonicalHeader(raw: string): string {
   return `${name}:${value}`;
 }
 
-/** Relaxed: whitespace runs as one space, none at line ends, no empty lines at the end. */
-export function canonicalBody(body: string): string {
-  const lines = body.split("\r\n").map((line) => line.replace(/[ \t]+/g, " ").replace(/ $/, ""));
-  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-  return lines.length === 0 ? "" : `${lines.join("\r\n")}\r\n`;
+/**
+ * The body hash, in base64, over the relaxed form: whitespace runs as one
+ * space, none at line ends, no empty lines at the end. Read once and a block at
+ * a time, so what may turn out not to count — whitespace, line breaks — is held
+ * back until an octet follows it.
+ */
+export function hashBody(pieces: Piece[]): string {
+  const hasher = new Hasher("sha256");
+  const out = new Uint8Array(BLOCK);
+  let o = 0;
+  let breaks = 0;
+  let space = false;
+  let afterCr = false;
+  let empty = true;
+  const room = (octets: number) => {
+    if (o + octets <= out.length) return;
+    hasher.update(out.subarray(0, o));
+    o = 0;
+  };
+  const flush = () => {
+    for (; breaks > 0; breaks--) {
+      room(2);
+      out[o++] = CR;
+      out[o++] = LF;
+    }
+    empty = false;
+  };
+
+  for (const piece of pieces) {
+    if (piece instanceof Base64File) {
+      // Base64 is its own relaxed form.
+      if (piece.lines === 0) continue;
+      flush();
+      for (let line = 0; line < piece.lines; ) {
+        room(out.length);
+        const wrote = piece.encodeInto(out, o, line);
+        line = wrote.line;
+        o = wrote.end;
+      }
+      space = false;
+      afterCr = false;
+      continue;
+    }
+    for (let i = 0; i < piece.length; i++) {
+      const byte = piece[i] as number;
+      if (byte === CR || byte === LF) {
+        if (byte === CR || !afterCr) breaks++;
+        afterCr = byte === CR;
+        space = false;
+        continue;
+      }
+      afterCr = false;
+      if (byte === 0x20 || byte === 0x09) {
+        space = true;
+        continue;
+      }
+      if (breaks > 0 || empty) flush();
+      room(2);
+      if (space) out[o++] = 0x20;
+      space = false;
+      out[o++] = byte;
+    }
+  }
+  if (!empty) {
+    room(2);
+    out[o++] = CR;
+    out[o++] = LF;
+  }
+  hasher.update(out.subarray(0, o));
+  return hasher.digest("base64");
 }
 
 // --- the header as written ------------------------------------------------------------
@@ -370,8 +455,7 @@ function lastLineLength(text: string): number {
 /** Bytes WebCrypto accepts: backed by an `ArrayBuffer`, never a shared one. */
 type Bytes = Uint8Array<ArrayBuffer>;
 
-function toBinary(message: string | Uint8Array): string {
-  const bytes = typeof message === "string" ? new TextEncoder().encode(message) : message;
+function toBinary(bytes: Uint8Array): string {
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
     binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

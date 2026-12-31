@@ -2,8 +2,8 @@
 //!
 //! The parser deliberately does not know every property's grammar.  These
 //! rewrites are therefore limited to values whose spelling is independently
-//! safe: six-digit colours, zero dimensions outside math, repeated shorthand
-//! sides, and overridden adjacent declarations.
+//! safe: six-digit colours, zero lengths where a bare `0` is the same length,
+//! repeated shorthand sides, and declarations repeated word for word.
 
 use super::ast::*;
 use super::token::Kind;
@@ -35,37 +35,55 @@ fn block_apply(block: &mut Block) {
         }
     }
 
-    // Duplicate declarations are exceptionally common after a CSS generator
-    // has emitted a fallback. Only discard one when cascade order proves the
-    // later declaration wins. `all` is the one declaration that can reset an
-    // unrelated property, so it ends the otherwise independent runs.
-    let mut previous: Vec<(usize, String, bool)> = Vec::new();
+    // A generator often repeats a declaration word for word, and the earlier
+    // copy says nothing. One with another value stays: `height: 100vh` before
+    // `height: 100dvh` is the fallback for a browser that does not know the
+    // second, and which browsers those are is not known here. `all` can reset an
+    // unrelated property, so it ends a run.
+    let mut seen: Vec<(usize, String)> = Vec::new();
     let mut remove = Vec::new();
     for (index, item) in block.items.iter().enumerate() {
         match item {
             BlockItem::Declaration(declaration) => {
                 let name = declaration.name.name();
-                let important = declaration.is_important();
                 if name == "all" {
-                    previous.clear();
+                    seen.clear();
                     continue;
                 }
-                if let Some((old, _, old_important)) =
-                    previous.iter().find(|(_, old_name, _)| *old_name == name)
-                    && (!*old_important || important)
-                {
-                    remove.push(*old);
+                // Against the latest of that name only: `red`, `blue`, `red` is
+                // three steps of a fallback, and all of them stay.
+                if let Some(at) = seen.iter().position(|(_, other)| *other == name) {
+                    let (old, _) = seen.remove(at);
+                    if let BlockItem::Declaration(earlier) = &block.items[old]
+                        && same_value(earlier, declaration)
+                    {
+                        remove.push(old);
+                    }
                 }
-                previous.retain(|(_, old_name, _)| *old_name != name);
-                previous.push((index, name, important));
+                seen.push((index, name));
             }
             BlockItem::Trivia(_) | BlockItem::Semicolon => {}
-            BlockItem::Rule(_) | BlockItem::Dangling(_) => previous.clear(),
+            BlockItem::Rule(_) | BlockItem::Dangling(_) => seen.clear(),
         }
     }
+    // By position, since they were found in the order of the later copies.
+    remove.sort_unstable();
     for index in remove.into_iter().rev() {
         block.items.remove(index);
     }
+}
+
+/// Whether two declarations of one property say the same, `!important` included.
+fn same_value(a: &Declaration, b: &Declaration) -> bool {
+    let significant = |declaration: &Declaration| {
+        declaration
+            .value
+            .iter()
+            .filter(|value| !value.is_trivia())
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    a.name.text == b.name.text && significant(a) == significant(b)
 }
 
 fn declaration_apply(declaration: &mut Declaration) {
@@ -74,11 +92,54 @@ fn declaration_apply(declaration: &mut Declaration) {
     if declaration.name.text.starts_with("--") {
         return;
     }
-    values_apply(&mut declaration.value, false);
+    let zero_length = !KEEP_ZERO_UNIT.contains(&declaration.name.name().as_str());
+    values_apply(&mut declaration.value, zero_length);
     collapse_sides(declaration);
 }
 
-fn values_apply(values: &mut [ComponentValue], in_math: bool) {
+/// Where `0px` and `0` are different values: in `flex` a bare number is a grow
+/// or shrink factor, in `columns` it is a count, and `@property`'s
+/// `initial-value` is read against a syntax of its own.
+const KEEP_ZERO_UNIT: &[&str] = &[
+    "flex",
+    "-webkit-flex",
+    "-ms-flex",
+    "columns",
+    "initial-value",
+];
+
+/// The functions whose arguments are ordinary lengths. In any other the unit
+/// stays: math needs it to have a type, and what `var()`, `env()` or a function
+/// not known here does with a bare `0` cannot be told from the spelling.
+const PLAIN_LENGTHS: &[&str] = &[
+    "translate",
+    "translatex",
+    "translatey",
+    "translatez",
+    "translate3d",
+    "minmax",
+    "repeat",
+    "inset",
+    "blur",
+    "drop-shadow",
+    "linear-gradient",
+    "radial-gradient",
+    "repeating-linear-gradient",
+    "repeating-radial-gradient",
+];
+
+/// Every length unit. CSS lets a zero go without its unit for a length and for
+/// nothing else: `0s`, `0deg` and `0dppx` without theirs are invalid, and the
+/// browser drops the whole declaration; `0fr` becomes a length, a different
+/// size of track.
+const LENGTH_UNITS: &[&str] = &[
+    "px", "cm", "mm", "q", "in", "pt", "pc", "em", "rem", "ex", "rex", "cap", "rcap", "ch", "rch",
+    "ic", "ric", "lh", "rlh", "vw", "vh", "vi", "vb", "vmin", "vmax", "svw", "svh", "svi", "svb",
+    "svmin", "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax", "dvw", "dvh", "dvi", "dvb",
+    "dvmin", "dvmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+];
+
+fn values_apply(values: &mut [ComponentValue], zero_length: bool) {
     for value in values {
         match value {
             ComponentValue::Token(token) => {
@@ -93,26 +154,27 @@ fn values_apply(values: &mut [ComponentValue], in_math: bool) {
                             format!("#{}{}{}", &hex[0..1], &hex[2..3], &hex[4..5]).to_lowercase();
                     }
                 }
-                if !in_math && token.kind == Kind::Dimension && is_zero_dimension(&token.text) {
+                if zero_length && token.kind == Kind::Dimension && is_zero_length(&token.text) {
                     token.kind = Kind::Number;
                     token.text = "0".to_string();
                 }
             }
             ComponentValue::Function(function) => {
-                let math = matches!(function.name().as_str(), "calc" | "min" | "max" | "clamp");
-                values_apply(&mut function.arguments, in_math || math);
+                let plain = PLAIN_LENGTHS.contains(&function.name().as_str());
+                values_apply(&mut function.arguments, zero_length && plain);
             }
-            ComponentValue::Block(block) => values_apply(&mut block.items, in_math),
+            ComponentValue::Block(block) => values_apply(&mut block.items, zero_length),
         }
     }
 }
 
-fn is_zero_dimension(text: &str) -> bool {
+fn is_zero_length(text: &str) -> bool {
     let at = text
         .char_indices()
         .find_map(|(at, c)| c.is_ascii_alphabetic().then_some(at));
     let Some(at) = at else { return false };
-    text[..at].parse::<f64>().is_ok_and(|value| value == 0.0)
+    LENGTH_UNITS.contains(&text[at..].to_ascii_lowercase().as_str())
+        && text[..at].parse::<f64>().is_ok_and(|value| value == 0.0)
 }
 
 fn collapse_sides(declaration: &mut Declaration) {

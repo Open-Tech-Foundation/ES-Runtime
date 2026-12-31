@@ -1,7 +1,7 @@
 // The MIME encoders and the message builder. Encoded values were computed
 // independently (coreutils base64, Python's quopri and urllib.parse.quote).
 
-import { formatAddress, parseAddress } from "../../dist/mime/address.js";
+import { formatAddress, parseAddress, parseEnvelope } from "../../dist/mime/address.js";
 import { encodeWord, foldHeader, quotedPrintable } from "../../dist/mime/encode.js";
 import { buildMessage, formatDate } from "../../dist/mime/message.js";
 import { is, ok, report, throws } from "./assert.mjs";
@@ -107,6 +107,42 @@ await throws(
   "a line break in an address is refused",
 );
 await throws(() => parseAddress("not an address"), "no @ is refused");
+is(
+  parseAddress('"Doe, \\"JD\\" Jane" <j@x.io>').name,
+  'Doe, "JD" Jane',
+  "a quoted name loses its quotes and escapes",
+);
+is(
+  formatAddress(parseAddress('"Doe, \\"JD\\" Jane" <j@x.io>')),
+  '"Doe, \\"JD\\" Jane" <j@x.io>',
+  "and is written back as it was",
+);
+is(parseAddress("Doe, Jane <j@x.io>").name, "Doe, Jane", "an unquoted comma in a name is kept");
+for (const several of [
+  "a@x.io,b@y.io",
+  "a@x.io;b@y.io",
+  "a@x.io, B <b@y.io>",
+  "A <a@x.io>, B <b@y.io>",
+  '"A" <a@x.io>, "B" <b@y.io>',
+]) {
+  await throws(() => parseAddress(several), `${several} is refused: a list goes in an array`);
+}
+is(parseAddress('"a,b"@x.io').address, '"a,b"@x.io', "a quoted local part may hold a comma");
+
+// --- the envelope ---------------------------------------------------------------
+is(
+  parseEnvelope({ from: "Ada <ada@x.io>", to: ["b@bücher.example", "B <b@bücher.example>"] }),
+  { from: "ada@x.io", to: ["b@xn--bcher-kva.example"] },
+  "an envelope is bare addresses with ASCII domains, each once",
+);
+for (const from of ["", "<>"]) {
+  is(
+    parseEnvelope({ from, to: ["b@x.io"] }).from,
+    "",
+    `${JSON.stringify(from)} is the null sender`,
+  );
+}
+await throws(() => parseEnvelope({ from: "a@x.io", to: [""] }), "an empty recipient is refused");
 await throws(
   () => parseAddress({ name: "x\r\nBcc: y@z.io", address: "a@b.io" }),
   "a line break in a name is refused",
@@ -249,6 +285,95 @@ ok(
     attachments: [{ content: new Blob(["x"], { type: "text/plain" }) }],
   });
   ok(blob.text.includes("Content-Type: text/plain\r\n"), "a Blob's type is used");
+}
+
+// --- invitations, conversations and unsubscribing ---------------------------------
+const base = { from: "a@b.io", to: "c@d.io", subject: "s" };
+const unfold = (text) => text.split("\r\n\r\n")[0].replace(/\r\n[ \t]/g, " ");
+const header = async (fields, name) =>
+  unfold((await buildMessage({ ...base, ...fields })).text)
+    .split("\r\n")
+    .find((line) => line.startsWith(`${name}: `))
+    ?.slice(name.length + 2);
+
+const calendar = "BEGIN:VCALENDAR\nVERSION:2.0\nMETHOD:REQUEST\nEND:VCALENDAR\n";
+{
+  const { text } = await buildMessage({ ...base, text: "t", html: "<p>h</p>", calendar });
+  const types = [...text.matchAll(/^Content-Type: ([^;\r]+)/gm)].map((m) => m[1]);
+  is(
+    types,
+    ["multipart/alternative", "text/plain", "text/html", "text/calendar"],
+    "an invitation is the last alternative",
+  );
+  ok(text.includes("text/calendar; method=REQUEST; charset=utf-8"), "with its method on the part");
+  ok(text.includes("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n"), "and CRLF line endings");
+}
+is(
+  await header({ calendar }, "Content-Type"),
+  "text/calendar; method=REQUEST; charset=utf-8",
+  "an invitation alone is the whole body",
+);
+for (const bad of ["METHOD:REQUEST", "BEGIN:VCALENDAR\r\nEND:VCALENDAR", "x"]) {
+  await throws(
+    () => buildMessage({ ...base, calendar: bad }),
+    `calendar ${JSON.stringify(bad)} is refused`,
+  );
+}
+
+is(await header({ inReplyTo: "<1@x.io>" }, "In-Reply-To"), "<1@x.io>", "In-Reply-To");
+is(
+  await header({ inReplyTo: "1@x.io" }, "References"),
+  "<1@x.io>",
+  "a reply references its parent",
+);
+is(
+  await header({ inReplyTo: "<3@x.io>", references: "<1@x.io>\r\n <2@x.io>" }, "References"),
+  "<1@x.io> <2@x.io> <3@x.io>",
+  "after the parent's own References header, folded or not",
+);
+is(
+  await header({ inReplyTo: "2@x.io", references: ["1@x.io", "2@x.io"] }, "References"),
+  "<1@x.io> <2@x.io>",
+  "each id once",
+);
+is(await header({ inReplyTo: "no-at-sign" }, "In-Reply-To"), "<no-at-sign>", "an id without an @");
+await throws(
+  () => buildMessage({ ...base, inReplyTo: "1@x.io>\r\nBcc: <e@v.il" }),
+  "a line break in inReplyTo is refused",
+);
+
+{
+  const unsubscribe = { url: "https://x.io/u?id=1&t=a b", email: "leave+42@x.io" };
+  is(
+    await header({ unsubscribe }, "List-Unsubscribe"),
+    "<https://x.io/u?id=1&t=a%20b>, <mailto:leave+42@x.io>",
+    "List-Unsubscribe: the URL and the address",
+  );
+  is(
+    await header({ unsubscribe }, "List-Unsubscribe-Post"),
+    "List-Unsubscribe=One-Click",
+    "and one-click for the URL",
+  );
+  is(
+    await header({ unsubscribe: { email: "leave@x.io" } }, "List-Unsubscribe-Post"),
+    undefined,
+    "but not for an address alone",
+  );
+  await throws(
+    () => buildMessage({ ...base, unsubscribe, headers: { "list-unsubscribe": "<https://y.io>" } }),
+    "the header beside the field is refused",
+  );
+  is(
+    await header({ headers: { "List-Unsubscribe": "<https://y.io>" } }, "List-Unsubscribe"),
+    "<https://y.io>",
+    "the header without the field still goes",
+  );
+  for (const bad of [{ url: "http://x.io" }, { url: "x" }, {}, { email: "x" }]) {
+    await throws(
+      () => buildMessage({ ...base, unsubscribe: bad }),
+      `unsubscribe ${JSON.stringify(bad)} is refused`,
+    );
+  }
 }
 
 if (report("mime") > 0) (await import("runtime:process")).exit(1);

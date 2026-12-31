@@ -255,8 +255,9 @@ fn host(compiler: &str) -> Result<Arc<PluginHost>, String> {
     let resolution = crate::settings::Resolution {
         alias: Arc::new(crate::alias::Aliases::new(Vec::new(), None, None)),
         // A `@plugin` from npm is very often CommonJS.
-        converter: crate::commonjs::converter(&root, &linked),
+        converter: crate::commonjs::converter(&root, &linked, &[]),
         linked,
+        conditions: &[],
     };
     let host = crate::plugins::wait(crate::plugins::launch(
         resolution,

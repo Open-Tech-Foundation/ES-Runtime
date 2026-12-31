@@ -694,6 +694,28 @@ They are **two layers, not two alternatives**, and the layering is the load-bear
 
 **Verification:** both algorithms are deterministic, so unit tests reproduce RFC 8463 Appendix A's two published signatures byte for byte from its keys (the RSA one PKCS#1), and its body hash; a verifier in the tests checks signatures made here, that relay changes (an added `Received`, refolding, trailing whitespace) keep them valid and that forgeries (a second `From`, an added `Cc`, a changed or extended body) do not; the protocol tests check both signatures on a sent and a raw message and a bad key failing before sending; Mailpit checks both on the message as the receiving server stored it.
 
+**Amendment (delivery, 2026-12-31; accepted):**
+
+- **A message the server may already have is never sent again.** The pool's retry covered any lost connection, so one lost between the end of the message and its `250` sent the message twice. That case is now `ERR_SMTP_UNCONFIRMED`, not permanent. **Rejected: retrying, as a mail server's queue does** — a queue is entitled to prefer a duplicate to a loss; a client library cannot know which its caller prefers.
+- **A stale pooled session is replaced however many are stale,** and whether the server hung up or said `421` first. Only a session opened for the message ends the attempt.
+- **`timeout` covers connecting, the TLS handshake and writing,** not only replies. A reply is capped at 64 KiB.
+- **`accessToken` may be a function,** called at each login. Tokens last about an hour and a transport as long as the program. **Rejected: refreshing the token here** — that is each provider's protocol, as decided above.
+- **`envelope` addresses are parsed like the message's,** and an empty `from` is `<>`. A string holding several addresses is refused rather than split, though nodemailer splits it: an application already has its recipients as a list, from a query or a form, and one string that becomes many recipients is a way to add some.
+
+**Amendment (real-world messages, 2026-12-31; accepted):**
+
+- **`calendar` is the iCalendar text, and its `METHOD` is read from it,** since RFC 6047 requires the part and the object to agree. Sent as the last alternative. **Rejected: nodemailer's `{ method, content }`**, which lets the two differ, and its second copy as an attachment, which shows the event twice; an event without a `METHOD` is an attachment. Building the object is a calendar library's work.
+- **`unsubscribe: { url, email }` always makes the URL one-click** (RFC 8058) and takes only `https:`. **Rejected: a separate switch** as nodemailer has: a URL without it does not meet what Gmail and Yahoo ask, and forgetting it is silent.
+- **`inReplyTo` and `references`,** with the parent added to `References` as RFC 5322 §3.6.4 says.
+- **`{ signal }` on `send` and `sendRaw`** throws the signal's reason, as `fetch` does, and `ERR_SMTP_UNCONFIRMED` once the message was sent.
+- **`maxRecipientsPerSecond`,** evenly spaced over the pool. **Rejected: nodemailer's `rateLimit`/`rateDelta`**, which counts messages, while SES counts recipients.
+- **Not now:** DSN and `CHUNKING` (nothing asks for them).
+
+**Amendment (memory and refused tokens, 2026-12-31; accepted):**
+
+- **A message is pieces, not a string:** text as octets, files as the caller gave them, encoded 64 KiB at a time by whichever step reads them (measuring, hashing, sending). `bench/smtp/run.mjs` had one 30 MB attachment at 404 MiB, because the base64 was held as lines, as a string, as octets and as framed octets. **Rejected: reading the file from disk at each step** — three reads can differ, and `SIZE` and the DKIM body hash come before the content. **Rejected: a temporary file**, as nodemailer's `cacheDir`: it needs a write grant.
+- **A refused token is asked for again once,** with `{ refused }`, on a new connection, and never the same token twice. Only for a function and a `5xx`: a string cannot change, and a `4xx` is not about the token.
+
 ---
 
 ### D135 — Tailwind CSS in `esdev`: the project's compiler, our scanner, the CSS pipeline we already have · *Proposed (2026-09-26)* · *extends D67*
@@ -4281,6 +4303,8 @@ Deno replaced reqwest in `fetch` with a hyper-util client of its own (deno#24237
 
 **Update (2026-12-22):** moved to the stable `rsa` 0.10.0; the exact pin is gone. PKCS#1 v1.5 is now behind the crate's `pkcs1v15` feature, which is enabled for RSASSA-PKCS1-v1_5 signatures.
 
+**Update (2026-12-30):** RustSec now records 0.10.0 as patched, so the exception is gone from `deny.toml` and `.cargo/audit.toml`.
+
 ### D204 — `upgrade` leaves `esrun`; `esdev upgrade` updates both · *Accepted (2026-11-04)* · *supersedes D59's "upgrade stays in esrun" and D77's esrun half*
 
 **Context:** D59 kept `esrun upgrade` for one reason: "`esdev` is not published — moving it would leave the shipped binary with no update path." That stopped being true when `install.sh` began installing both binaries from the same releases. What remains is a production binary carrying code to download, unpack and replace an executable, for a use deployments do not have: a deployment pins its runtime in an image or an install step, and a binary that replaces itself on a server works against a reproducible deploy. D77 also left open that `esdev upgrade` could not tell a developer the `esrun` beside it was stale.
@@ -6090,3 +6114,82 @@ So what ends a growing loop is `memory.grow` failing, and D273's check cannot ma
 - *`console.warn` in the program.* A program can replace `console`, and would then read the name.
 
 **Consequences:** a program that probes for a secret it was not granted now shows up in the log. A worker handed an `env` of its own reports nothing, because nothing is withheld from it.
+
+### D309 — `esdev create` sets up a linter and formatter; esdev still carries neither · *Accepted (2026-12-31)* · *amends D59, extends D135 and D220*
+
+**Context:** D59 rejected a formatter and a linter in `esdev`, and the scope page left people to add their own. Its reasons — no usable library crate, and a version matrix for a shim — are about shipping or wrapping one. They say nothing against a scaffolder writing a project that uses one, which is what a new project needs. Vite's creator does this for React: Oxlint, or ESLint when asked, and no formatter.
+
+**Decision (maintainer, 2026-12-31):**
+- **One question, `lint`, for a linter and formatter together:** `none`, `oxc`, `biome`, `eslint` (with Prettier) or `bun`. Each writes `lint` and `format` scripts. No default; an unattended run takes `none` (D135).
+- **Asked of every template from one place.** `catalog.json` takes `options`, and their files sit in `_option/` beside the templates. A template's own option or file of the same name wins, which is how `react` adds its hook rules.
+- **A choice can name the package managers it needs** (`packageManagers`). `bun lint` and `bun fmt` are commands of Bun 1.5, not packages, so only a Bun project is offered them. The package manager is therefore asked before the template's options.
+- **A choice can hold a package to a range** (`typescript@<6.1.0`), which pins the newest stable release inside it. `typescript-eslint` accepts TypeScript below 6.1 and the templates otherwise take the current release, 7. The range is removed when it supports 7.
+- **A new project lints clean and is already formatted** under every choice; `scripts/template-matrix.sh` checks it.
+
+**Rejected:**
+- *`esdev lint` and `esdev fmt`.* D59's reasons stand.
+- *Separate linter and formatter questions.* Most combinations are ones nobody picks, and Biome and Bun answer both.
+- *A preselected choice.* A tool the project will carry is a person's decision (D135).
+- *A copy of the option in each template.* Nine copies drift.
+
+**Consequences:** the templates package needs esdev 0.34 (`engines.esdev`). Older releases keep reading the last one they support.
+
+### D310 — Fuzzing runs locally; CI replays its seeds · *Accepted (2026-12-31)* · *amends the CI half of SPEC §5*
+
+**Context:** the `cargo-fuzz` job gave each target 60 seconds, every night and on each push that touched a dependency. It was the longest job in the repository at 28 to 36 minutes, a third or more of it building with a sanitizer. A minute per target starting from the same seeds each time (a runner keeps no corpus) searches the same ground every night, and the last 15 runs of the workflow all passed.
+
+**Decision (maintainer, 2026-12-31):**
+- **No fuzzing in CI.** `tsr fuzz` runs it locally: the target concerned after a parser changes, all of them before a release. A local corpus is kept between runs, so each goes further than the last.
+- **The ordinary tests replay every committed seed**, on all three platforms, so an input that found a bug still fails the build if the bug returns. A new target fails that test until its seeds are replayed.
+
+**Rejected:**
+- *Dropping the job and nothing else.* The bug inputs would then be checked only when somebody remembers to fuzz.
+- *A weekly job, or one that only replays seeds under `cargo-fuzz`.* Both keep the nightly toolchain and the sanitizer build for what the ordinary tests can do.
+
+**Consequences:** nothing in CI builds the targets themselves, so one can stop compiling unnoticed until the next local run. The seeds are replayed without AddressSanitizer, which would matter for `unsafe` code; the parsers have none.
+
+### D311 — An unbundled `esdev` run resolves as the build does, and refusals say what to do · *Accepted (2026-12-31)* · *extends D40, D123, D234*
+
+**Context:** an evaluation of esdev with a framework found that `esdev build` asserts `worker` while `esdev <file>` and `esdev test` asserted only `import` and `default`, so a test could pass against a file the build does not ship. It also found that `pg` failed with "does not provide an export named 'default'". Its `import` entry is an ES module over its own CommonJS files, so everything resolved and the converter (D123), asked only about refusals, never saw it.
+
+**Decision:**
+- **`esdev <file>` and `esdev test` assert `worker`,** with `import` and `default`. `esrun` asserts what it did (D40).
+- **A test with a document does not.** Solid and Svelte publish their server build under `worker`, which cannot mount a component. Plugins do not either: a build never ships them.
+- **A CommonJS file a package imports by path from inside itself is converted.** What the file contains decides, not only its manifest, because packages publish ES modules as `.js` without saying so.
+- **An application's own code stays ES modules** (maintainer, 2026-12-31). The error names the file, the line and what to write. `esdev build` goes on converting it.
+- **A refused package names what replaces it,** when this project has something that does.
+- **A path is not a search.** A test file, or a folder inside a dot folder, given by its path is run, and a build entry in a dot folder is found.
+
+**Rejected:**
+- *Converting the application's CommonJS under `esdev`.* Most such applications need Node.js built-ins and would still not run, while mocking, coverage and cycles would have to work for a second module system.
+- *An `esrun` or `esdev` condition.* D40's reasons stand; `{ "node": …, "default": … }` separates the two runtimes without one.
+- *Asserting `browser` for a test with a document.* It is what such a test means, but it changes what existing suites load and belongs in a decision of its own.
+
+**Consequences:** a package that lists `worker` can load a different file under `esdev` than before: the one its build already used. A package whose `import` entry reaches several of its own CommonJS files gets a separate conversion of each, so state between them is not shared.
+
+### D312 — The CSS minifier keeps what it cannot prove is redundant · *Accepted (2026-12-31)* · *narrows the value rewrites added after D67*
+
+**Context:** `--minify` dropped the unit of every zero, so `transition: opacity 0s` became `opacity 0`, which is invalid and ignored. It closed up the signs in math functions other than `calc`, `min`, `max` and `clamp`, which is invalid too. It also removed an earlier declaration of a property whatever its value, and with it the fallback in `height: 100vh; height: 100dvh`. Each is silent, and only in a release build.
+
+**Decision (maintainer, 2026-12-31):** a zero loses its unit only when it is a length and a bare `0` there is that length. A space beside `+` or `-` stays in every value. An earlier declaration is removed only when the later one is the same.
+
+**Rejected:** *a table of what each browser supports,* to remove more fallbacks. It is out of date as soon as it is written, to save a few bytes.
+
+**Consequences:** a stylesheet that repeats a property with different values is slightly larger.
+
+### D313 — Decorators compile, and a file means the same however it is run · *Accepted (2026-12-31)* · *replaces esdev's refusal of decorators*
+
+**Context:** no engine has decorators or `accessor` fields. esdev refused decorators in a run and compiled `accessor` with code of its own, because the compiler lowered only TypeScript's older form. A build did neither: it left both in its output, and it did compile the older form when `tsconfig.json` asked for it, which a run refused. Oxc 0.164 compiles the standard form.
+
+**Decision:**
+- **Standard decorators always compile,** in JavaScript as well as TypeScript. The bundler alone compiles them only when `tsconfig.json` names a target.
+- **`experimentalDecorators` is honoured in a run as in a build,** with `emitDecoratorMetadata` and `useDefineForClassFields`, through the bundler's own reading of the tsconfig. The two forms are called with different arguments, so a run that compiled one as the other would test different code from the code that ships.
+- **The helpers come from the copy inside the bundler,** for a run too. They are never looked up in `node_modules`, and a library build carries them.
+- **`esrun` still compiles nothing.**
+
+**Rejected:**
+- *Keeping esdev's own `accessor` compiler.* The compiler now does it, including the computed and private names ours refused.
+- *Writing the helpers into this repository.* A second copy could differ from the one a bundle gets.
+- *Applying `useDefineForClassFields` to every file in a run.* A build does; a run does so only for a file with decorators, or a project on the older ones. Doing it everywhere changes how existing tests run and belongs in a decision of its own.
+
+**Consequences:** a JavaScript file that contains both `class` and `@` is parsed to see whether it uses decorators, and is still loaded unchanged when it does not. The proposal is not final, so its behaviour can change with the compiler.

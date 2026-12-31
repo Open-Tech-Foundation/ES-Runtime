@@ -203,13 +203,17 @@ for (const base of [env.SMTP_STARTTLS_API, env.SMTP_TLS_API])
       { domain: "example.com", selector: "rsa", privateKey: rsa.privateKey },
     ],
   });
+  const large = Uint8Array.from({ length: 3_000_000 }, (_, i) => (i * 31 + (i >> 8)) & 255);
   const sent = await mail.send({
     from: "App <app@example.com>",
     to: "ada@example.com",
     subject: "Signed — Grüße",
     text: "Hello.\n.\nA lone dot.",
     html: "<p>Hello.</p>",
-    attachments: [{ filename: "a.txt", content: "attached" }],
+    attachments: [
+      { filename: "a.txt", content: "attached" },
+      { filename: "large.bin", content: large },
+    ],
   });
   const got = await received(env.SMTP_TLS_API, sent.messageId);
   const results = await verify(got.raw ?? "", { ed: pair.publicKey, rsa: rsa.publicKey });
@@ -218,6 +222,72 @@ for (const base of [env.SMTP_STARTTLS_API, env.SMTP_TLS_API])
     ["ed25519-sha256 true", "rsa-sha256 true"],
     "both DKIM signatures verify on the message the server stored",
   );
+  const stored = got.Attachments?.find((a) => a.FileName === "large.bin");
+  const response = await fetch(
+    `${env.SMTP_TLS_API}/api/v1/message/${got.ID}/part/${stored?.PartID}`,
+  );
+  const digest = async (bytes) =>
+    btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))));
+  is(
+    await digest(await response.arrayBuffer()),
+    await digest(large),
+    "and a large attachment arrives as it was",
+  );
+  await mail.close();
+}
+
+// --- an invitation in a conversation, with one-click unsubscribe ----------------------------
+
+{
+  const mail = createTransport({
+    host,
+    port: Number(starttlsPort),
+    ca,
+    user: "app",
+    password: "s3cret",
+  });
+  const calendar = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Example//App//EN",
+    "METHOD:REQUEST",
+    "BEGIN:VEVENT",
+    "UID:event-1@example.com",
+    "DTSTAMP:20270104T090000Z",
+    "DTSTART:20270111T100000Z",
+    "DTEND:20270111T103000Z",
+    "SUMMARY:Überblick",
+    "ORGANIZER:mailto:app@example.com",
+    "ATTENDEE;RSVP=TRUE:mailto:ada@example.com",
+    "END:VEVENT",
+    "END:VCALENDAR",
+    "",
+  ].join("\r\n");
+  const sent = await mail.send({
+    from: "app@example.com",
+    to: "ada@example.com",
+    subject: "Invitation",
+    text: "You are invited.",
+    calendar,
+    inReplyTo: "<first@example.com>",
+    unsubscribe: { url: "https://example.com/leave?id=1", email: "leave@example.com" },
+  });
+  const got = await received(env.SMTP_STARTTLS_API, sent.messageId);
+  is(got.Text?.trim(), "You are invited.", "an invitation keeps its text");
+  // Not listed as an attachment, which it is not: read as the second part.
+  is(
+    await api(env.SMTP_STARTTLS_API, `/message/${got.ID}/part/2`),
+    calendar,
+    "the server decodes the calendar part to what was sent",
+  );
+  is(
+    got.ListUnsubscribe?.Links,
+    ["https://example.com/leave?id=1", "mailto:leave@example.com"],
+    "the server reads both ways to unsubscribe",
+  );
+  is(got.ListUnsubscribe?.Errors, "", "and finds nothing wrong with them");
+  is(got.ListUnsubscribe?.HeaderPost, "List-Unsubscribe=One-Click", "one-click included");
+  ok(/^In-Reply-To: <first@example\.com>\r$/m.test(got.raw), "In-Reply-To");
   await mail.close();
 }
 

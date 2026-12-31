@@ -121,7 +121,9 @@ that depends on one needs a different shape rather than a workaround.
 
 | What | Why, and what to do instead |
 | --- | --- |
-| `require()`, `module.exports` | No CommonJS at run time. esdev converts a CJS dependency — [`esdev build`](/esdev/build) at build time, or on import under `esdev` run/test — and esrun receives ordinary ESM. |
+| `require()`, `module.exports` in your own code | Write `import` and `export`. This is usually the smaller part of a port: a CommonJS application mostly depends on Node.js built-ins, which have to be replaced either way. |
+| A CommonJS package | esdev converts it — [`esdev build`](/esdev/build) at build time, or [on import](/esdev/test/imports#commonjs-packages) under `esdev` run/test — and esrun receives ordinary ESM. It runs if it needs no Node.js built-in. |
+| Packages built on Node.js sockets or files: `pg`, `mysql2`, `better-sqlite3`, `ioredis`, `nodemailer` | They need `node:net`, `node:tls` or `node:fs`. Use [`runtime:db`](/docs/db), [`@opentf/esrun-redis` or `@opentf/esrun-smtp`](/docs/migration/node#10-database-cache-and-mail-packages) instead. |
 | `import "https://…"` | Remote imports are rejected. Fetch data with `fetch` or `runtime:net`; code stays local and reviewable. |
 | Native addons (N-API), FFI | No addon ABI and no foreign-function interface. The host extends the runtime through providers, in Rust. |
 | `SharedWorker`, `data:`/`blob:` worker URLs | A worker's URL names a file. The dedicated [`Worker`](/docs/guides/workers) ships. |

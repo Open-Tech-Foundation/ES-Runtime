@@ -1,11 +1,45 @@
 // A DKIM verifier (RFC 6376 §6), for the tests: it checks every
 // DKIM-Signature on a message against public keys given by selector, the way a
-// receiver checks them against DNS. Its canonicalization is the signer's own,
-// which dkim.mjs proves against RFC 8463's published signatures.
+// receiver checks them against DNS. Headers are canonicalized by the signer's
+// own code; bodies by the plain version here, which has the whole text to look
+// at, where the signer reads a message once. dkim.mjs checks both against
+// RFC 8463's published signatures.
 
-import { canonicalBody, canonicalHeader, selectHeaders, split } from "../../dist/dkim.js";
+import { canonicalHeader, selectHeaders, splitHeaders } from "../../dist/dkim.js";
 
-const binary = (bytes) => String.fromCharCode(...bytes);
+/** The header fields and the body of a message with CRLF line breaks. */
+export function split(text) {
+  const end = text.startsWith("\r\n") ? -2 : text.indexOf("\r\n\r\n");
+  if (end === -1) return { headers: splitHeaders(text), body: "" };
+  return { headers: splitHeaders(text.slice(0, Math.max(0, end))), body: text.slice(end + 4) };
+}
+
+/** Relaxed (RFC 6376 §3.4.4). */
+export function canonicalBody(body) {
+  const lines = body.split("\r\n").map((line) => line.replace(/[ \t]+/g, " ").replace(/ $/, ""));
+  while (lines.at(-1) === "") lines.pop();
+  return lines.length === 0 ? "" : `${lines.join("\r\n")}\r\n`;
+}
+
+/** Blocks or pieces as one array. */
+export function joined(parts) {
+  const bytes = [...parts].map((p) => (p instanceof Uint8Array ? p : octets(p.toString())));
+  const all = new Uint8Array(bytes.reduce((n, b) => n + b.length, 0));
+  let at = 0;
+  for (const b of bytes) {
+    all.set(b, at);
+    at += b.length;
+  }
+  return all;
+}
+
+const binary = (bytes) => {
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return text;
+};
 const octets = (text) => Uint8Array.from(text, (c) => c.charCodeAt(0));
 const b64 = (text) => octets(atob(text));
 const sha256 = async (data) => new Uint8Array(await crypto.subtle.digest("SHA-256", data));

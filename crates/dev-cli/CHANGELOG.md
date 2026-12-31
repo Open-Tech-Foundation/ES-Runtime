@@ -26,7 +26,21 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-31
+
 ### Added
+
+- **Decorators (D313).** Standard decorators compile in `esdev <file>`,
+  `esdev test`, `esdev start` and `esdev build`. A project whose `tsconfig.json`
+  sets `experimentalDecorators` gets TypeScript's older ones in all four, where
+  only a build compiled them. `accessor` fields with a computed or private name
+  compile too. **Fixed with it:** a build left standard decorators and
+  `accessor` fields in its output, which no engine runs.
+
+- **`esdev create` sets up a linter and formatter (D309).** Choose Oxc, Biome,
+  ESLint with Prettier, or, in a project that uses Bun, `bun lint` and `bun fmt`.
+  `--lint=<name>` answers it unattended; with no answer nothing is added. The
+  package manager is now asked before the template's own options.
 
 - **Workspaces: `esdev` runs from inside a package of an npm, Yarn, pnpm or Bun
   workspace (D303).** `esdev test`, `esdev <file>`, plugins and Tailwind could not
@@ -52,6 +66,10 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   `load` or `transform` is used, so a plugin can skip generating one.
 
 ### Changed
+
+- **`esdev <file>` and `esdev test` assert the `worker` condition (D311),** as
+  `esdev build` does, so they load the file of a package that the build ships.
+  Tests with a document (`--dom`) resolve as before.
 
 - **Breaking: on x86-64, a processor with AVX2 is required** (x86-64-v3: Intel
   Core from 2013, AMD from 2015). On an older one `esdev` stops with an illegal
@@ -95,7 +113,8 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   reloaded:` with the reason when a page could not take it. It said
   `hot-swapped` either way.
 
-- **Rolldown 1.5.1 and Oxc 0.163 (D297),** from 1.3.2 and 0.158. The React
+- **Rolldown 1.6.0 and Oxc 0.164 (D297),** from 1.3.2 and 0.158. Rolldown
+  reports 9% to 27% less peak memory than 1.5.1 in its own benchmarks. The React
   Compiler moves from Oxc 0.143 to the same version, so esdev no longer carries
   two.
 
@@ -121,6 +140,32 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
   `esrun`'s.
 
 ### Fixed
+
+- **`--minify` keeps the unit of a zero that is not a length.** `0s`, `0deg`,
+  `0dppx` and `0fr` were written as `0` in CSS. For a time or an angle that is
+  invalid, so browsers ignored the declaration: `transition: opacity 0s` did
+  nothing. `flex: 0px` keeps its unit too, since `flex: 0` means something else.
+
+- **`--minify` keeps the spaces around `+` and `-` in every CSS math function.**
+  `mod(5px + 1px, 2px)` was written as `mod(5px+ 1px,2px)`, which browsers
+  ignore. Only `calc`, `min`, `max` and `clamp` were safe.
+
+- **`--minify` keeps fallback declarations.** Of `height: 100vh; height: 100dvh`
+  only the second was written, which left browsers that do not know `dvh` with no
+  height. An earlier declaration is removed only when the later one is the same.
+
+- **A package whose `import` entry is an ES module over its own CommonJS files
+  loads (D311).** It failed with "does not provide an export named".
+
+- **`esdev build` finds an entry in a folder whose name starts with a dot,** such
+  as `.dev/app.js`, without `./` before it.
+
+- **`esdev test` runs a test file named by its path** wherever it is, a folder
+  whose name starts with a dot included. `./a.test.js` matches as `a.test.js` does.
+
+- **CommonJS in your own code is reported as that,** with the file, the line and
+  what to write instead, and a linked package that `package.json` does not list
+  says how to list it.
 
 - **A new folder's subfolders are always watched on Linux.** One created just as
   `esdev` began watching its parent could be missed, and edits in it did nothing

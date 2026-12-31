@@ -24,6 +24,18 @@ listening there.
 [workspace](/docs/modules#workspaces-under-esdev) it is in. Each package has to be
 listed in the `package.json` of the one that imports it.
 
+```json
+{ "devDependencies": { "@acme/plugin": "link:../../packages/plugin" } }
+```
+
+A symbolic link placed in `node_modules` by hand is not enough.
+
+### "is CommonJS" in a file of your own
+
+Write it as an ES module: `import` in place of `require`, `export` in place of
+`module.exports`. Packages are converted for you
+([CommonJS packages](/esdev/test/imports#commonjs-packages)).
+
 ### "is installed in the workspace, but … does not list it"
 
 Another package in the workspace uses it, and yours does not declare it. Add it

@@ -50,6 +50,7 @@ packages/*/node_modules/
 bench/db/pg/.driver/
 bench/db/mysql/.driver/
 bench/app/.driver/
+bench/smtp/.driver/
 # Sections kept by gen-bench-data.sh so a failed run can resume.
 bench/.cache/
 # Per-run scripts the WebSocket benchmark writes beside itself (esrun's sandbox).

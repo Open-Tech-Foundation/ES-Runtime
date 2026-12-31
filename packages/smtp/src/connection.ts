@@ -12,10 +12,13 @@
 import { connect as netConnect } from "runtime:net";
 import { type Reply, replyError, SmtpError, SmtpErrorCode } from "./errors.js";
 import { base64, type Credentials, choose, plain, xoauth2 } from "./protocol/auth.js";
-import type { Framed } from "./protocol/data.js";
+import { BLOCK, type Framed } from "./protocol/data.js";
 import { ReplyReader } from "./protocol/reply.js";
 
 type Socket = ReturnType<typeof netConnect>;
+
+/** How long closing waits for the server to go along with it, in milliseconds. */
+const CLOSE_TIMEOUT = 2000;
 
 export type Security = "tls" | "starttls" | "none";
 
@@ -31,10 +34,16 @@ export interface ConnectionOptions {
   name: string;
   auth?: Credentials;
   allowPlaintextAuth: boolean;
-  /** For each reply, in milliseconds. */
+  /** For connecting, for each reply, and for each piece of a message to be taken, in milliseconds. */
   timeout: number;
   /** For the reply to the end of the message, which a server may spend a while scanning. */
   dataTimeout: number;
+}
+
+/** What one attempt to log in leaves for the next: the token refused, and how. */
+interface Login {
+  refused: string | undefined;
+  error: SmtpError | undefined;
 }
 
 export interface Rejected {
@@ -55,6 +64,9 @@ export class SmtpConnection {
   #writer: WritableStreamDefaultWriter<Uint8Array>;
   #options: ConnectionOptions;
   #encoder = new TextEncoder();
+  /** Rejects when the send in progress is aborted. */
+  #aborted: Promise<never> | undefined;
+  #signal: AbortSignal | undefined;
 
   /** `EHLO` extensions by name, each with its parameters: `SIZE` → `["35882577"]`. */
   extensions: Map<string, string[]> = new Map();
@@ -64,6 +76,8 @@ export class SmtpConnection {
   broken = false;
   /** Messages sent over this session. */
   sent = 0;
+  /** Set once the session has been back to the pool, after which the server may have dropped it unseen. */
+  pooled = false;
 
   private constructor(socket: Socket, options: ConnectionOptions) {
     this.#socket = socket;
@@ -73,6 +87,18 @@ export class SmtpConnection {
   }
 
   static async open(options: ConnectionOptions): Promise<SmtpConnection> {
+    const login: Login = { refused: undefined, error: undefined };
+    try {
+      return await SmtpConnection.#start(options, login);
+    } catch (e) {
+      // A refused token may only be old, and a function can give another. A
+      // new connection, because a server may end one whose login failed.
+      if (login.refused === undefined || e !== login.error) throw e;
+      return SmtpConnection.#start(options, login);
+    }
+  }
+
+  static async #start(options: ConnectionOptions, login: Login): Promise<SmtpConnection> {
     const tlsOptions = {
       ...(options.ca === undefined ? {} : { ca: options.ca }),
       ...(options.servername === undefined ? {} : { sni: options.servername }),
@@ -83,15 +109,11 @@ export class SmtpConnection {
       { hostname: options.host, port: options.port },
       { secureTransport, ...tlsOptions },
     );
-    try {
-      await socket.opened;
-    } catch (cause) {
-      throw socketError(options, cause, options.security === "tls");
-    }
+    await opened(socket, options, options.security === "tls");
     const connection = new SmtpConnection(socket, options);
     connection.encrypted = options.security === "tls";
     try {
-      await connection.#handshake();
+      await connection.#handshake(login);
     } catch (e) {
       await connection.close();
       throw e;
@@ -99,7 +121,7 @@ export class SmtpConnection {
     return connection;
   }
 
-  async #handshake(): Promise<void> {
+  async #handshake(login: Login): Promise<void> {
     const greeting = await this.#read(this.#options.timeout);
     if (greeting.code !== 220) throw replyError(SmtpErrorCode.Connection, "greeting", greeting);
     await this.#ehlo();
@@ -115,11 +137,7 @@ export class SmtpConnection {
       this.#reader.release();
       this.#writer.releaseLock();
       this.#socket = this.#socket.startTls();
-      try {
-        await this.#socket.opened;
-      } catch (cause) {
-        throw socketError(this.#options, cause, true);
-      }
+      await opened(this.#socket, this.#options, true);
       this.#reader = new ReplyReader(this.#socket.readable);
       this.#writer = this.#socket.writable.getWriter();
       this.encrypted = true;
@@ -128,7 +146,7 @@ export class SmtpConnection {
       await this.#ehlo();
     }
 
-    if (this.#options.auth !== undefined) await this.#login(this.#options.auth);
+    if (this.#options.auth !== undefined) await this.#login(this.#options.auth, login);
   }
 
   async #ehlo(): Promise<void> {
@@ -151,7 +169,7 @@ export class SmtpConnection {
     throw replyError(SmtpErrorCode.Connection, "EHLO", reply);
   }
 
-  async #login(credentials: Credentials): Promise<void> {
+  async #login(credentials: Credentials, login: Login): Promise<void> {
     if (!this.encrypted && !this.#options.allowPlaintextAuth) {
       throw new SmtpError(
         "refusing to send a login over a connection that is not encrypted — use TLS, or set allowPlaintextAuth for a trusted local relay",
@@ -184,21 +202,72 @@ export class SmtpConnection {
         await this.#command(base64(password), [235], SmtpErrorCode.Auth, "AUTH LOGIN");
         return;
       case "XOAUTH2": {
+        const { accessToken } = credentials;
+        const token =
+          typeof accessToken === "function"
+            ? await accessToken({ refused: login.refused })
+            : accessToken;
+        if (typeof token !== "string" || token === "") {
+          throw new SmtpError("accessToken gave no token", { code: SmtpErrorCode.Auth });
+        }
+        // The same one again: the refusal stands.
+        if (token === login.refused) throw login.error;
         const reply = await this.#send(
-          `AUTH XOAUTH2 ${xoauth2(credentials.user, credentials.accessToken ?? "")}`,
+          `AUTH XOAUTH2 ${xoauth2(credentials.user, token)}`,
           this.#options.timeout,
         );
         if (reply.code === 235) return;
         // A refused token is a 334 carrying the reason as base64 JSON; the
         // exchange ends with an empty line, answered by the final failure.
         const final = reply.code === 334 ? await this.#send("", this.#options.timeout) : reply;
-        throw replyError(SmtpErrorCode.Auth, "AUTH XOAUTH2", final);
+        const error = replyError(SmtpErrorCode.Auth, "AUTH XOAUTH2", final);
+        if (typeof accessToken === "function" && error.permanent && login.refused === undefined) {
+          login.refused = token;
+          login.error = error;
+        }
+        throw error;
       }
     }
   }
 
-  /** One mail transaction. The connection is ready for the next when it returns or throws, unless {@link broken}. */
+  /**
+   * One mail transaction. The connection is ready for the next when it returns
+   * or throws, unless {@link broken}. Aborting `signal` ends the transaction by
+   * ending the session, since SMTP has no other way to stop one, and throws
+   * the signal's reason — or `ERR_SMTP_UNCONFIRMED` once the message was sent.
+   */
   async sendMail(
+    envelope: { from: string; to: string[] },
+    framed: Framed,
+    smtpUtf8: boolean,
+    signal?: AbortSignal,
+  ): Promise<SendResult> {
+    if (signal === undefined) return this.#transaction(envelope, framed, smtpUtf8);
+    signal.throwIfAborted();
+    const { promise, reject } = Promise.withResolvers<never>();
+    // Nothing may be waiting when it fires.
+    promise.catch(() => {});
+    const onAbort = () => {
+      this.broken = true;
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    this.#aborted = promise;
+    this.#signal = signal;
+    try {
+      return await this.#transaction(envelope, framed, smtpUtf8);
+    } catch (e) {
+      const sent = e instanceof SmtpError && e.code === SmtpErrorCode.Unconfirmed;
+      if (signal.aborted && !sent) throw signal.reason;
+      throw e;
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      this.#aborted = undefined;
+      this.#signal = undefined;
+    }
+  }
+
+  async #transaction(
     envelope: { from: string; to: string[] },
     framed: Framed,
     smtpUtf8: boolean,
@@ -243,13 +312,13 @@ export class SmtpConnection {
     const replies: Reply[] = [];
     if (this.extensions.has("PIPELINING")) {
       await this.#write(`${commands.join("\r\n")}\r\n`);
-      for (let i = 0; i < commands.length; i++)
-        replies.push(await this.#read(this.#options.timeout));
+      for (const command of commands)
+        replies.push(this.#stillOpen(command, await this.#read(this.#options.timeout)));
     } else {
       // One at a time, and stop at a refused sender: the server would refuse
       // every RCPT after it, and DATA too.
       for (const [i, command] of commands.entries()) {
-        const reply = await this.#send(command, this.#options.timeout);
+        const reply = this.#stillOpen(command, await this.#send(command, this.#options.timeout));
         replies.push(reply);
         if (i === 0 && reply.code !== 250) break;
         if (command === "DATA") break;
@@ -290,11 +359,46 @@ export class SmtpConnection {
         : replyError(SmtpErrorCode.Message, "DATA", data);
     }
 
-    await this.#writeBytes(framed.bytes);
-    const final = await this.#read(this.#options.dataTimeout);
+    // The terminator is in the last block, so a write that fails has not sent
+    // the whole message. A last one given up on may still go out, though, and
+    // after it the message has been sent: a session lost before the reply
+    // leaves the outcome unknown (RFC 5321 §6.1).
+    let last: Uint8Array | undefined;
+    try {
+      for (const block of framed.blocks()) {
+        if (last !== undefined) await this.#writeBytes(last);
+        last = block;
+      }
+    } catch (e) {
+      // Part of a message has gone: nothing else can follow it.
+      this.broken = true;
+      throw e;
+    }
+    let final: Reply;
+    try {
+      await this.#writeBytes(last ?? new Uint8Array());
+      final = await this.#read(this.#options.dataTimeout);
+    } catch (cause) {
+      if (cause instanceof WriteFailed) throw cause;
+      throw new SmtpError(
+        `the message was sent, and the server did not confirm it: ${cause instanceof Error ? cause.message : String(cause)}. It may have been delivered`,
+        { code: SmtpErrorCode.Unconfirmed, cause },
+      );
+    }
     if (final.code !== 250) throw replyError(SmtpErrorCode.Message, "end of data", final);
     this.sent++;
     return { accepted, rejected, response: final.lines.join(" ") };
+  }
+
+  /**
+   * `reply`, unless it is `421`: the server is closing the session, which many
+   * say to one that sat idle, and which answers no command in particular
+   * (RFC 5321 §3.8). That is a lost connection, not a refused sender.
+   */
+  #stillOpen(command: string, reply: Reply): Reply {
+    if (reply.code !== 421) return reply;
+    this.broken = true;
+    throw replyError(SmtpErrorCode.Connection, command.split(":")[0] ?? command, reply);
   }
 
   /**
@@ -322,7 +426,7 @@ export class SmtpConnection {
   async close(): Promise<void> {
     if (!this.broken) {
       try {
-        await this.#send("QUIT", Math.min(this.#options.timeout, 2000));
+        await this.#send("QUIT", Math.min(this.#options.timeout, CLOSE_TIMEOUT));
       } catch {
         /* the socket is going either way */
       }
@@ -333,7 +437,7 @@ export class SmtpConnection {
     } catch {
       /* already released */
     }
-    await this.#socket.close().catch(() => {});
+    await closeSocket(this.#socket);
   }
 
   async #command(
@@ -356,7 +460,7 @@ export class SmtpConnection {
 
   async #read(timeout: number): Promise<Reply> {
     try {
-      return await this.#reader.read(timeout);
+      return await this.#unlessAborted(this.#reader.read(timeout));
     } catch (e) {
       this.broken = true;
       throw e;
@@ -369,15 +473,64 @@ export class SmtpConnection {
 
   async #writeBytes(bytes: Uint8Array): Promise<void> {
     try {
-      await this.#writer.write(bytes);
+      for (let at = 0; at < bytes.length; at += BLOCK) {
+        await within(
+          this.#unlessAborted(this.#writer.write(bytes.subarray(at, at + BLOCK))),
+          this.#options.timeout,
+          "the server stopped reading",
+        );
+      }
     } catch (cause) {
       this.broken = true;
-      throw new SmtpError("the connection to the server was lost", {
+      if (cause instanceof SmtpError || this.#signal?.aborted) throw cause;
+      throw new WriteFailed("the connection to the server was lost", {
         code: SmtpErrorCode.Connection,
         cause,
       });
     }
   }
+
+  #unlessAborted<T>(work: Promise<T>): Promise<T> {
+    return this.#aborted === undefined ? work : Promise.race([work, this.#aborted]);
+  }
+}
+
+/** The socket refused bytes, so what was being written did not all go out. */
+class WriteFailed extends SmtpError {}
+
+/** `work`, or `ERR_SMTP_TIMEOUT` once `timeout` milliseconds have passed. */
+async function within<T>(work: Promise<T>, timeout: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new SmtpError(`${what} for ${timeout} ms`, { code: SmtpErrorCode.Timeout })),
+      timeout,
+    );
+  });
+  try {
+    return await Promise.race([work, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Waits for a socket to connect, its TLS handshake included, and closes one that does not. */
+async function opened(socket: Socket, options: ConnectionOptions, tls: boolean): Promise<void> {
+  try {
+    await within(
+      socket.opened,
+      options.timeout,
+      `no ${tls ? "TLS " : ""}connection to ${options.host}:${options.port}`,
+    );
+  } catch (cause) {
+    void closeSocket(socket);
+    throw cause instanceof SmtpError ? cause : socketError(options, cause, tls);
+  }
+}
+
+/** Closes a socket without waiting on a peer that has stopped answering. Never throws. */
+async function closeSocket(socket: Socket): Promise<void> {
+  await within(socket.close(), CLOSE_TIMEOUT, "the socket did not close").catch(() => {});
 }
 
 function socketError(options: ConnectionOptions, cause: unknown, tls: boolean): SmtpError {

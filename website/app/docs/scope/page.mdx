@@ -45,8 +45,9 @@ implementation.
 - **No package installer.** esrun resolves an existing `node_modules` tree but
   does not install anything. Use your package manager (npm, pnpm, bun) to
   populate dependencies.
-- **No linter or formatter.** `oxlint` and `oxfmt` are npm binaries that already
-  do this well; a shim around them would add a version matrix for no gain.
+- **No built-in linter or formatter.** `esdev` does not carry one or wrap one.
+  [`esdev create`](/esdev/create#linter-and-formatter) sets up the one you
+  choose: Oxc, Biome, ESLint with Prettier, or Bun's.
 - **No FFI or native addons.** There is no foreign-function interface and no
   native addon ABI. The host extends the runtime through injected providers and
   capability-gated ops, in Rust.

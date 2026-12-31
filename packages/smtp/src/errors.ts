@@ -35,7 +35,13 @@ export const SmtpErrorCode = {
   InvalidMessage: "ERR_SMTP_INVALID_MESSAGE",
   /** The DKIM settings are unusable: a key that cannot sign, a domain that is not one. Nothing was sent. */
   Dkim: "ERR_SMTP_DKIM",
-  /** No reply came within the timeout. */
+  /**
+   * The whole message was sent, and the connection was lost or timed out
+   * before the server said whether it took it. It may have been delivered:
+   * sending it again can deliver it twice.
+   */
+  Unconfirmed: "ERR_SMTP_UNCONFIRMED",
+  /** The server did not connect, reply or read within the timeout. */
   Timeout: "ERR_SMTP_TIMEOUT",
   /** The server's reply was not SMTP. */
   Protocol: "ERR_SMTP_PROTOCOL",

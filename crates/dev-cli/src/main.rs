@@ -66,6 +66,7 @@ mod dts;
 mod frame;
 mod global_setup;
 mod guest;
+mod helpers;
 mod html;
 mod import_policy;
 mod init;
@@ -529,13 +530,14 @@ the npm registry and checked against its published sha512 before anything is
 read; the package versions a project pins are resolved there too, so create
 needs registry access even with --no-install.
 
-On a terminal it asks which template and which of its options to use, which
-package manager the project uses, and whether to install. In a pipe or CI job it
-uses defaults without prompting — except the template, which has no default
-and must be named with --template. It still reports resolved package versions
-and whether scaffolding succeeded. Every question has a flag:
+On a terminal it asks which template, which package manager the project uses,
+which of the template's options to use, and whether to install. In a pipe or CI
+job it uses defaults without prompting — except the template, which has no
+default and must be named with --template. It still reports resolved package
+versions and whether scaffolding succeeded. Every question has a flag:
 
     esdev create my-app --template=api --install=bun
+    esdev create my-app --template=api --lint=biome
     esdev create my-app --template=spa --package-manager=pnpm --no-install
     esdev create my-app --template=api --yes
 

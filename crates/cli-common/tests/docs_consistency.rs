@@ -350,8 +350,15 @@ fn every_flag_on_an_esrun_or_esdev_command_is_one_a_parser_takes() {
         }
     }
     // Template options `esdev create` reads from each template (`--mode`,
-    // `--styling`), and other tools' flags passed through (`tsc`'s).
-    for passed in ["--mode", "--styling", "--noEmit", "--pretty", "--owner"] {
+    // `--styling`, `--lint`), and other tools' flags passed through (`tsc`'s).
+    for passed in [
+        "--mode",
+        "--styling",
+        "--lint",
+        "--noEmit",
+        "--pretty",
+        "--owner",
+    ] {
         known.insert(passed.to_string());
     }
     let mut found = Vec::new();

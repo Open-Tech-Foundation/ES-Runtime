@@ -7,8 +7,8 @@
 # what a job will do.
 #
 # Two companions carry the rest, so a change pays only for what it can break:
-#   .github/workflows/js.yml         the drivers and the serialization bundle
-#   .github/workflows/hardening.yml  MSRV, fuzzing, cargo-deny, cargo-audit
+#   .github/workflows/js.yml         the npm packages and the serialization bundle
+#   .github/workflows/hardening.yml  MSRV, cargo-deny, cargo-audit
 name: CI
 
 on:

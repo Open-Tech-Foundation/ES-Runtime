@@ -24,13 +24,16 @@ use crate::transform::{JsxSettings, TypeStripper};
 pub struct JsxPass {
     /// What the project said, which a file may still override.
     settings: JsxSettings,
+    /// Finds the tsconfig a file compiled here is under, as the bundler does.
+    tsconfig: Arc<crate::alias::Aliases>,
     hooks: Hooks,
 }
 
 impl JsxPass {
-    pub fn new(settings: JsxSettings) -> Self {
+    pub fn new(settings: JsxSettings, tsconfig: Arc<crate::alias::Aliases>) -> Self {
         Self {
             settings,
+            tsconfig,
             hooks: Hooks {
                 transform: Some(HookSpec {
                     filter: Filter::default(),
@@ -85,8 +88,9 @@ impl Pass for JsxPass {
             }
             // The file disagrees with the project, and the bundler reads options
             // rather than comments — so this is where the file gets its way.
-            let (compiled, map) =
-                TypeStripper::with_jsx(settings).compile_for_bundle(id, code.to_string())?;
+            let (compiled, map) = TypeStripper::with_jsx(settings)
+                .configured_by(Arc::clone(&self.tsconfig))
+                .compile_for_bundle(id, code.to_string())?;
             Ok(Some(ModuleResult {
                 code: compiled,
                 map,

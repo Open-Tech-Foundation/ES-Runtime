@@ -1,6 +1,6 @@
 ---
 title: Sending email
-description: Send mail over SMTP with @opentf/esrun-smtp — providers, attachments, failures and local testing.
+description: Send mail over SMTP with @opentf/esrun-smtp — providers, attachments, invitations, bulk mail, failures and local testing.
 ---
 
 import { Callout } from "@opentf/afw-docs";
@@ -57,6 +57,25 @@ requires rather than attempts. Both are encrypted before any credential is sent.
 | Postmark | `host: "smtp.postmarkapp.com"`, the server token as both `user` and `password` |
 | Gmail, Google Workspace | `host: "smtp.gmail.com"`, `user`, and an OAuth `accessToken` (XOAUTH2) |
 | Microsoft 365 | `host: "smtp.office365.com"`, `user`, and an OAuth `accessToken` (XOAUTH2) |
+
+An OAuth access token expires, usually within an hour. Pass a function that
+returns a current one, and the transport calls it each time it logs in:
+
+```js
+const mail = createTransport({
+  host: "smtp.gmail.com",
+  user: "app@example.com",
+  accessToken: () => tokens.current(), // your OAuth client; may be async
+});
+```
+
+A provider can revoke a token before it expires. When the server refuses one, the
+function is called once more with that token as `refused`, so it can fetch a new
+one instead of returning the same:
+
+```js
+accessToken: ({ refused }) => (refused ? tokens.refresh() : tokens.current()),
+```
 
 An internal relay whose certificate your own authority signed:
 
@@ -133,6 +152,92 @@ await mail.send({
 one. An attachment with a `cid` is shown inside the HTML rather than offered as
 a download.
 
+## Calendar invitations
+
+`calendar` takes an iCalendar object, and mail clients show it with buttons to
+accept or decline:
+
+```js
+await mail.send({
+  from: "app@example.com",
+  to: "ada@example.com",
+  subject: "Project review",
+  text: "Monday 11 January, 10:00 UTC.",
+  calendar: [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Example//App//EN",
+    "METHOD:REQUEST",
+    "BEGIN:VEVENT",
+    "UID:review-42@example.com",
+    "SEQUENCE:0",
+    "DTSTAMP:20270104T090000Z",
+    "DTSTART:20270111T100000Z",
+    "DTEND:20270111T103000Z",
+    "SUMMARY:Project review",
+    "ORGANIZER:mailto:app@example.com",
+    "ATTENDEE;RSVP=TRUE:mailto:ada@example.com",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n"),
+});
+```
+
+To change the event, send it again with the same `UID` and a higher `SEQUENCE`.
+To cancel it, do the same with `METHOD:CANCEL` and `STATUS:CANCELLED`. Escape
+commas, semicolons and line breaks in text you insert, or build the object with
+an iCalendar library.
+
+## Replies and conversations
+
+Keep the `messageId` that `send()` returns, and pass it when a later message
+belongs to the same conversation:
+
+```js
+const { messageId } = await mail.send(ticketOpened);
+await mail.send({ ...ticketUpdated, inReplyTo: messageId });
+```
+
+To answer a message you received, pass its `Message-ID` as `inReplyTo` and its
+`References` header as `references`.
+
+## Newsletters and bulk mail
+
+Gmail and Yahoo require bulk senders to offer one-click unsubscribe. Give each
+recipient a URL of their own, and send them a message of their own:
+
+```js
+const mail = createTransport({ ...settings, maxRecipientsPerSecond: 14 });
+
+for (const reader of readers) {
+  await mail.send({
+    from: "News <news@example.com>",
+    to: reader.email,
+    subject: "January",
+    html,
+    unsubscribe: { url: `https://example.com/unsubscribe?token=${reader.token}` },
+  });
+}
+```
+
+The URL must unsubscribe on a `POST` request, with no login or confirmation page.
+A `GET` must not, because mail scanners follow links. The message must also be
+signed with DKIM, by your provider or by [the transport](#sign-with-dkim).
+
+`maxRecipientsPerSecond` keeps under a provider's sending rate. Amazon SES, for
+one, counts recipients rather than messages.
+
+## Cancel a send
+
+Pass an `AbortSignal` to give up on a message, for example after a time limit:
+
+```js
+await mail.send(message, { signal: AbortSignal.timeout(30_000) });
+```
+
+The send throws the signal's reason. If the whole message had already been sent,
+it throws [`ERR_SMTP_UNCONFIRMED`](#when-delivery-is-unknown) instead.
+
 ## Handle failures
 
 `send()` resolves when the server has accepted the message for at least one
@@ -156,6 +261,18 @@ try {
   if (e instanceof SmtpError && !e.permanent) await retryLater(message);
   else throw e;
 }
+```
+
+### When delivery is unknown
+
+If the connection is lost after the whole message was sent but before the server
+confirmed it, the error's code is `ERR_SMTP_UNCONFIRMED`. The message may have
+been delivered. Its `permanent` is `false`, so the loop above sends it again and
+the recipient may get it twice. For mail that must not repeat, handle that code
+separately:
+
+```js
+if (e.code === "ERR_SMTP_UNCONFIRMED") log.warn("delivery unknown", message.subject);
 ```
 
 ## Test locally

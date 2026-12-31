@@ -50,6 +50,12 @@ A test and the source it imports read `import.meta.env` as a bundle does:
 `BASE_URL` is `"/"`. Anything else, a secret
 included, is not there to read. See [`import.meta.env`](/esdev/build/project#importmetaenv).
 
+## Conditions
+
+A package's `exports` and `imports` are matched as `esdev build` matches them for
+a server, with the `worker` condition, so a test loads the file you will ship. A
+test with a document (`--dom`) matches `import` and `default` only.
+
 ## CommonJS packages
 
 `esdev` runs a CommonJS package without a build step. The first run that
@@ -69,6 +75,10 @@ import IntlMessageFormat, { IntlMessageFormat as Named } from "intl-messageforma
 | **Shared packages** | A package another one `require`s is loaded once, so react-dom and your test use the same React |
 | **Mocking** | `mock.module("pkg", …)` and `mock.importActual` work on a converted package |
 | **Node builtins** | A `require("fs")` fails where it runs, naming the package, not at import |
+| **An ES module over CommonJS** | A package whose `import` entry is a small module over its own CommonJS files is converted too. If that entry imports several of them, each is converted separately, and state they share is not shared |
+
+Your own files are ES modules. `require` or `module.exports` in one is an error
+that names the file and line, and only `esdev build` converts it.
 
 The same conversion applies to `esdev app.ts`. `esrun` still loads ES module
 packages only, so ship the output of [`esdev build`](/esdev/build).

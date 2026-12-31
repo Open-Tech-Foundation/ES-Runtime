@@ -83,6 +83,33 @@ esdev create my-app --template=vanilla --styling=tailwind
 Styling has no default. On a terminal the question has to be answered; an
 unattended run without `--styling` adds nothing to the template.
 
+## Linter and formatter
+
+Every template asks which linter and formatter to set up. The choice adds its
+packages, its configuration, and a `lint` and a `format` script:
+
+```sh
+esdev create my-app --template=api --lint=oxc
+npm run lint
+npm run format
+```
+
+| `--lint=` | Tools | Added |
+| --- | --- | --- |
+| `none` | — | Nothing |
+| `oxc` | [Oxlint](https://oxc.rs/docs/guide/usage/linter) and [Oxfmt](https://oxc.rs/docs/guide/usage/formatter) | `oxlint`, `oxfmt`, `.oxfmtrc.json` |
+| `biome` | [Biome](https://biomejs.dev) | `@biomejs/biome`, `biome.json` |
+| `eslint` | [ESLint](https://eslint.org) and [Prettier](https://prettier.io) | `eslint`, `@eslint/js`, `typescript-eslint`, `prettier`, `eslint.config.js` |
+| `bun` | [`bun lint`](https://bun.com/docs/lint) and [`bun fmt`](https://bun.com/docs/format) | Nothing to install. Needs Bun 1.5 or later |
+
+It has no default. An unattended run without `--lint` adds nothing. `bun` is
+offered only when the project's package manager is Bun; with another one,
+`--lint=bun` is refused.
+
+With `eslint`, the project gets TypeScript 6: `typescript-eslint` does not
+support TypeScript 7 yet. The `react` template also turns on React's hook rules
+for `oxc` and `eslint`; Biome and Bun detect React themselves.
+
 ## Every template is a hello world
 
 Each esdev-built template writes the smallest project that runs, builds and
@@ -121,8 +148,8 @@ Fast Refresh during `npm run dev`.
 
 ## It asks, or it writes files and stops
 
-On a terminal it asks which template, which mode if that template has more than
-one, the template's own options, which package manager the project uses, and
+On a terminal it asks which template, which package manager the project uses,
+which mode if that template has more than one, the template's own options, and
 whether to install — as a menu you arrow through. A group of templates, such as
 AFW's, is chosen behind one entry, in a second menu; neither menu preselects —
 the template is the one answer worth choosing explicitly:
@@ -215,7 +242,7 @@ other's flags by name. Nothing is ever overwritten.
 | | |
 | --- | --- |
 | `--template=<name>` | Which template, no default |
-| `--<option>=<value>` | One of the template's options: `--mode=fullstack`, `--language=ts`, `--styling=tailwind`. A yes/no is `--<option>` or `--no-<option>` (`--blog`). `--list` shows each template's; one it does not ask is refused |
+| `--<option>=<value>` | One of the template's options: `--mode=fullstack`, `--language=ts`, `--styling=tailwind`, `--lint=biome`. A yes/no is `--<option>` or `--no-<option>` (`--blog`). `--list` shows each template's; one it does not ask is refused |
 | `--package-manager=<name>` | The project's manager: `npm`, `bun`, `pnpm`, `yarn` — the docs name it |
 | `--install[=<manager>]` | Install after writing: `npm`, `bun`, `pnpm`, `yarn` |
 | `--no-install` | Write the files and stop. Adopting a project, skip its `runtime:` types |

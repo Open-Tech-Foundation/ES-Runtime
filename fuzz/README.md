@@ -8,9 +8,14 @@ cargo +nightly fuzz run url fuzz/corpus/url fuzz/seeds/url -- -max_total_time=60
 ```
 
 The first directory is where new coverage-increasing inputs are written (it is
-gitignored); the later one is read-only seeds. CI runs each target for 60
-seconds this way — a smoke run that proves the targets build and that no
-committed seed crashes. A real campaign belongs on dedicated infrastructure.
+gitignored); the later one is read-only seeds. `tsr fuzz` runs every target
+this way for 60 seconds, about half an hour in all; `FUZZ_SECONDS` changes how
+long, and `scripts/fuzz.sh url yaml` runs only the ones named.
+
+It does not run in CI (DECISIONS D310). Run the target you touched after
+changing a parser, and all of them before a release. What CI does check, on
+every platform, is that no committed seed panics: the ordinary tests replay
+them.
 
 ## What is covered
 
@@ -79,8 +84,9 @@ change.
 
 `seeds/` is committed and small. It holds a representative input per target and
 **every input that has found a bug** — an input that once crashed is a
-regression test, and starting from it means the fuzzer does not have to
-rediscover it. `seeds/urlpattern/crash-*` are the two that found the
+regression test, replayed by the ordinary tests
+(`the_committed_seeds_do_not_panic` and its siblings), and starting from it
+means the fuzzer does not have to rediscover it. `seeds/urlpattern/crash-*` are the two that found the
 bracket-depth underflow in `urlpattern` 0.6.0, and `seeds/ops/oom-*` the two that
 made `random_bytes` allocate 4 GB (D256).
 

@@ -1027,6 +1027,9 @@ fn limit_name(kind: LimitKind) -> &'static str {
         LimitKind::ObjectSize => "objectSize",
         LimitKind::Pages => "pages",
         LimitKind::Budget => "budget",
+        LimitKind::FontEntries => "fontEntries",
+        LimitKind::CodeSpaceBlocks => "codeSpaceBlocks",
+        LimitKind::CodeText => "codeText",
     }
 }
 
@@ -1447,6 +1450,39 @@ pub(crate) fn fuzz_open(bytes: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_limit_has_its_own_documented_name() {
+        let kinds = [
+            LimitKind::Depth,
+            LimitKind::Objects,
+            LimitKind::DecodedSize,
+            LimitKind::CompressionRatio,
+            LimitKind::XrefSections,
+            LimitKind::ObjectSize,
+            LimitKind::Pages,
+            LimitKind::FontEntries,
+            LimitKind::CodeSpaceBlocks,
+            LimitKind::CodeText,
+            LimitKind::Budget,
+        ];
+        let names: Vec<&str> = kinds.iter().map(|k| limit_name(*k)).collect();
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(
+            unique.len(),
+            names.len(),
+            "two limits share a name: {names:?}"
+        );
+        let docs = include_str!("../../../website/app/api/pdf/page.mdx");
+        for name in names {
+            assert!(
+                docs.contains(&format!("`{name}`")),
+                "{name} is not in the API page"
+            );
+        }
+    }
 
     fn s(text: &str) -> Value {
         Value::String(text.to_string())

@@ -28,11 +28,15 @@ The resource-limit / FFI-safety spine (SPEC.md §4) is in place as of Phase 9:
   `panic = "unwind"`).
 - **Deny-by-default capabilities**; deterministic providers for reproducibility.
 
-**Checked in CI:** `cargo-fuzz` over the parsers that read untrusted bytes —
-one target each in `fuzz/fuzz_targets/`: the HTTP/1.1 and HTTP/2 framing and
-HPACK, WebSocket frames, DNS, URL and URLPattern, `TextDecoder`, JSON, YAML,
-XML, CSV, CBOR, BSON, compression, archives, images, PDF and DER key import —
-seeded from the committed corpus in `fuzz/seeds/`; Miri over
+**Fuzzed locally, not in CI:** `cargo-fuzz` over the parsers that read
+untrusted bytes, one target each in `fuzz/fuzz_targets/` — DNS, URL and
+URLPattern, `TextDecoder`, JSON, YAML, XML, CSV, CBOR, MessagePack, BSON,
+compression, archives, images, PDF, DER key import, the database drivers' wire
+protocols and what a server parses from a request. HTTP and WebSocket framing
+are fuzzed in OTF HTTP, which implements them.
+
+**Checked in CI:** the committed fuzz inputs in `fuzz/seeds/`, including those
+that found a bug, replayed by the ordinary tests; Miri over
 the crates that do not link V8; the conformance suite; and the supply-chain
 gates below. Guest tampering with
 intrinsics cannot reach a capability (see
@@ -336,40 +340,6 @@ with a rationale, in **both** `deny.toml` and `.cargo/audit.toml`, and is
 revisited rather than forgotten.
 
 ## Known accepted gaps (revisit list)
-
-### RSA timing sidechannel — RUSTSEC-2023-0071 ("Marvin Attack")
-
-- **Status (2026-11-03): fixed upstream, adopted (DECISIONS D203).** `rsa`
-  0.10 does its private-key arithmetic in constant time, blinds
-  signing and decryption, and uses implicit rejection for PKCS#1 v1.5
-  decryption; the runtime uses the stable 0.10.0 and passes the injected `Entropy` provider to
-  every private-key operation. The advisory still lists every version as
-  affected, so `deny.toml` and `.cargo/audit.toml` keep their exception until
-  RustSec records a patched range. The history below is kept for the record.
-
-- **What.** `crypto.subtle` RSA (RSASSA-PKCS1-v1_5, RSA-PSS, RSA-OAEP) is backed
-  by the RustCrypto `rsa` crate (`docs/DECISIONS.md` D9). That crate carries
-  RUSTSEC-2023-0071, a medium-severity (5.9) timing sidechannel in RSA
-  private-key operations. At the time no fixed upgrade existed — the issue was
-  architectural in RustCrypto's RSA and had been open since 2023.
-- **Why accepted (maintainer, 2026-06-12).** RSA private-key operations run
-  **host-side**; a sandboxed guest does not get a high-resolution local timing
-  oracle against them, which lowers practical exploitability. The alternatives
-  were weighed and each costs more than it buys for this project:
-  - **aws-lc-rs** (constant-time) draws randomness from its own internal OS
-    CSPRNG with no hook for the injected `Entropy` provider — breaking the
-    runtime's "no ambient authority / all I/O injected" thesis for RSA — and
-    adds a C/assembly crypto backend to the otherwise pure-Rust `runtime` crate.
-  - **openssl-rs** adds a system OpenSSL dependency, regressing the portable,
-    self-contained build goal (SPEC §1, D2).
-- **Mitigations in place.** All RSA randomness (key generation, PSS salt,
-  PKCS#1 v1.5 blinding, OAEP padding) is routed through the injected `Entropy`
-  provider — never ambient `OsRng` — preserving determinism under seeded
-  providers. Like the rest of `crypto.subtle`, RSA needs no capability: it
-  computes over keys the program already holds and reaches nothing.
-- **Revisit when.** RustCrypto ships a constant-time RSA, or the
-  `elliptic-curve` 0.14 / `digest` 0.11 generation reshapes the stack such that
-  a vetted, constant-time, provider-routable backend becomes available.
 
 ### Filesystem jail is path-based on Windows
 

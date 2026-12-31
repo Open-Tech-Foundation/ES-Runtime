@@ -61,8 +61,8 @@ A composed module is `@import`ed from the scoped sheet it builds on, and
 ## Minification
 
 `esdev build --minify` minifies stylesheets alongside everything else. The
-pass is deliberately value-level — six-digit colours, zero dimensions
-outside math, repeated shorthand sides, overridden adjacent declarations —
+pass is deliberately value-level — six-digit colours, the unit of a
+zero length, repeated shorthand sides, declarations repeated word for word —
 spellings that are safe without knowing every property's grammar. What the
 parser does not understand it leaves byte-identical: `print(parse(x))`
 round-trips any input, valid or not.

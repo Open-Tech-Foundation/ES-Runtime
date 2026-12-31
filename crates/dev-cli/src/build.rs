@@ -1125,7 +1125,7 @@ pub async fn build(config: BuildConfig) -> Result<Built, String> {
                     // output file — silently, since a collision is just a
                     // second write.
                     name: Some(name),
-                    import,
+                    import: crate::bundler::entry(&import),
                 })
                 .collect(),
         )
@@ -1145,7 +1145,7 @@ pub async fn build(config: BuildConfig) -> Result<Built, String> {
             None,
             vec![InputItem {
                 name: Some(stem),
-                import: config.source.clone(),
+                import: crate::bundler::entry(&config.source),
             }],
         )
     } else {
@@ -1176,7 +1176,7 @@ pub async fn build(config: BuildConfig) -> Result<Built, String> {
             None,
             vec![InputItem {
                 name: Some(stem),
-                import: config.source.clone(),
+                import: crate::bundler::entry(&config.source),
             }],
         )
     };
@@ -1361,7 +1361,14 @@ pub async fn build(config: BuildConfig) -> Result<Built, String> {
         };
         own_plugins.extend([
             std::sync::Arc::new(styles) as std::sync::Arc<dyn crate::contract::Pass>,
-            std::sync::Arc::new(crate::jsx::JsxPass::new(config.jsx.clone())),
+            std::sync::Arc::new(crate::jsx::JsxPass::new(
+                config.jsx.clone(),
+                std::sync::Arc::new(crate::alias::Aliases::new(
+                    Vec::new(),
+                    config.tsconfig.clone(),
+                    Some(cwd.clone()),
+                )),
+            )),
             std::sync::Arc::new(crate::module_url::ModuleUrl::new()),
             if config.lib {
                 std::sync::Arc::new(crate::assets::Assets::refusing())

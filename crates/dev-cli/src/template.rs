@@ -12,7 +12,9 @@
 //!    condition, then two, and so on — the most specific file wins a path;
 //! 2. **`omit`** — paths, or directory prefixes ending in `/`, withheld;
 //! 3. **`devDependencies`** — packages added at the top of `package.json`'s
-//!    `devDependencies` as `{{registry:<name>}}`, unless already there;
+//!    `devDependencies` as `{{registry:<name>}}`, unless already there. One
+//!    with a range (`typescript@<6.1.0`) also holds the template's own entry
+//!    to it;
 //! 4. **`scripts`** — scripts added at the top of `scripts`, unless there.
 //!
 //! In that order: every chosen overlay, first option to last; then every
@@ -57,7 +59,7 @@ fn default_run() -> String {
 }
 
 /// One question a template asks.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OptionSpec {
     /// The flag: `--<name>=<value>`, or `--<name>`/`--no-<name>` for a yes/no.
@@ -139,7 +141,7 @@ pub enum Kind {
 }
 
 /// One answer to an option, and what choosing it does.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChoiceSpec {
     pub value: String,
@@ -148,7 +150,14 @@ pub struct ChoiceSpec {
     /// Paths, or directory prefixes ending in `/`, withheld.
     #[serde(default)]
     pub omit: Vec<String>,
+    /// The package managers this choice needs one of; empty for any. The
+    /// menu leaves it out under another, and a flag naming it is refused
+    /// (D309).
+    #[serde(default, rename = "packageManagers")]
+    pub package_managers: Vec<String>,
     /// Packages added to `devDependencies`, resolved from the registry.
+    /// `name@<6.1.0` holds one to a range, in the template's own manifest too
+    /// if it already names the package (D309).
     #[serde(default, rename = "devDependencies")]
     pub dev_dependencies: Vec<String>,
     /// Scripts added to `scripts`.
@@ -156,8 +165,24 @@ pub struct ChoiceSpec {
     pub scripts: Vec<Script>,
 }
 
+impl ChoiceSpec {
+    /// Whether a project using `manager` can take this choice.
+    pub fn available_with(&self, manager: &str) -> bool {
+        self.package_managers.is_empty() || self.package_managers.iter().any(|m| m == manager)
+    }
+}
+
+/// A package as a template names it: its name, and the range after a second
+/// `@` — `typescript@<6.1.0`, `@scope/name`.
+pub fn package_spec(spec: &str) -> (&str, Option<&str>) {
+    match spec.char_indices().skip(1).find(|(_, c)| *c == '@') {
+        Some((at, _)) => (&spec[..at], Some(&spec[at + 1..])),
+        None => (spec, None),
+    }
+}
+
 /// A `package.json` script a choice adds.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Script {
     pub name: String,
@@ -170,6 +195,11 @@ pub struct Script {
 pub struct Catalog {
     #[serde(default)]
     pub groups: Vec<Group>,
+    /// Questions every template in this package asks after its own, their
+    /// files in `_option/` beside the templates. A template with an option or
+    /// a file of the same name keeps its own (D309).
+    #[serde(default)]
+    pub options: Vec<OptionSpec>,
     /// The other packages whose templates esdev reads beside these. Only
     /// the root package's list is followed: the set of packages trusted to
     /// write files into a project is one list, in one package (D220).
@@ -191,15 +221,25 @@ pub struct Group {
     pub templates: Vec<String>,
 }
 
-/// Reads a template's manifest from its files.
-pub fn manifest(template: &str, files: &[(&str, &[u8])]) -> Result<Manifest, String> {
+/// Reads a template's manifest from its files, and adds the options in
+/// `shared` it does not define itself.
+pub fn manifest(
+    template: &str,
+    files: &[(&str, &[u8])],
+    shared: &[OptionSpec],
+) -> Result<Manifest, String> {
     let bytes = files
         .iter()
         .find(|(path, _)| *path == MANIFEST)
         .map(|(_, bytes)| *bytes)
         .ok_or_else(|| format!("the {template} template has no {MANIFEST}"))?;
-    let manifest: Manifest = serde_json::from_slice(bytes)
+    let mut manifest: Manifest = serde_json::from_slice(bytes)
         .map_err(|e| format!("the {template} template's {MANIFEST}: {e}"))?;
+    for option in shared {
+        if !manifest.options.iter().any(|own| own.name == option.name) {
+            manifest.options.push(option.clone());
+        }
+    }
     for (index, option) in manifest.options.iter().enumerate() {
         if let Some(when) = &option.when {
             for (name, values) in when {
@@ -228,11 +268,30 @@ pub fn manifest(template: &str, files: &[(&str, &[u8])]) -> Result<Manifest, Str
             }
         }
         let fallback = option.fallback();
-        if option.choice(fallback).is_none() {
+        let Some(taken) = option.choice(fallback) else {
             return Err(format!(
                 "the {template} template's {MANIFEST}: {} has no choice {fallback:?} to fall back to",
                 option.name
             ));
+        };
+        // A run nobody can ask takes it whatever the package manager is.
+        if !taken.package_managers.is_empty() {
+            return Err(format!(
+                "the {template} template's {MANIFEST}: {} falls back to {fallback}, which needs a package manager",
+                option.name
+            ));
+        }
+        for choice in &option.choices {
+            if let Some(unknown) = choice
+                .package_managers
+                .iter()
+                .find(|name| !crate::install::MANAGERS.iter().any(|m| m.name == **name))
+            {
+                return Err(format!(
+                    "the {template} template's {MANIFEST}: {}={} needs {unknown}, which is not a package manager",
+                    option.name, choice.value
+                ));
+            }
         }
         if option.kind == Kind::Confirm
             && (option.choices.len() != 2
@@ -363,13 +422,13 @@ pub fn assemble(
         };
         let mut text = String::from_utf8(std::mem::take(bytes))
             .map_err(|_| "package.json is not UTF-8".to_string())?;
-        for package in choice.dev_dependencies.iter().rev() {
-            text = add_entry(
-                &text,
-                "devDependencies",
-                package,
-                &format!("{{{{registry:{package}}}}}"),
-            )?;
+        for spec in choice.dev_dependencies.iter().rev() {
+            let (package, range) = package_spec(spec);
+            let placeholder = format!("{{{{registry:{spec}}}}}");
+            if range.is_some() {
+                text = text.replace(&format!("{{{{registry:{package}}}}}"), &placeholder);
+            }
+            text = add_entry(&text, "devDependencies", package, &placeholder)?;
         }
         for script in choice.scripts.iter().rev() {
             text = add_entry(&text, "scripts", &script.name, &script.run)?;
@@ -404,7 +463,7 @@ mod tests {
     use super::*;
 
     fn manifest_of(json: &str) -> Manifest {
-        manifest("t", &[(MANIFEST, json.as_bytes())]).expect("a valid manifest")
+        manifest("t", &[(MANIFEST, json.as_bytes())], &[]).expect("a valid manifest")
     }
 
     const PACKAGE: &str = "{\n  \"scripts\": {\n    \"dev\": \"esdev start\"\n  },\n  \"devDependencies\": {\n    \"esdev\": \"1\"\n  }\n}\n";
@@ -548,7 +607,7 @@ mod tests {
     /// refused when it is read.
     #[test]
     fn a_manifest_is_checked_when_read() {
-        let bad = |json: &str| manifest("t", &[(MANIFEST, json.as_bytes())]).unwrap_err();
+        let bad = |json: &str| manifest("t", &[(MANIFEST, json.as_bytes())], &[]).unwrap_err();
         let no_fallback = bad(r#"{ "label": "T", "description": "d", "options": [
                  { "name": "x", "question": "?", "default": "c", "choices": [
                    { "value": "a", "label": "A", "description": "" } ] } ] }"#);
@@ -586,8 +645,69 @@ mod tests {
             ("_option/language/js/_option/language/js/a", "twice"),
             ("_option/stray", "not under"),
         ] {
-            let err = manifest("t", &[(MANIFEST, json.as_bytes()), (path, b"x")]).unwrap_err();
+            let err = manifest("t", &[(MANIFEST, json.as_bytes()), (path, b"x")], &[]).unwrap_err();
             assert!(err.contains(why), "{path}: {err}");
         }
+    }
+
+    /// A package is a name and, after a second `@`, a range.
+    #[test]
+    fn a_package_spec_splits_its_range() {
+        assert_eq!(package_spec("oxlint"), ("oxlint", None));
+        assert_eq!(package_spec("@eslint/js"), ("@eslint/js", None));
+        assert_eq!(
+            package_spec("typescript@<6.1.0"),
+            ("typescript", Some("<6.1.0"))
+        );
+        assert_eq!(package_spec("@a/b@<2.0.0"), ("@a/b", Some("<2.0.0")));
+    }
+
+    /// A range holds the entry the template already has, and adds one it
+    /// does not.
+    #[test]
+    fn a_ranged_package_replaces_the_templates_own_entry() {
+        let manifest = manifest_of(
+            r#"{ "label": "T", "description": "d", "options": [
+                 { "name": "lint", "question": "?", "default": "on", "choices": [
+                   { "value": "on", "label": "On", "description": "",
+                     "devDependencies": ["typescript@<6.1.0", "other@<2.0.0"] }] }] }"#,
+        );
+        let package = "{\n  \"devDependencies\": {\n    \"typescript\": \"{{registry:typescript}}\"\n  }\n}\n";
+        let files = assemble(
+            &[("package.json", package.as_bytes())],
+            &manifest,
+            &[("lint".to_string(), "on".to_string())],
+        )
+        .expect("assembles");
+        assert_eq!(
+            String::from_utf8(files[0].1.clone()).unwrap(),
+            "{\n  \"devDependencies\": {\n    \"other\": \"{{registry:other@<2.0.0}}\",\n    \"typescript\": \"{{registry:typescript@<6.1.0}}\"\n  }\n}\n"
+        );
+    }
+
+    /// The choice an unattended run takes cannot need a package manager, and
+    /// a manager a choice names has to be one.
+    #[test]
+    fn a_choices_package_managers_are_checked() {
+        let bad = |fallback: &str, manager: &str| {
+            let json = format!(
+                r#"{{ "label": "T", "description": "d", "options": [
+                   {{ "name": "lint", "question": "?", "unattended": "{fallback}", "choices": [
+                     {{ "value": "none", "label": "None", "description": "" }},
+                     {{ "value": "own", "label": "Own", "description": "", "packageManagers": ["{manager}"] }}] }}] }}"#
+            );
+            manifest("t", &[(MANIFEST, json.as_bytes())], &[])
+        };
+        assert!(bad("none", "bun").is_ok());
+        assert!(
+            bad("own", "bun")
+                .unwrap_err()
+                .contains("needs a package manager")
+        );
+        assert!(
+            bad("none", "cargo")
+                .unwrap_err()
+                .contains("cargo, which is not a package manager")
+        );
     }
 }

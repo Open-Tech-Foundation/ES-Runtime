@@ -11,6 +11,8 @@ until the API freeze (SPEC §14).
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-31
+
 ### Added
 
 - **A skill for AI coding agents, and a button that hands them the start.** The
@@ -32,6 +34,13 @@ until the API freeze (SPEC §14).
   safe to repeat.
 
 ### Changed
+
+- **`runtime:images` and `runtime:pdf` use the newest OTF graphics crates**
+  (Pixels 0.12, 2D-Engine 0.9, Fonts 0.12, PDF 0.9). PNGs are smaller with the
+  same pixels: an image with no transparency is written without an alpha
+  channel, so it reads back as RGB. CMYK JPEGs open. Reading a PDF has three
+  more limits, reported by `ERR_PDF_LIMIT` as `fontEntries`, `codeSpaceBlocks`
+  and `codeText`, so a hostile font can't stall text extraction.
 
 - **Breaking: on x86-64, a processor with AVX2 is required** (x86-64-v3: Intel
   Core from 2013, AMD from 2015). On an older one `esrun` stops with an illegal
@@ -79,9 +88,15 @@ until the API freeze (SPEC §14).
   too.
 
 - **A syntax error in a module says where it is:** the message ends with the
-  module's URL, line and column.
+  module's URL, line and column. So does an import of a name the module does not
+  export.
 
 ### Fixed
+
+- **CommonJS is reported as CommonJS (D311).** `require is not defined`, and an
+  import from a CommonJS file that "does not provide an export", now name the file
+  and say what to write. A package that needs Node.js, such as `pg`, names what to
+  use instead.
 
 - **`install.ps1` installs `esrun` on Windows arm64.** It refused, saying there
   was no such build; there is one.
@@ -106,6 +121,16 @@ until the API freeze (SPEC §14).
   The import settled only when the event loop next woke, and with nothing else
   pending that was a one-second fallback timer. It took 1,003 ms; it takes about
   1 ms.
+
+### Security
+
+- **The advisory exception for `rsa` is gone.** RustSec now lists `rsa` 0.10.0,
+  which `crypto.subtle` uses, as fixing the "Marvin" timing advisory
+  (RUSTSEC-2023-0071, D203). `cargo audit` and `cargo deny` check it like any
+  other crate.
+- **The repository's JavaScript development tools have no known advisories.**
+  pnpm, `mysql2`, `effect`, `ws`, `fast-xml-parser`, `semver` and `hono` moved to
+  fixed versions. None of them is part of `esrun`, `esdev` or a published package.
 
 ## [0.52.0] - 2026-12-22
 

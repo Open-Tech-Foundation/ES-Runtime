@@ -409,6 +409,19 @@ pub fn fuzz(bytes: &[u8]) {
 mod tests {
     use super::*;
 
+    /// Every committed fuzz seed is read or refused, and none panics.
+    #[cfg(feature = "fuzzing")]
+    #[test]
+    fn the_committed_fuzz_seeds_do_not_panic() {
+        let seeds = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/seeds/dns");
+        let mut read = 0;
+        for entry in std::fs::read_dir(seeds).expect("the seeds") {
+            fuzz(&std::fs::read(entry.expect("a seed").path()).expect("read the seed"));
+            read += 1;
+        }
+        assert!(read > 0, "no seeds in {seeds}");
+    }
+
     /// A response to `query(id, name, qtype)` carrying `answers`, each written
     /// as (type, rdata), with the owner name a pointer to the question.
     fn reply(id: u16, name: &str, qtype: u16, flags: u16, answers: &[(u16, Vec<u8>)]) -> Vec<u8> {

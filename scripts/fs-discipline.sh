@@ -46,9 +46,13 @@ crates/default-providers/src/mtls_tests.rs|test-only (cfg(test)): writes the pri
 crates/default-providers/src/escape_corpus.rs|test-only (cfg(test)): builds the scene of links and a secret every door is tried against
 crates/cli-common/src/run.rs|reads the entry module the operator named
 crates/cli-common/src/dotenv.rs|reads the --env-file the operator named
+crates/cli-common/src/commonjs.rs|reads a module the engine already loaded, to word the error it failed with (D311)
 crates/cli-common/src/sourcemap.rs|reads source maps beside modules already loaded
 crates/runtime/src/mongodb/spec_tests.rs|test-only: reads the fetched MongoDB specification suites
 crates/runtime/src/script_fuzz.rs|test-only: reads the committed fuzz seeds (fuzz/seeds)
+crates/runtime/src/op_fuzz.rs|test-only: reads the committed fuzz seeds (fuzz/seeds)
+crates/runtime/src/fuzz.rs|test-only: reads the committed fuzz seeds (fuzz/seeds)
+crates/default-providers/src/dns/wire.rs|test-only: reads the committed fuzz seeds (fuzz/seeds)
 crates/engine/src/sysinfo.rs|/proc/self/status for process stats
 crates/engine/src/sysmem.rs|/proc and cgroup files for memory limits
 crates/engine/examples/isolate_locker.rs|a benchmark probe (D227): /proc/self/status for its own resident memory

@@ -271,6 +271,20 @@ Unlike `bench/run.sh`, these runs are not interleaved — each column is measure
 in turn — so small differences are noise and the order of magnitude is the
 finding.
 
+## The SMTP client comparison
+
+`bench/smtp/run.mjs` puts `@opentf/esrun-smtp` and nodemailer (on Node) through
+the same servers: one that works, for speed and memory, and one for each way a
+server fails a client. It takes under a minute and needs no mail server.
+
+```sh
+(cd bench && pnpm install) && tsr build && cargo build --release -p es-runtime-cli
+node bench/smtp/run.mjs            # print the results
+node bench/smtp/run.mjs --write    # and write them into the page
+```
+
+The results are on the site, under Internals → SMTP.
+
 ## The soak suite
 
 `bench/soak/run.sh` is not a speed benchmark. It keeps esrun busy for

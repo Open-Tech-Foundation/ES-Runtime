@@ -11,8 +11,20 @@ here, without an esdev release.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
+### Added
+
+- **A linter and formatter for every template.** `--lint=` takes `oxc`,
+  `biome`, `eslint` (with Prettier), `bun` or `none`. It adds the packages, the
+  configuration, and `lint` and `format` scripts. There is no default (D309).
+
 ### Changed
 
+- **These templates need esdev 0.34 or later.** An older esdev keeps using the
+  last release it supports.
+- **Every template is formatted the way these tools format it**, so `format`
+  changes nothing in a new project.
 - **`npm test` runs the DOM test in the `vanilla`, `preact` and `lit` templates.**
   `test.dom` in their `esdev.json` gives `*.dom.test.ts` files a document, so the
   separate `test:dom` script is gone.

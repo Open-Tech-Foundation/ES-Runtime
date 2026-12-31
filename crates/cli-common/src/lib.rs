@@ -17,6 +17,7 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 pub mod args;
+mod commonjs;
 pub mod console;
 pub mod diagnostics;
 pub mod dotenv;

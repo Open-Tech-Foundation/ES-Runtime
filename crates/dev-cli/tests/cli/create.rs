@@ -862,3 +862,49 @@ fn an_option_flag_is_refused_where_it_does_not_apply() {
 
     let _ = std::fs::remove_dir_all(&parent);
 }
+
+/// `--lint` sets up the chosen tool, in any template; Bun's own only in a
+/// project that uses Bun.
+#[test]
+fn a_linter_choice_is_written_into_the_project() {
+    let parent = watch_dir("c_lint");
+    let create = |name: &str, flags: &[&str]| {
+        esdev_in(&parent)
+            .args(["create", TEMPLATES, name, "--template=api"])
+            .args(flags)
+            .env("npm_config_registry", prerelease_registry())
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("spawn esdev create")
+    };
+    let read = |path: &str| std::fs::read_to_string(parent.join(path)).expect("read");
+
+    let biome = create("with-biome", &["--lint=biome", "--no-install"]);
+    assert!(biome.status.success(), "{}", stderr(&biome));
+    assert!(read("with-biome/package.json").contains("\"lint\": \"biome lint\""));
+    assert!(read("with-biome/biome.json").contains("indentStyle"));
+    assert!(!parent.join("with-biome/_biome.json").exists());
+
+    // Unattended and unsaid: nothing is added.
+    let plain = create("plain", &[]);
+    assert!(plain.status.success(), "{}", stderr(&plain));
+    assert!(!read("plain/package.json").contains("\"lint\""));
+
+    let bun = create("with-bun", &["--lint=bun", "--package-manager=bun"]);
+    assert!(bun.status.success(), "{}", stderr(&bun));
+    assert!(read("with-bun/package.json").contains("\"format\": \"bun fmt\""));
+
+    let refused = create("refused", &["--lint=bun"]);
+    assert!(!refused.status.success(), "npm was given Bun's linter");
+    assert!(
+        stderr(&refused).contains("--package-manager=bun"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(
+        !parent.join("refused").exists(),
+        "it wrote a project anyway"
+    );
+
+    let _ = std::fs::remove_dir_all(&parent);
+}

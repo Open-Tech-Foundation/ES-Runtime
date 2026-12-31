@@ -410,9 +410,21 @@ pub(crate) fn instantiate(
                 _ if interrupt.is_execution_terminating() => Err(Error::Terminated {
                     reason: "execution terminated".into(),
                 }),
-                _ => Err(Error::Execution {
-                    message: describe_exception(scope, "module instantiation failed"),
-                }),
+                _ => {
+                    let mut message = describe_exception(scope, "module instantiation failed");
+                    // An import of a name the module does not export has no
+                    // stack either: the importer is only in V8's message.
+                    if !message.contains("\n    at ")
+                        && let Some(found) = scope.message()
+                        && let Some(line) = found.get_line_number(scope)
+                        && let Some(name) = found.get_script_resource_name(scope)
+                    {
+                        let importer = js_to_string(scope, name);
+                        let column = found.get_start_column() + 1;
+                        message.push_str(&format!("\n    at {importer}:{line}:{column}"));
+                    }
+                    Err(Error::Execution { message })
+                }
             }
         }
     };

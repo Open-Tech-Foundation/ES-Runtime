@@ -524,6 +524,18 @@ fn project_tsconfig(
     }
 }
 
+/// An entry as the bundler reads it. A path into a folder whose name starts with
+/// a dot (`.dev/app.js`) is one it takes for a relative specifier and cannot
+/// find; no package name starts with a dot, so nothing else can be meant.
+pub fn entry(import: &str) -> String {
+    let relative = import.starts_with("./") || import.starts_with("../");
+    if import.starts_with('.') && !relative && import != "." && import != ".." {
+        format!("./{import}")
+    } else {
+        import.to_string()
+    }
+}
+
 /// Translates a build into the bundler's own options. The only such
 /// translation in this binary, deliberately; [`builder`] is what uses it.
 pub fn translate(
@@ -536,7 +548,7 @@ pub fn translate(
         .iter()
         .map(|(name, import)| InputItem {
             name: name.clone(),
-            import: import.clone(),
+            import: entry(import),
         })
         .collect();
     if input.is_empty() {
@@ -654,7 +666,16 @@ pub fn translate(
             Some(false) => TreeshakeOptions::Boolean(false),
             _ => TreeshakeOptions::default(),
         },
-        transform: jsx_transform(&options.jsx_settings, options.jsx.refresh),
+        transform: Some(rolldown_common::BundlerTransformOptions {
+            // Always compiled, as a module run unbundled is (D313): no engine
+            // has them. The bundler alone would leave them as written unless
+            // the project's tsconfig.json names a target.
+            decorator: Some(rolldown_common::DecoratorOptions {
+                lower: Some(true),
+                ..rolldown_common::DecoratorOptions::default()
+            }),
+            ..jsx_transform(&options.jsx_settings, options.jsx.refresh).unwrap_or_default()
+        }),
         tsconfig: project_tsconfig(options.tsconfig.as_deref(), options.cwd.as_deref()),
         experimental: options.hmr_runtime.as_ref().map(|implement| {
             rolldown_common::ExperimentalOptions {

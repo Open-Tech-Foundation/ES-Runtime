@@ -46,6 +46,17 @@ is otherwise with `otherwise`:
   "choices": [ … ] }
 ```
 
+A choice that only works with some package managers names them, and is offered
+only there: `"packageManagers": ["bun"]`. A package in `devDependencies` can
+carry a range, `"typescript@<6.1.0"`, which pins the newest stable release
+inside it, in the template's own `package.json` too.
+
+An option every template asks goes in `catalog.json`'s `options`, with its files
+in `templates/_option/`. A template's own option or file of the same name wins.
+
+A file whose real name would affect this repository is stored under another and
+renamed when written: `_gitignore`, `_biome.json`.
+
 Overlays nest. A file that depends on two choices sits under both:
 
 ```text

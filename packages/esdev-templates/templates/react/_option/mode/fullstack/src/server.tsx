@@ -13,7 +13,10 @@ const server = serve({ port }, async (request) => {
   // names a directory, and is a 404 like any other path that is not a file.
   if (pathname.startsWith("/assets/") && !pathname.includes("..")) {
     const asset = file(join(here, pathname.slice(1)));
-    const isFile = await asset.stat().then((stat) => stat.isFile, () => false);
+    const isFile = await asset.stat().then(
+      (stat) => stat.isFile,
+      () => false,
+    );
     if (!isFile) return new Response("Not Found", { status: 404 });
     // The runtime's type for the extension.
     const type = asset.type || "application/octet-stream";
