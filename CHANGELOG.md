@@ -33,6 +33,13 @@ until the API freeze (SPEC §14).
 
 ### Changed
 
+- **`runtime:images` and `runtime:pdf` use the newest OTF graphics crates**
+  (Pixels 0.12, 2D-Engine 0.9, Fonts 0.12, PDF 0.9). PNGs are smaller with the
+  same pixels: an image with no transparency is written without an alpha
+  channel, so it reads back as RGB. CMYK JPEGs open. Reading a PDF has three
+  more limits, reported by `ERR_PDF_LIMIT` as `fontEntries`, `codeSpaceBlocks`
+  and `codeText`, so a hostile font can't stall text extraction.
+
 - **Breaking: on x86-64, a processor with AVX2 is required** (x86-64-v3: Intel
   Core from 2013, AMD from 2015). On an older one `esrun` stops with an illegal
   instruction error. A virtual machine may need its processor type set to the

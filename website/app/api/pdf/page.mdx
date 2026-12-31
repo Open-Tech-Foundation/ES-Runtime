@@ -168,7 +168,7 @@ give the same bytes.
 | --- | --- |
 | `ERR_PDF_INVALID_PASSWORD` | No password was given, or it matched neither the user nor the owner password. |
 | `ERR_PDF_ENCRYPTION_UNSUPPORTED` | The file is encrypted to a certificate (public-key security) or with an unknown scheme. |
-| `ERR_PDF_LIMIT` | A resource limit was reached. `limit` names it: `decodedSize`, `compressionRatio`, `depth`, `objects`, `objectSize`, `xrefSections` or `pages`. |
+| `ERR_PDF_LIMIT` | A resource limit was reached. `limit` names it: `decodedSize`, `compressionRatio`, `depth`, `objects`, `objectSize`, `xrefSections`, `pages`, `fontEntries` (entries in one font's tables), `codeSpaceBlocks` (code ranges in one font's encoding), `codeText` (text one character code maps to) or `budget`. |
 | `ERR_PDF_MALFORMED` | The file is not a readable PDF, or `strict` is set and it needs repair. |
 | `ERR_PDF_INCREMENTAL_REFUSED` | An incremental save would be unsafe — the file needed repair, or uses RC4 or AES-128, which are read but never written. Save in full instead. |
 
