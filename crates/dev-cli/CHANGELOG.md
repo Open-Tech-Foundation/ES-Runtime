@@ -26,6 +26,8 @@ rest of a developer's tools, where `esrun` takes only `--proxy` (D205).
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-31
+
 ### Added
 
 - **Decorators (D313).** Standard decorators compile in `esdev <file>`,

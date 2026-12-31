@@ -10,6 +10,8 @@ package written entirely in JavaScript over `runtime:net`. See the root
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
 ### Added
 
 - **Calendar invitations.** `calendar` takes an iCalendar invitation, update or

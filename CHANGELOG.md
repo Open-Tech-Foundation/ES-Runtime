@@ -11,6 +11,8 @@ until the API freeze (SPEC §14).
 
 ## [Unreleased]
 
+## [0.53.0] - 2026-12-31
+
 ### Added
 
 - **A skill for AI coding agents, and a button that hands them the start.** The

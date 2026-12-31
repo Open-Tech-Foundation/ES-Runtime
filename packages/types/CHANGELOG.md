@@ -13,6 +13,8 @@ itself.
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-31
+
 ### Added
 
 - `runtime:queue`: `TaskQueue`, `defineTask()`, `sqlite()` and their types.

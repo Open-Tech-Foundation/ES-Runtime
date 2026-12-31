@@ -11,6 +11,8 @@ here, without an esdev release.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
 ### Added
 
 - **A linter and formatter for every template.** `--lint=` takes `oxc`,
