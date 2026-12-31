@@ -11,6 +11,14 @@ until the API freeze (SPEC §14).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The benchmark publisher's Elysia bundle builds with esdev 0.34.** The
+  shared bundle carries a Node-only `@hono/node-server` branch whose `node:http`,
+  `node:http2` and `node:stream` imports esdev now refuses. `bench/gen-bench-data.sh`
+  aliases those three to a run-time shim that asks Node for the real built-ins, so
+  the same bundle still builds and runs on all four runtimes.
+
 ## [0.53.0] - 2026-12-31
 
 ### Added

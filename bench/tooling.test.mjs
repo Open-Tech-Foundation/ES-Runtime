@@ -56,6 +56,33 @@ for (const name of ["run_rps_hono", "run_rps_h3", "run_rps_elysia", "run_rps_sus
   });
 }
 
+// The Elysia bundle runs on four runtimes, but its Node branch uses
+// @hono/node-server, which imports node:http, node:http2 and node:stream.
+// esdev refuses a bundle with imports no non-Node runtime can serve, so the
+// publisher aliases those three to a run-time shim. If the alias list drifts
+// from what the package imports, or the shim stops exporting what it needs,
+// the full publish breaks at rps_elysia.
+test("rps_elysia aliases every node built-in its bundle needs", () => {
+  const fn = publisher.match(/run_rps_elysia\(\) \{[\s\S]*?\n\}/)[0];
+  const shim = read("scripts/node-builtins-shim.js");
+  const imports = {
+    "node:http": ["STATUS_CODES", "ServerResponse", "createServer"],
+    "node:http2": ["Http2ServerRequest", "constants"],
+    "node:stream": ["Readable"],
+  };
+  for (const [specifier, names] of Object.entries(imports)) {
+    assert.match(
+      fn,
+      new RegExp(`--alias=${specifier.replaceAll(":", "\\:")}=\\./scripts/node-builtins-shim\\.js`),
+      `${specifier} is not aliased`,
+    );
+    assert.match(shim, new RegExp(`getBuiltinModule\\("${specifier.replaceAll(":", "\\:")}"\\)`));
+    for (const name of names) {
+      assert.match(shim, new RegExp(`export const ${name} =`), `${name} is not exported`);
+    }
+  }
+});
+
 for (const cached of [false, true]) {
   test(`scoped refresh preserves unmeasured rows (cached=${cached})`, () => {
     temporary((dir) => {

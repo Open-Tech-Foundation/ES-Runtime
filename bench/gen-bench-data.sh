@@ -216,7 +216,15 @@ run_rps_elysia() {
     echo "rps_elysia needs esdev at $ESDEV — build it: cargo build --release -p es-runtime-dev-cli" >&2
     exit 1
   fi
-  "$ESDEV" build scripts/elysia.js --out=dist/elysia.bundle.js >&2
+  # The shared bundle contains a Node-only branch for @hono/node-server, which
+  # imports node:http, node:http2 and node:stream. esdev refuses a bundle that
+  # imports modules the target runtime cannot serve, so resolve those three to a
+  # shim that asks Node for them at run time. The Node branch never loads on
+  # esrun, Bun or Deno; on Node the shim hands back the real built-ins.
+  "$ESDEV" build scripts/elysia.js --out=dist/elysia.bundle.js \
+    --alias=node:http=./scripts/node-builtins-shim.js \
+    --alias=node:http2=./scripts/node-builtins-shim.js \
+    --alias=node:stream=./scripts/node-builtins-shim.js >&2
   SERVER=dist/elysia.bundle.js SERVER_KEY=elysia BENCH_RESPONSE_MODE=json BENCH_JSON=1 bash rps.sh
 }
 # The same Hono server held under load for a fixed window instead of a fixed
